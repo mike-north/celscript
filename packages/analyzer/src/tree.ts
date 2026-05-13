@@ -65,7 +65,7 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
     const paramName = param && ts.isIdentifier(param.name) ? param.name.text : undefined;
     const body = ts.isBlock(arg.body)
       ? extractReturnExpression(arg.body)
-      : (arg.body as ts.Expression);
+      : arg.body;
     if (body) {
       return { body, contextParamName: paramName };
     }
