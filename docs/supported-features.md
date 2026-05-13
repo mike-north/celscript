@@ -1,0 +1,197 @@
+# Supported features
+
+Running catalog of every TypeScript form celscript accepts, with the CEL it lowers to. When a new feature lands, add it here under the right category.
+
+For the longer story (why something is or isn't supported), see [principles.md](./principles.md). For what's coming next, see [language-roadmap.md](./language-roadmap.md).
+
+---
+
+## How to read this doc
+
+Each row shows a real example you could write inside a `cel()` arrow body. The "CEL output" column shows what the compiler emits — modulo the implicit context-parameter strip (we drop the bound parameter name from member chains, so `ctx.user.role` shows up as `user.role` in CEL).
+
+Symbols:
+- 🆕 = added in the current campaign (Tier 1 expansion); the rest were in the initial v0 surface
+
+---
+
+## Operators
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion) |
+| `&&`, `\|\|`, `!` | identical | short-circuit semantics match |
+| `+`, `-`, `*`, `/`, `%` | identical | works on numbers; `+` also concatenates strings and lists/maps |
+| `<`, `<=`, `>`, `>=` | identical | |
+| `?:` ternary | identical | |
+| `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead |
+| unary `+`, `-`, `!` | identical | `++`/`--` rejected (mutation) |
+
+## Literals
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `42`, `1.5` | `42`, `1.5` | decimal literals |
+| 🆕 `0xFF`, `0x10` | `255`, `16` | hex normalized to decimal for runtime portability |
+| 🆕 `0o17` | `15` | octal normalized |
+| 🆕 `0b101` | `5` | binary normalized |
+| 🆕 `1_000_000`, `0xFF_FF` | `1000000`, `65535` | underscore separators stripped |
+| 🆕 `1e6`, `0.5e-2` | `1000000`, `0.005` | exponent forms (TS pre-normalizes these to expanded decimal) |
+| `"hello"`, `'hi'` | `"hello"`, `"hi"` | always emit double-quoted strings |
+| `true`, `false`, `null` | identical | |
+| `[1, 2, 3]` | `[1, 2, 3]` | list literal |
+| `{ foo: 1, bar: "x" }` | `{"foo": 1, "bar": "x"}` | map literal — keys always quoted |
+| `` `plain` `` | `"plain"` | template literal without interpolation |
+| `` `hi ${name}` `` | `"hi " + string(name)` | each interpolated slot is wrapped in `string(…)` so CEL's strict `+` typing is satisfied |
+
+## Member access & indexing
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `obj.field` | `obj.field` | dot access |
+| `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access |
+| `x.length` (string or array) | `size(x)` | same value for both target kinds |
+
+## Array methods (macros)
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `arr.some(x => p)` | `arr.exists(x, p)` | existential |
+| `arr.every(x => p)` | `arr.all(x, p)` | universal |
+| `arr.filter(x => p)` | `arr.filter(x, p)` | |
+| `arr.map(x => p)` | `arr.map(x, p)` | |
+| `arr.includes(v)` | `v in arr` | value membership |
+
+The callback body can itself be a block with `const` bindings — those nest cleanly inside the macro (see [Const bindings](#const-bindings)).
+
+## String methods
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `s.toLowerCase()` | `s.lowerAscii()` | rename to CEL strings-ext function |
+| `s.toUpperCase()` | `s.upperAscii()` | rename |
+| `s.trim()`, `.split(sep)`, `.replace(a, b)` | identical | identity pass-through |
+| `s.startsWith(p)` (method) | `s.startsWith(p)` | method form alongside function-form builtin |
+| `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | method form |
+
+For string substring checks, see [`Number` / `String` / `Boolean` casts](#future-additions) (planned).
+
+## Math namespace
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension |
+| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | |
+| `Math.abs(x)` | `math.abs(x)` | |
+| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | |
+| 🆕 `Math.trunc(x)` | `math.trunc(x)` | |
+| `Math.sign(x)` | `math.sign(x)` | |
+| 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | |
+
+`Math.pow`, `Math.log`, `Math.exp`, and trig functions are **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
+
+## Function calls
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `@celscript/core/builtins` |
+| `startsWith(s, p)`, `endsWith(s, p)`, `contains(s, sub)` | identical | function-form builtins (method forms also accepted) |
+
+Unknown identifier calls (anything not in the whitelist or a recognised method) emit `CEL003 NON_WHITELISTED_CALL`.
+
+## Type-only annotations (stripped)
+
+| TS | CEL output | Notes |
+|---|---|---|
+| `x as T` | `x` | TS-only cast |
+| `<T>x` | `x` | legacy assertion syntax |
+| `x satisfies T` | `x` | TS structural check |
+
+Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use optional chaining `a?.b` (when it lands in Tier 3) or explicit handling: `a == null ? fallback : a.b`.
+
+## Const bindings
+
+```ts
+export default expr<Ctx>((ctx) => {
+  const isAdmin = ctx.user.role === "admin";
+  const isAdult = ctx.user.age >= 18;
+  return isAdmin || (isAdult && ctx.req.method === "GET");
+});
+```
+
+→
+
+```cel
+cel.bind(isAdmin, user.role == "admin",
+  cel.bind(isAdult, user.age >= 18,
+    isAdmin || (isAdult && req.method == "GET")))
+```
+
+**Rules**
+
+- `const` only (never `let` or `var`); each declaration is a simple `const NAME = …;` (no destructuring).
+- Block must end with a single `return <expression>;`.
+- Later initializers can reference earlier names (matches JS top-to-bottom scoping).
+- Works inside macro callbacks too — `.some/.every/.filter/.map((x) => { const y = …; return …; })` nests `cel.bind` inside the macro.
+
+Requires the **bindings** extension to be enabled on the host CEL environment.
+
+## Entry-point shape
+
+```ts
+import { expr } from "@celscript/core";
+
+export type Context = { /* … */ };   // recommended but optional
+export default expr<Context>((ctx) => /* expression */);
+```
+
+The compiler keys off `export default expr(…)`. The `Context` name is a convention authors can pick — inline `(ctx: { foo: string }) => …` works just as well.
+
+---
+
+## What's deliberately rejected
+
+See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#wont-support-with-the-conceptually-identical-replacement) for the full list with rationale. Highlights:
+
+- `==`, `!=` (coercion) → use `===`, `!==`
+- `let`, `var` (reassignability/hoisting) → use `const`
+- `x!` (non-null assertion) → use optional chaining or explicit null handling
+- `'foo' in [array]` (JS-`in` over array) → use `.includes(x)`
+- regex literals → use `matches(s, "pattern")`
+- `instanceof`, `typeof`, `delete`, `void`, `new`, `++`/`--`, compound assignment, spread, destructuring, async, classes, `try`/`catch`
+- `Math.pow`, `Math.log`, `Math.exp`, trig — not in cel math extension
+- 🆕 `BigInt` literals (`1n`) — CEL's `int` is signed 64-bit; use `int("…")` for parsing larger numeric strings
+
+---
+
+## CEL runtime requirements
+
+The compiled CEL relies on three standard extension libraries being enabled on the host:
+
+- **strings** — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
+- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
+- **bindings** — `cel.bind` (every `const` declaration uses this)
+
+Example for cel-go:
+
+```go
+env, _ := cel.NewEnv(
+  cel.Variables(...),
+  ext.Strings(),
+  ext.Math(),
+  ext.Bindings(),
+)
+```
+
+---
+
+## Change log
+
+When a new batch lands, append an entry here so the diff between releases is visible.
+
+| Date | Batch | Additions |
+|---|---|---|
+| 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
+| 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |
+| 2026-05-13 | Tier 1 baseline | `const` bindings, template literal lowering, `Math.{min,max,abs,floor,ceil,round,sign}`, `.includes()`, `.length` → `size`, `.toLowerCase/.toUpperCase/.trim/.split/.replace` method forms, type-only annotation stripping, explicit rejections of `let`/`var`/`==`/etc. |
+| 2026-05-13 | v0 surface | Core operators, primitive literals, member access, array macros, `cel()` zone marker (later renamed to `expr()`), function-form builtins |

@@ -8,6 +8,49 @@ import {
 import type { CelZone } from "./extract.js";
 import { ARRAY_MACRO_MAP, isWhitelistedBuiltin } from "./builtins.js";
 
+/**
+ * JS method names on string/array targets that lower directly to a CEL method
+ * on the same target. Source `t.method(args)` → CEL `t.<MAP[method]>(args)`.
+ *
+ * The mappings are split into "identity" (same name, same semantics in CEL's
+ * string standard/extension library) and "renames" (where JS spelling reaches
+ * a differently-named CEL function with matching semantics).
+ */
+const STRING_METHOD_MAP: Record<string, string> = {
+  // Identity — both JS and CEL string libs use these names
+  startsWith: "startsWith",
+  endsWith: "endsWith",
+  contains: "contains",
+  matches: "matches",
+  trim: "trim",
+  split: "split",
+  replace: "replace",
+  // Renames — JS spelling reaches the CEL string-extension function name
+  toLowerCase: "lowerAscii",
+  toUpperCase: "upperAscii",
+};
+
+/**
+ * `Math.X(args)` → `math.<MATH_METHOD_MAP[X]>(args)` (CEL math extension).
+ *
+ * Only includes methods that are in the cel-go math extension (i.e. portable
+ * across the common CEL runtimes). `Math.pow`, `Math.log`, `Math.exp`, and
+ * trig functions are intentionally absent — they're not in the math extension
+ * spec, so emitting them would violate the "stay inside CEL's capability
+ * envelope" principle.
+ */
+const MATH_METHOD_MAP: Record<string, string> = {
+  min: "least",
+  max: "greatest",
+  abs: "abs",
+  floor: "floor",
+  ceil: "ceil",
+  round: "round",
+  trunc: "trunc",
+  sign: "sign",
+  sqrt: "sqrt",
+};
+
 interface EmitContext {
   readonly contextParamName: string | undefined;
   readonly boundIdentifiers: Set<string>;
@@ -29,26 +72,11 @@ export function emitCel(zone: CelZone, _sourceFile: ts.SourceFile): EmitResult {
   };
 
   const body = zone.body;
-  let expression: ts.Expression;
   if (ts.isBlock(body)) {
-    const onlyStmt = body.statements.length === 1 ? body.statements[0] : undefined;
-    if (onlyStmt && ts.isReturnStatement(onlyStmt) && onlyStmt.expression) {
-      expression = onlyStmt.expression;
-    } else {
-      ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
-          "A `cel()` zone must be a single-expression arrow function or `() => { return <expr>; }`.",
-          body
-        )
-      );
-      return { cel: "", diagnostics: ctx.diagnostics };
-    }
-  } else {
-    expression = body as ts.Expression;
+    const cel = lowerBlock(body, ctx) ?? "";
+    return { cel, diagnostics: ctx.diagnostics };
   }
-
-  const cel = emit(expression, ctx);
+  const cel = emit(body as ts.Expression, ctx);
   return { cel, diagnostics: ctx.diagnostics };
 }
 
@@ -58,7 +86,17 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isNumericLiteral(node)) {
-    return node.text;
+    return normalizeNumericLiteral(node.text);
+  }
+  if (ts.isBigIntLiteral(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "BigInt literals (`1n`) aren't supported. CEL's `int` is signed 64-bit; remove the `n` suffix for values that fit, or use the `int(\"value\")` cast for parsing larger numbers from a string.",
+        node
+      )
+    );
+    return "";
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
     return JSON.stringify(node.text);
@@ -68,14 +106,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   if (node.kind === ts.SyntaxKind.NullKeyword) return "null";
 
   if (ts.isTemplateExpression(node)) {
-    ctx.diagnostics.push(
-      diag(
-        DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION,
-        "Template literals with `${}` interpolation are not supported in CEL. Use `+` to concatenate strings.",
-        node
-      )
-    );
-    return "";
+    return emitTemplate(node, ctx);
   }
 
   if (ts.isRegularExpressionLiteral(node)) {
@@ -110,8 +141,13 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isPropertyAccessExpression(node)) {
-    const target = emit(node.expression, ctx);
     const member = node.name.text;
+    // `x.length` (string/array) → CEL `size(x)`. Same value for both kinds.
+    if (member === "length") {
+      const target = emit(node.expression, ctx);
+      return `size(${target})`;
+    }
+    const target = emit(node.expression, ctx);
     return target === "" ? member : `${target}.${member}`;
   }
 
@@ -130,6 +166,20 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     }
     if (node.operator === ts.SyntaxKind.PlusToken) {
       return `+${emit(node.operand, ctx)}`;
+    }
+    if (
+      node.operator === ts.SyntaxKind.PlusPlusToken ||
+      node.operator === ts.SyntaxKind.MinusMinusToken
+    ) {
+      const op = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--";
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`${op}\` mutates state; CEL expressions are side-effect free.`,
+          node
+        )
+      );
+      return "";
     }
     ctx.diagnostics.push(
       diag(
@@ -184,6 +234,80 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     return emitCall(node, ctx);
   }
 
+  // Type-only annotations — strip and emit the inner expression. These are
+  // TS-only and have no runtime effect, so removing them preserves equivalence.
+  if (
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isSatisfiesExpression(node)
+  ) {
+    return emit(node.expression, ctx);
+  }
+  if (ts.isNonNullExpression(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) when it lands, or write the null check explicitly: `a == null ? fallback : a.b`.",
+        node
+      )
+    );
+    return "";
+  }
+
+  // JS-only constructs with no CEL equivalent — reject with a targeted message
+  // so the author knows what to write instead.
+  if (ts.isTypeOfExpression(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`typeof` is a JS-runtime operator with no CEL equivalent. Compare against the value you expect (`x === \"…\"`) instead.",
+        node
+      )
+    );
+    return "";
+  }
+  if (ts.isDeleteExpression(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`delete` mutates an object; CEL expressions are side-effect free.",
+        node
+      )
+    );
+    return "";
+  }
+  if (ts.isVoidExpression(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`void` evaluates its operand and discards the result. CEL has no equivalent — return the value you actually want.",
+        node
+      )
+    );
+    return "";
+  }
+  if (ts.isNewExpression(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Constructor calls (`new X(...)`) aren't supported. CEL has no object construction.",
+        node
+      )
+    );
+    return "";
+  }
+  if (ts.isPostfixUnaryExpression(node)) {
+    const op = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--";
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${op}\` mutates state; CEL expressions are side-effect free.`,
+        node
+      )
+    );
+    return "";
+  }
+
   ctx.diagnostics.push(
     diag(
       DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -225,6 +349,50 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
     case ts.SyntaxKind.GreaterThanToken:
     case ts.SyntaxKind.GreaterThanEqualsToken:
       return `${emit(node.left, ctx)} ${node.operatorToken.getText()} ${emit(node.right, ctx)}`;
+    case ts.SyntaxKind.EqualsToken:
+    case ts.SyntaxKind.PlusEqualsToken:
+    case ts.SyntaxKind.MinusEqualsToken:
+    case ts.SyntaxKind.AsteriskEqualsToken:
+    case ts.SyntaxKind.SlashEqualsToken:
+    case ts.SyntaxKind.PercentEqualsToken:
+    case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
+    case ts.SyntaxKind.BarBarEqualsToken:
+    case ts.SyntaxKind.QuestionQuestionEqualsToken:
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `Assignment (\`${node.operatorToken.getText()}\`) mutates state; CEL expressions are side-effect free.`,
+          node.operatorToken
+        )
+      );
+      return "";
+    case ts.SyntaxKind.InstanceOfKeyword:
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`instanceof` has no CEL equivalent. CEL values don't have prototype chains; compare against the value or use the `type()` builtin if your runtime supports it.",
+          node.operatorToken
+        )
+      );
+      return "";
+    case ts.SyntaxKind.QuestionQuestionToken:
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Nullish coalescing `??` isn't supported yet — it relies on JS `null`/`undefined` semantics that don't carry over cleanly. Use a ternary like `has(x) ? x : fallback` once optional chaining lands.",
+          node.operatorToken
+        )
+      );
+      return "";
+    case ts.SyntaxKind.AsteriskAsteriskToken:
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Exponentiation `**` isn't a core CEL operator. Use a math-extension call once it's wired in (`math.pow(base, exp)`).",
+          node.operatorToken
+        )
+      );
+      return "";
     case ts.SyntaxKind.InKeyword:
       if (ts.isArrayLiteralExpression(node.right)) {
         ctx.diagnostics.push(
@@ -253,6 +421,27 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
   if (ts.isPropertyAccessExpression(node.expression)) {
     const method = node.expression.name.text;
     const target = node.expression.expression;
+
+    // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
+    if (ts.isIdentifier(target) && target.text === "Math") {
+      const celName = MATH_METHOD_MAP[method];
+      if (!celName) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+            `\`Math.${method}()\` isn't mapped to a CEL function. Supported: ${Object.keys(
+              MATH_METHOD_MAP
+            )
+              .map((k) => `Math.${k}`)
+              .join(", ")}.`,
+            node
+          )
+        );
+        return "";
+      }
+      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
+      return `math.${celName}(${args})`;
+    }
 
     // `arr.includes(val)` — array value membership. CEL's `in` operator has
     // exactly the same value-equality semantics as `Array.prototype.includes`
@@ -309,16 +498,38 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       const boundName = param.name.text;
       ctx.boundIdentifiers.add(boundName);
       try {
-        const bodyExpr = ts.isBlock(callback.body)
-          ? extractReturnExpr(callback.body, ctx)
-          : (callback.body as ts.Expression);
-        const inner = bodyExpr ? emit(bodyExpr, ctx) : "";
+        const inner = ts.isBlock(callback.body)
+          ? (lowerBlock(callback.body, ctx) ?? "")
+          : emit(callback.body as ts.Expression, ctx);
         const targetCel = emit(target, ctx);
         return `${targetCel}.${macro}(${boundName}, ${inner})`;
       } finally {
         ctx.boundIdentifiers.delete(boundName);
       }
     }
+    // String / scalar method calls that map 1:1 (or via a rename) to a CEL
+    // method of the same name. CEL accepts both function and method syntax for
+    // these, but the method form reads identically to the JS source.
+    const stringMethodCel = STRING_METHOD_MAP[method];
+    if (stringMethodCel !== undefined) {
+      const args: string[] = [];
+      for (const arg of node.arguments) {
+        if (ts.isArrowFunction(arg)) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              `\`.${method}()\` takes value arguments, not a callback.`,
+              arg
+            )
+          );
+          return "";
+        }
+        args.push(emit(arg, ctx));
+      }
+      const targetCel = emit(target, ctx);
+      return `${targetCel}.${stringMethodCel}(${args.join(", ")})`;
+    }
+
     // Visit the receiver so we surface any nested issues (e.g. a regex literal).
     emit(target, ctx);
     for (const arg of node.arguments) {
@@ -352,24 +563,210 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
   return "";
 }
 
-function extractReturnExpr(block: ts.Block, ctx: EmitContext): ts.Expression | undefined {
-  if (block.statements.length === 1) {
-    const stmt = block.statements[0];
-    if (stmt && ts.isReturnStatement(stmt) && stmt.expression) {
-      return stmt.expression;
+/**
+ * Lower a template literal with interpolations to CEL string concatenation.
+ *
+ * `` `head${a}mid${b}tail` `` becomes `"head" + string(a) + "mid" + string(b) + "tail"`.
+ * Empty literal chunks are dropped so the output stays tight.
+ *
+ * Interpolations are always wrapped in `string(...)` because CEL's `+` is
+ * strictly typed (`"x" + 1` is a type error). For primitive operands —
+ * string, int, double, bool — CEL's `string()` and JS's `String()` produce
+ * the same character sequence, so the principle holds. For list/map operands
+ * CEL will error at runtime; that's a reasonable signal since interpolating a
+ * complex value into a string is almost never intentional in policy code.
+ */
+function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
+  const parts: string[] = [];
+  if (node.head.text !== "") {
+    parts.push(JSON.stringify(node.head.text));
+  }
+  for (const span of node.templateSpans) {
+    parts.push(`string(${emit(span.expression, ctx)})`);
+    if (span.literal.text !== "") {
+      parts.push(JSON.stringify(span.literal.text));
     }
   }
-  ctx.diagnostics.push(
-    diag(
-      DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
-      "Macro callbacks must be a single-expression arrow function.",
-      block
-    )
-  );
-  return undefined;
+  if (parts.length === 0) return '""';
+  return parts.join(" + ");
+}
+
+interface ConstBinding {
+  readonly name: string;
+  readonly initializer: ts.Expression;
+}
+
+/**
+ * Lower a block-bodied arrow into CEL.
+ *
+ * The block must be a sequence of zero-or-more simple `const` declarations
+ * followed by a single `return <expression>;`. Each `const NAME = init;`
+ * lowers to a `cel.bind(NAME, init, …)` wrapping the rest. The semantics
+ * match JS exactly: bindings are immutable, lexically scoped, and the
+ * initializer is evaluated once.
+ *
+ * Returns null when the block's shape isn't supported (a diagnostic has
+ * been emitted in that case).
+ */
+function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
+  const statements = block.statements;
+  if (statements.length === 0) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
+        "Block body has no statements. End with `return <expression>;`.",
+        block
+      )
+    );
+    return null;
+  }
+
+  const last = statements[statements.length - 1];
+  if (!last || !ts.isReturnStatement(last) || !last.expression) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
+        "Block body must end with `return <expression>;`.",
+        last ?? block
+      )
+    );
+    return null;
+  }
+
+  const bindings: ConstBinding[] = [];
+  for (let i = 0; i < statements.length - 1; i++) {
+    const stmt = statements[i];
+    if (!stmt) continue;
+    const binding = parseConstDecl(stmt, ctx);
+    if (!binding) return null;
+    bindings.push(binding);
+  }
+
+  return emitWithBindings(bindings, last.expression, ctx);
+}
+
+function parseConstDecl(stmt: ts.Statement, ctx: EmitContext): ConstBinding | null {
+  if (!ts.isVariableStatement(stmt)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `Only \`const\` declarations and a final \`return\` are allowed in a block body. Got ${ts.SyntaxKind[stmt.kind]}.`,
+        stmt
+      )
+    );
+    return null;
+  }
+
+  const list = stmt.declarationList;
+  const isConst = (list.flags & ts.NodeFlags.Const) !== 0;
+  if (!isConst) {
+    const kw = (list.flags & ts.NodeFlags.Let) !== 0 ? "let" : "var";
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kw}\` isn't supported. Use \`const\` — CEL bindings are immutable and the lowering depends on no rebinding.`,
+        stmt
+      )
+    );
+    return null;
+  }
+
+  if (list.declarations.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Multiple declarations per `const` aren't supported. Split into separate statements.",
+        stmt
+      )
+    );
+    return null;
+  }
+
+  const decl = list.declarations[0];
+  if (!decl) return null;
+
+  if (!ts.isIdentifier(decl.name)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Destructuring isn't supported in `const` declarations — bind a single identifier.",
+        decl.name
+      )
+    );
+    return null;
+  }
+
+  if (!decl.initializer) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`const` declarations must have an initializer.",
+        decl
+      )
+    );
+    return null;
+  }
+
+  return { name: decl.name.text, initializer: decl.initializer };
+}
+
+/**
+ * Emit a `cel.bind` chain that brings each binding into scope before the next
+ * one's initializer is evaluated. This mirrors JS `const`'s top-to-bottom
+ * scoping: each initializer can reference earlier names but not its own.
+ */
+function emitWithBindings(
+  bindings: readonly ConstBinding[],
+  body: ts.Expression,
+  ctx: EmitContext
+): string {
+  if (bindings.length === 0) {
+    return emit(body, ctx);
+  }
+  const [first, ...rest] = bindings;
+  if (!first) return emit(body, ctx);
+  const initCel = emit(first.initializer, ctx);
+  ctx.boundIdentifiers.add(first.name);
+  try {
+    const inner = emitWithBindings(rest, body, ctx);
+    return `cel.bind(${first.name}, ${initCel}, ${inner})`;
+  } finally {
+    ctx.boundIdentifiers.delete(first.name);
+  }
 }
 
 function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {
   return createDiagnostic(code, message, { start: node.getStart(), end: node.getEnd() });
+}
+
+/**
+ * Normalize a TS NumericLiteral's source text into a CEL-portable decimal form.
+ *
+ * - Numeric separators (`_`) are stripped — they're a TS syntax convenience
+ *   with no semantic meaning.
+ * - `0x…` / `0o…` / `0b…` literals are converted to decimal because CEL parser
+ *   support for those bases varies across implementations (cel-go accepts
+ *   `0x`, cel-cpp historically didn't). Decimal output works everywhere.
+ * - Decimal / exponent forms are emitted as-is; CEL accepts `1e6` and
+ *   `0.5e-2` natively.
+ *
+ * Precision: values larger than `Number.MAX_SAFE_INTEGER` (2^53 - 1) lose
+ * precision through JS `parseInt`. CEL `int` is 2^63 - 1, so very large
+ * hex/octal/binary literals would compile with a wrong value. Tier 2 (or a
+ * follow-up) can switch to `BigInt` for precision; for typical policy values
+ * this isn't worth the cost.
+ */
+function normalizeNumericLiteral(text: string): string {
+  const clean = text.replace(/_/g, "");
+  if (/^0[xX]/.test(clean)) {
+    return parseInt(clean.slice(2), 16).toString();
+  }
+  if (/^0[oO]/.test(clean)) {
+    return parseInt(clean.slice(2), 8).toString();
+  }
+  if (/^0[bB]/.test(clean)) {
+    return parseInt(clean.slice(2), 2).toString();
+  }
+  return clean;
 }
 

@@ -45,6 +45,45 @@ describe("compile — literals", () => {
   });
 });
 
+describe("compile — numeric literal forms (Tier 1 batch A)", () => {
+  it("normalizes hex literals to decimal", () => {
+    expect(celOf("0xFF")).toBe("255");
+    expect(celOf("0xff")).toBe("255");
+    expect(celOf("0x10")).toBe("16");
+  });
+  it("normalizes octal literals to decimal", () => {
+    expect(celOf("0o17")).toBe("15");
+    expect(celOf("0O10")).toBe("8");
+  });
+  it("normalizes binary literals to decimal", () => {
+    expect(celOf("0b101")).toBe("5");
+    expect(celOf("0B11111111")).toBe("255");
+  });
+  it("strips numeric separators", () => {
+    expect(celOf("1_000_000")).toBe("1000000");
+    expect(celOf("0xFF_FF")).toBe("65535");
+    expect(celOf("0b1010_1010")).toBe("170");
+  });
+  it("normalizes exponent forms (TS expands `1e6` and `0.5e-2` to their decimal form)", () => {
+    // TS already gives us `NumericLiteral.text` in expanded decimal form for
+    // every literal — exponents, hex, octal, binary all normalize before our
+    // emitter sees them. We just pass the result through.
+    expect(celOf("1e6")).toBe("1000000");
+    expect(celOf("1.5")).toBe("1.5");
+    expect(celOf("0.5e-2")).toBe("0.005");
+  });
+  it("composes with arithmetic", () => {
+    expect(celOf("0xFF + ctx.offset")).toBe("255 + offset");
+  });
+  it("rejects BigInt literals", () => {
+    const r = compileExpr("1n");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+});
+
 describe("compile — context access", () => {
   it("strips the bound context parameter from member chains", () => {
     expect(celOf("ctx.user.role")).toBe("user.role");
@@ -163,12 +202,6 @@ describe("compile — negative cases", () => {
     const r = compileExpr("/foo/.test(ctx.s)");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.REGEX_LITERAL)).toBe(true);
   });
-  it("rejects template literals with interpolations", () => {
-    const r = compileExpr("`hi ${ctx.name}`");
-    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(
-      true
-    );
-  });
   it("rejects unknown identifiers", () => {
     const r = compileExpr("unknownThing");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNBOUND_IDENTIFIER)).toBe(true);
@@ -180,7 +213,7 @@ describe("compile — negative cases", () => {
     );
   });
   it("rejects arbitrary function calls", () => {
-    const r = compileExpr("Math.max(ctx.a, ctx.b)");
+    const r = compileExpr("Date.now()");
     expect(
       r.diagnostics.some(
         (d) =>
@@ -189,6 +222,267 @@ describe("compile — negative cases", () => {
           d.code === DIAGNOSTIC_CODES.UNBOUND_IDENTIFIER
       )
     ).toBe(true);
+  });
+});
+
+describe("compile — .length", () => {
+  it("rewrites array .length to size()", () => {
+    expect(celOf("ctx.items.length")).toBe("size(items)");
+  });
+  it("rewrites string .length to size()", () => {
+    expect(celOf("ctx.name.length")).toBe("size(name)");
+  });
+  it("composes inside a comparison", () => {
+    expect(celOf("ctx.items.length > 0")).toBe("size(items) > 0");
+  });
+});
+
+describe("compile — string method passthroughs", () => {
+  it("compiles .toLowerCase() to .lowerAscii()", () => {
+    expect(celOf("ctx.name.toLowerCase()")).toBe("name.lowerAscii()");
+  });
+  it("compiles .toUpperCase() to .upperAscii()", () => {
+    expect(celOf("ctx.name.toUpperCase()")).toBe("name.upperAscii()");
+  });
+  it("compiles .trim() identically", () => {
+    expect(celOf("ctx.s.trim()")).toBe("s.trim()");
+  });
+  it("compiles .startsWith() as a method (not just builtin)", () => {
+    expect(celOf('ctx.name.startsWith("admin-")')).toBe('name.startsWith("admin-")');
+  });
+  it("compiles .endsWith() as a method", () => {
+    expect(celOf('ctx.path.endsWith(".json")')).toBe('path.endsWith(".json")');
+  });
+  it("compiles .contains() as a method", () => {
+    expect(celOf('ctx.body.contains("error")')).toBe('body.contains("error")');
+  });
+  it("compiles .matches() as a method", () => {
+    expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
+  });
+  it("compiles .split() identically", () => {
+    expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
+  });
+  it("compiles .replace() identically", () => {
+    expect(celOf('ctx.path.replace("/old", "/new")')).toBe(
+      'path.replace("/old", "/new")'
+    );
+  });
+});
+
+describe("compile — Math namespace", () => {
+  it("compiles Math.min(a, b) to math.least(a, b)", () => {
+    expect(celOf("Math.min(ctx.a, ctx.b)")).toBe("math.least(a, b)");
+  });
+  it("compiles Math.max(a, b) to math.greatest(a, b)", () => {
+    expect(celOf("Math.max(ctx.a, ctx.b)")).toBe("math.greatest(a, b)");
+  });
+  it("compiles Math.abs(x)", () => {
+    expect(celOf("Math.abs(ctx.delta)")).toBe("math.abs(delta)");
+  });
+  it("compiles Math.floor/ceil/round/trunc", () => {
+    expect(celOf("Math.floor(ctx.x)")).toBe("math.floor(x)");
+    expect(celOf("Math.ceil(ctx.x)")).toBe("math.ceil(x)");
+    expect(celOf("Math.round(ctx.x)")).toBe("math.round(x)");
+    expect(celOf("Math.trunc(ctx.x)")).toBe("math.trunc(x)");
+  });
+  it("compiles Math.sqrt", () => {
+    expect(celOf("Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");
+  });
+  it("rejects unsupported Math methods (not in the cel math extension)", () => {
+    // pow/log/exp/trig aren't in cel-go's math extension — would violate P2.
+    for (const expr of [
+      "Math.tan(ctx.x)",
+      "Math.pow(ctx.x, 2)",
+      "Math.log(ctx.x)",
+      "Math.exp(ctx.x)",
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL)
+      ).toBe(true);
+    }
+  });
+});
+
+describe("compile — `const` bindings (lowered to cel.bind)", () => {
+  // The compileExpr helper wraps a single expression — for block bodies we
+  // build a full snippet inline so the test exercises the real shape.
+  function compileBlock(blockBody: string) {
+    return compile(
+      `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${blockBody}\n});`
+    );
+  }
+  function celOfBlock(blockBody: string): string {
+    const r = compileBlock(blockBody);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  it("lowers a single const binding", () => {
+    expect(
+      celOfBlock(`  const isAdmin = ctx.user.role === "admin";\n  return isAdmin;`)
+    ).toBe('cel.bind(isAdmin, user.role == "admin", isAdmin)');
+  });
+
+  it("chains two const bindings into nested cel.bind", () => {
+    expect(
+      celOfBlock(
+        `  const isAdmin = ctx.user.role === "admin";\n  const isAdult = ctx.user.age >= 18;\n  return isAdmin || isAdult;`
+      )
+    ).toBe(
+      'cel.bind(isAdmin, user.role == "admin", cel.bind(isAdult, user.age >= 18, isAdmin || isAdult))'
+    );
+  });
+
+  it("allows a later const to reference an earlier one", () => {
+    expect(
+      celOfBlock(`  const n = ctx.count;\n  const doubled = n * 2;\n  return doubled > 10;`)
+    ).toBe("cel.bind(n, count, cel.bind(doubled, n * 2, doubled > 10))");
+  });
+
+  it("lowers a block body that has no consts (just a return)", () => {
+    expect(celOfBlock("  return ctx.user.role === \"admin\";")).toBe('user.role == "admin"');
+  });
+
+  it("works inside a macro callback (.some with a const binding)", () => {
+    expect(
+      celOfBlock(
+        `  return ctx.roles.some((r) => {\n    const normalized = r.toLowerCase();\n    return normalized === "admin";\n  });`
+      )
+    ).toBe('roles.exists(r, cel.bind(normalized, r.lowerAscii(), normalized == "admin"))');
+  });
+
+  it("nests cel.bind inside a .map() callback", () => {
+    expect(
+      celOfBlock(
+        `  return ctx.scores.map((s) => {\n    const norm = s * 100;\n    return norm + 1;\n  });`
+      )
+    ).toBe("scores.map(s, cel.bind(norm, s * 100, norm + 1))");
+  });
+
+  it("nests multiple cel.binds inside a .filter() callback", () => {
+    expect(
+      celOfBlock(
+        `  return ctx.items.filter((i) => {\n    const upper = i.name.toUpperCase();\n    const matches = upper === "ADMIN";\n    return matches;\n  });`
+      )
+    ).toBe(
+      'items.filter(i, cel.bind(upper, i.name.upperAscii(), cel.bind(matches, upper == "ADMIN", matches)))'
+    );
+  });
+
+  it("nests a top-level cel.bind with a macro-internal cel.bind (deep nesting)", () => {
+    expect(
+      celOfBlock(
+        `  const threshold = ctx.min;\n  return ctx.values.filter((v) => {\n    const doubled = v * 2;\n    return doubled > threshold;\n  });`
+      )
+    ).toBe(
+      "cel.bind(threshold, min, values.filter(v, cel.bind(doubled, v * 2, doubled > threshold)))"
+    );
+  });
+
+  it("rejects `let`", () => {
+    const r = compileBlock(`  let x = ctx.user.role;\n  return x === "admin";`);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  it("rejects `var`", () => {
+    const r = compileBlock(`  var x = ctx.user.role;\n  return x === "admin";`);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  it("rejects destructuring in `const`", () => {
+    const r = compileBlock(
+      `  const { role } = ctx.user;\n  return role === "admin";`
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  it("rejects a block that doesn't end with return", () => {
+    const r = compileBlock(`  const x = ctx.user.role;\n  ctx.req.method;`);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE)).toBe(true);
+  });
+
+  it("rejects a non-const non-return statement before the return", () => {
+    const r = compileBlock(
+      `  if (ctx.user.role === "admin") {}\n  return ctx.user.age >= 18;`
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+});
+
+describe("compile — template literals", () => {
+  it("lowers a head + single interpolation", () => {
+    expect(celOf("`hi ${ctx.name}`")).toBe('"hi " + string(name)');
+  });
+  it("lowers leading-interpolation form", () => {
+    expect(celOf("`${ctx.greeting}, friend`")).toBe('string(greeting) + ", friend"');
+  });
+  it("lowers an interpolation-only template (no surrounding text)", () => {
+    expect(celOf("`${ctx.name}`")).toBe("string(name)");
+  });
+  it("lowers two adjacent interpolations", () => {
+    expect(celOf("`${ctx.a}${ctx.b}`")).toBe("string(a) + string(b)");
+  });
+  it("lowers a multi-interpolation template with literal chunks between", () => {
+    expect(celOf("`${ctx.role}: ${ctx.user}@${ctx.host}`")).toBe(
+      'string(role) + ": " + string(user) + "@" + string(host)'
+    );
+  });
+  it("composes inside a comparison", () => {
+    expect(celOf("`v${ctx.major}` === \"v2\"")).toBe('"v" + string(major) == "v2"');
+  });
+});
+
+describe("compile — type-only annotations are stripped", () => {
+  it("strips `as T` casts", () => {
+    expect(celOf("(ctx.value as number) > 0")).toBe("(value) > 0");
+  });
+  it("strips `satisfies T`", () => {
+    expect(celOf('(ctx.role satisfies string) === "admin"')).toBe('(role) == "admin"');
+  });
+});
+
+describe("compile — JS-only rejections with targeted messages", () => {
+  function rejected(src: string, code = DIAGNOSTIC_CODES.DISALLOWED_SYNTAX) {
+    const r = compileExpr(src);
+    return r.diagnostics.some((d) => d.code === code);
+  }
+  it("rejects typeof", () => {
+    expect(rejected('typeof ctx.role === "string"')).toBe(true);
+  });
+  it("rejects instanceof", () => {
+    expect(rejected("ctx.value instanceof Date")).toBe(true);
+  });
+  it("rejects delete", () => {
+    expect(rejected("delete ctx.tmp")).toBe(true);
+  });
+  it("rejects void", () => {
+    expect(rejected("void ctx.x")).toBe(true);
+  });
+  it("rejects new X()", () => {
+    expect(rejected("new Date()")).toBe(true);
+  });
+  it("rejects ++ (prefix)", () => {
+    expect(rejected("++ctx.n")).toBe(true);
+  });
+  it("rejects -- (postfix)", () => {
+    expect(rejected("ctx.n--")).toBe(true);
+  });
+  it("rejects compound assignment", () => {
+    expect(rejected("ctx.n += 1")).toBe(true);
+  });
+  it("rejects ??", () => {
+    expect(rejected('ctx.name ?? "anon"')).toBe(true);
+  });
+  it("rejects **", () => {
+    expect(rejected("ctx.x ** 2")).toBe(true);
+  });
+  it("rejects `x!` non-null assertion (no runtime null check in CEL)", () => {
+    expect(rejected("ctx.maybe!.length")).toBe(true);
   });
 });
 

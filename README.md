@@ -56,6 +56,8 @@ policy.cel;                  // compiled CEL string (populated at build time)
 
 ## TypeScript subset
 
+The full catalog of supported forms (with the CEL each one lowers to) lives in [docs/supported-features.md](./docs/supported-features.md). Design rationale is in [docs/principles.md](./docs/principles.md); upcoming work in [docs/language-roadmap.md](./docs/language-roadmap.md). The summary below is the v0 baseline.
+
 Allowed inside a `cel()` zone:
 
 - Literals (number, string, bool, null, array, object)
