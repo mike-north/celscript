@@ -11,12 +11,11 @@ const CEL_CODE_BASE = 9000;
 function init({ typescript: tsModule }: PluginInit): ts.server.PluginModule {
   function create(info: ts.server.PluginCreateInfo): ts.LanguageService {
     const proxy = Object.create(null) as ts.LanguageService;
+    const proxyRecord = proxy as unknown as Record<string, unknown>;
     const ls = info.languageService;
     for (const key of Object.keys(ls) as (keyof ts.LanguageService)[]) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const original = ls[key] as unknown as Function;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (proxy as any)[key] = (...args: unknown[]) => original.apply(ls, args);
+      const original = ls[key] as (...args: unknown[]) => unknown;
+      proxyRecord[key] = (...args: unknown[]): unknown => original.apply(ls, args);
     }
 
     proxy.getSemanticDiagnostics = (fileName: string): ts.Diagnostic[] => {
