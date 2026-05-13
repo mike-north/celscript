@@ -19,3 +19,24 @@ export function isCelEntryPoint(node: TSESTree.Node): node is TSESTree.CallExpre
   }
   return node.parent?.type === "ExportDefaultDeclaration";
 }
+
+/**
+ * Returns true when `node` is anywhere inside an `expr(...)` call — i.e.,
+ * inside the body of a celscript zone where the compiler's restrictions
+ * apply. Used by rules that should only fire on code that the compiler
+ * is about to lower.
+ */
+export function isInsideExprZone(node: TSESTree.Node): boolean {
+  let current: TSESTree.Node | undefined = node.parent;
+  while (current) {
+    if (
+      current.type === "CallExpression" &&
+      current.callee.type === "Identifier" &&
+      current.callee.name === "expr"
+    ) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}

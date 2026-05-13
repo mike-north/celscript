@@ -74,6 +74,18 @@ Symbols:
 
 `Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.
 
+🆕 `@celscript/eslint-plugin/recommended` ships an autofix: `celscript/no-object-assign` rewrites any `Object.assign(...)` call inside an `expr()` zone to the equivalent object spread. The fix is always safe inside a zone because the original code was about to be rejected by the compiler anyway:
+
+```ts
+// before
+Object.assign({}, a, b)
+Object.assign(target, src)
+
+// after (autofix)
+({ ...a, ...b })
+({ ...target, ...src })
+```
+
 The callback body can itself be a block with `const` bindings — those nest cleanly inside the macro (see [Const bindings](#const-bindings)).
 
 ## String methods
@@ -216,6 +228,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
 | 2026-05-13 | Tier 1 / E (revised) | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
 | 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
