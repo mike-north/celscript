@@ -15,7 +15,7 @@ Each batch is independent. Recommended order is by ascending risk:
 1. **Batch A** — Numeric literal forms (~30 min) ✅ shipped
 2. **Batch B** — `Math.*` expansion (~15 min) ✅ shipped
 3. **Batch C** — String-method expansion (~30 min) ✅ shipped
-4. **Batch D** — Type casts (`String`/`Number`/`Boolean`) (~1 hour, one design call)
+4. **Batch D** — Type casts (`String`/`Number`/`Boolean` + explicit `int`/`double`/`uint`) ✅ shipped
 5. **Batch E** — Array/map concatenation + `Array.isArray` (~45 min)
 6. **Batch F** — Static spread flattening (~45 min)
 
@@ -144,7 +144,7 @@ Identity mappings are one-line additions to `STRING_METHOD_MAP`. The `charAt` re
 
 ---
 
-## Batch D — Type casts (`String` / `Number` / `Boolean`)
+## Batch D — Type casts (`String` / `Number` / `Boolean`) ✅ shipped
 
 ### Scope
 

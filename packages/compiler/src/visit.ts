@@ -55,6 +55,20 @@ const MATH_METHOD_MAP: Record<string, string> = {
   sqrt: "sqrt",
 };
 
+/**
+ * JS-style constructor casts → CEL casts.
+ *
+ * `Number(x)` maps to `double(x)` because JS `Number` is a 64-bit float and
+ * `double` is the closest CEL type — choosing `int` here would silently
+ * truncate. Authors who specifically want CEL integer narrowing can call
+ * `int(x)` directly (it's whitelisted from `@celscript/core/builtins`).
+ */
+const TYPE_CAST_MAP: Record<string, string> = {
+  String: "string",
+  Number: "double",
+  Boolean: "bool",
+};
+
 interface EmitContext {
   readonly contextParamName: string | undefined;
   readonly boundIdentifiers: Set<string>;
@@ -590,9 +604,32 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
     return "";
   }
 
-  if (ts.isIdentifier(node.expression) && isWhitelistedBuiltin(node.expression.text)) {
-    const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
-    return `${node.expression.text}(${args})`;
+  if (ts.isIdentifier(node.expression)) {
+    const callee = node.expression.text;
+
+    // JS-style constructor casts: `String(x)` / `Number(x)` / `Boolean(x)`
+    // → CEL `string(x)` / `double(x)` / `bool(x)`.
+    const celCast = TYPE_CAST_MAP[callee];
+    if (celCast !== undefined) {
+      if (node.arguments.length !== 1) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`${callee}()\` must be called with exactly one argument.`,
+            node
+          )
+        );
+        return "";
+      }
+      const arg = node.arguments[0];
+      if (!arg) return "";
+      return `${celCast}(${emit(arg, ctx)})`;
+    }
+
+    if (isWhitelistedBuiltin(callee)) {
+      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
+      return `${callee}(${args})`;
+    }
   }
 
   ctx.diagnostics.push(

@@ -100,6 +100,15 @@ The callback body can itself be a block with `const` bindings — those nest cle
 |---|---|---|
 | `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `@celscript/core/builtins` |
 | `startsWith(s, p)`, `endsWith(s, p)`, `contains(s, sub)` | identical | function-form builtins (method forms also accepted) |
+| 🆕 `int(x)`, `double(x)`, `uint(x)` | identical | explicit CEL numeric casts (use when you specifically want CEL int/uint narrowing) |
+
+## Type casts (JS constructor form)
+
+| TS | CEL output | Notes |
+|---|---|---|
+| 🆕 `String(x)` | `string(x)` | JS-style cast lowers to CEL `string` |
+| 🆕 `Number(x)` | `double(x)` | `Number` is a 64-bit float in JS; `double` is the closest CEL type. Use explicit `int(x)` when you want CEL integer narrowing |
+| 🆕 `Boolean(x)` | `bool(x)` | |
 
 Unknown identifier calls (anything not in the whitelist or a recognised method) emit `CEL003 NON_WHITELISTED_CALL`.
 
@@ -195,6 +204,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
 | 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |

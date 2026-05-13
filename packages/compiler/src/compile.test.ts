@@ -475,6 +475,38 @@ describe("compile — template literals", () => {
   });
 });
 
+describe("compile — type casts (Tier 1 batch D)", () => {
+  it("compiles JS-style String(x) to CEL string(x)", () => {
+    expect(celOf("String(ctx.n)")).toBe("string(n)");
+  });
+  it("compiles JS-style Number(x) to CEL double(x)", () => {
+    expect(celOf("Number(ctx.s)")).toBe("double(s)");
+  });
+  it("compiles JS-style Boolean(x) to CEL bool(x)", () => {
+    expect(celOf("Boolean(ctx.x)")).toBe("bool(x)");
+  });
+  it("accepts explicit CEL casts int(x) / double(x) / uint(x)", () => {
+    expect(celOf("int(ctx.s)")).toBe("int(s)");
+    expect(celOf("double(ctx.s)")).toBe("double(s)");
+    expect(celOf("uint(ctx.n)")).toBe("uint(n)");
+  });
+  it("composes a cast with a method call", () => {
+    expect(celOf("String(ctx.n).startsWith(\"v\")")).toBe('string(n).startsWith("v")');
+  });
+  it("rejects a zero-argument cast", () => {
+    const r = compileExpr("String()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+  it("rejects a multi-argument cast", () => {
+    const r = compileExpr("Number(ctx.a, ctx.b)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+});
+
 describe("compile — type-only annotations are stripped", () => {
   it("strips `as T` casts", () => {
     expect(celOf("(ctx.value as number) > 0")).toBe("(value) > 0");
