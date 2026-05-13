@@ -475,6 +475,69 @@ describe("compile — template literals", () => {
   });
 });
 
+describe("compile — array spread (Tier 1 batch F)", () => {
+  it("statically flattens a spread of an array literal", () => {
+    expect(celOf("[1, ...[2, 3], 4]")).toBe("[1, 2, 3, 4]");
+  });
+  it("flattens nested literal spreads", () => {
+    expect(celOf("[1, ...[2, ...[3, 4]], 5]")).toBe("[1, 2, 3, 4, 5]");
+  });
+  it("spreads a variable inline (mixed with literals)", () => {
+    expect(celOf("[1, ...ctx.arr, 2]")).toBe("([1] + arr + [2])");
+  });
+  it("supports a leading variable spread", () => {
+    expect(celOf("[...ctx.arr, 99]")).toBe("(arr + [99])");
+  });
+  it("supports a trailing variable spread", () => {
+    expect(celOf("[1, ...ctx.arr]")).toBe("([1] + arr)");
+  });
+  it("supports a sole variable spread (no extra elements)", () => {
+    expect(celOf("[...ctx.arr]")).toBe("arr");
+  });
+  it("supports two adjacent variable spreads", () => {
+    expect(celOf("[...ctx.a, ...ctx.b]")).toBe("(a + b)");
+  });
+  it("composes with element access (parens prevent precedence issues)", () => {
+    expect(celOf("[...ctx.a, ...ctx.b][0]")).toBe("(a + b)[0]");
+  });
+});
+
+describe("compile — object spread (Tier 1 batch F)", () => {
+  it("statically flattens a spread of an object literal", () => {
+    expect(celOf("({ a: 1, ...{ b: 2 }, c: 3 })")).toBe(
+      '({"a": 1, "b": 2, "c": 3})'
+    );
+  });
+  it("spreads a variable inline (mixed with key/value pairs)", () => {
+    expect(celOf("({ a: 1, ...ctx.obj, b: 2 })")).toBe(
+      '({"a": 1} + obj + {"b": 2})'
+    );
+  });
+  it("supports a leading variable spread", () => {
+    expect(celOf("({ ...ctx.obj, foo: 1 })")).toBe('(obj + {"foo": 1})');
+  });
+  it("supports a sole variable spread (the Object.assign replacement)", () => {
+    expect(celOf("({ ...ctx.a, ...ctx.b })")).toBe("(a + b)");
+  });
+  it("supports a single variable spread (no extra props)", () => {
+    // Author wrote outer parens; emitter strips spread's own parens to avoid
+    // double-wrap, but the source parens around a bare identifier survive.
+    expect(celOf("({ ...ctx.obj })")).toBe("(obj)");
+  });
+  it("preserves an empty object literal (author's parens survive)", () => {
+    expect(celOf("({})")).toBe("({})");
+  });
+});
+
+describe("compile — spread in call args is rejected (Tier 1 batch F)", () => {
+  it("rejects `Math.max(...arr)`", () => {
+    const r = compileExpr("Math.max(...ctx.arr)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+});
+
 describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => {
   it("passes `arr1 + arr2` through (CEL `+` concatenates lists)", () => {
     expect(celOf("ctx.a + ctx.b")).toBe("a + b");

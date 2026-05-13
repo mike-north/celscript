@@ -64,13 +64,19 @@ Symbols:
 | 🆕 `arr.concat(b, c)` | `arr + b + c` | variadic; works on strings too (CEL `+` concatenates both) |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
 | 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
+| 🆕 `[...arr]` | `arr` | sole-spread array literal |
+| 🆕 `[1, ...arr, 2]` | `([1] + arr + [2])` | mixed literal + variable spread; result is parenthesized for safe composition |
+| 🆕 `[1, ...[2, 3], 4]` | `[1, 2, 3, 4]` | statically flattened when the spread operand is itself an array literal (recurses for nested literals) |
 
 ## Map / object merging
 
 | TS | CEL output | Notes |
 |---|---|---|
 | 🆕 `map1 + map2` | `map1 + map2` | CEL `+` merges maps. JS `+` on plain objects is string-coercion, so this is type-checked by TS (a no-op for the JS reader but meaningful for CEL); Tier 2 will tighten the equivalence check |
-| 🆕 `{ ...a, ...b }` *(coming in Batch F)* | `a + b` | object spread is the conceptually-clean form; preserves the "non-mutating merge" identity in both TS and CEL |
+| 🆕 `{ ...obj }` | `obj` | sole-spread object literal |
+| 🆕 `{ ...a, ...b }` | `(a + b)` | canonical replacement for `Object.assign({}, a, b)` — non-mutating merge with right-side-wins on conflicting keys |
+| 🆕 `{ a: 1, ...obj, b: 2 }` | `({"a": 1} + obj + {"b": 2})` | mixed literal + variable spread; segments grouped so consecutive literal pairs stay together |
+| 🆕 `{ a: 1, ...{ b: 2 }, c: 3 }` | `{"a": 1, "b": 2, "c": 3}` | statically flattened when the spread operand is an object literal |
 
 `Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.
 
@@ -228,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
 | 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
 | 2026-05-13 | Tier 1 / E (revised) | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
 | 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |

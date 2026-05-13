@@ -100,7 +100,13 @@ export function emitCel(zone: CelZone, _sourceFile: ts.SourceFile): EmitResult {
 
 function emit(node: ts.Expression, ctx: EmitContext): string {
   if (ts.isParenthesizedExpression(node)) {
-    return `(${emit(node.expression, ctx)})`;
+    const inner = emit(node.expression, ctx);
+    // Avoid double-wrapping when the inner emission is itself a single
+    // balanced-paren expression — happens when an author writes outer parens
+    // around a spread expression whose emitter already adds parens for
+    // precedence safety.
+    if (isFullyWrapped(inner)) return inner;
+    return `(${inner})`;
   }
 
   if (ts.isNumericLiteral(node)) {
@@ -221,31 +227,11 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isArrayLiteralExpression(node)) {
-    const parts = node.elements.map((el) => emit(el, ctx));
-    return `[${parts.join(", ")}]`;
+    return emitArrayLiteral(node, ctx);
   }
 
   if (ts.isObjectLiteralExpression(node)) {
-    const parts: string[] = [];
-    for (const prop of node.properties) {
-      if (ts.isPropertyAssignment(prop)) {
-        const key = ts.isIdentifier(prop.name)
-          ? JSON.stringify(prop.name.text)
-          : ts.isStringLiteral(prop.name)
-            ? JSON.stringify(prop.name.text)
-            : emit(prop.name as ts.Expression, ctx);
-        parts.push(`${key}: ${emit(prop.initializer, ctx)}`);
-      } else {
-        ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "Only `key: value` object properties are allowed.",
-            prop
-          )
-        );
-      }
-    }
-    return `{${parts.join(", ")}}`;
+    return emitObjectLiteral(node, ctx);
   }
 
   if (ts.isCallExpression(node)) {
@@ -320,6 +306,21 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         `\`${op}\` mutates state; CEL expressions are side-effect free.`,
+        node
+      )
+    );
+    return "";
+  }
+
+  // SpreadElement reaching this point means it's in a position other than an
+  // array/object literal — i.e. function-call arguments (`f(...args)`). CEL
+  // has no variadic-call analogue, so reject. The array/object handlers
+  // never call `emit` on a SpreadElement, so this case only catches misuse.
+  if (ts.isSpreadElement(node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Spread in function-call arguments (`f(...args)`) isn't supported — CEL has no variadic-call analogue. Use spread inside array/object literals instead.",
         node
       )
     );
@@ -887,6 +888,147 @@ function emitWithBindings(
 
 function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {
   return createDiagnostic(code, message, { start: node.getStart(), end: node.getEnd() });
+}
+
+/**
+ * True iff `s` is a single balanced-paren expression — i.e., the leading
+ * `(` matches the final `)` and nothing else "breaks out" of the wrap.
+ *
+ * Distinguishes `(a + b)` (fully wrapped) from `(a) + (b)` (not wrapped —
+ * the outer parens belong to separate sub-expressions). Lets us collapse
+ * author-written parens that would otherwise double up with parens added
+ * by the spread emitter for precedence safety.
+ */
+function isFullyWrapped(s: string): boolean {
+  if (s.length < 2 || !s.startsWith("(") || !s.endsWith(")")) return false;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") {
+      depth--;
+      if (depth === 0 && i < s.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/**
+ * Lower an array literal with optional spread elements.
+ *
+ * Walks elements and groups them into segments:
+ *  - A run of non-spread elements becomes a `lit` segment, emitted as `[…]`
+ *  - A spread of an array LITERAL is statically inlined into the surrounding
+ *    `lit` segment (recursively, so `[1, ...[2, ...[3]]]` flattens cleanly)
+ *  - A spread of a VARIABLE becomes its own `spread` segment, emitted as-is
+ *
+ * Segments are joined with CEL `+` (which concatenates lists). Multi-segment
+ * results are parenthesised so the output composes safely with postfix
+ * operators (`[…][0]`, `.method()`, etc.) without precedence surprises.
+ */
+function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): string {
+  type Segment = { kind: "lit"; items: string[] } | { kind: "spread"; expr: string };
+  const segments: Segment[] = [];
+  let lit: string[] = [];
+
+  const flush = (): void => {
+    if (lit.length > 0) {
+      segments.push({ kind: "lit", items: lit });
+      lit = [];
+    }
+  };
+
+  const walk = (elements: ts.NodeArray<ts.Expression>): void => {
+    for (const el of elements) {
+      if (ts.isSpreadElement(el)) {
+        if (ts.isArrayLiteralExpression(el.expression)) {
+          walk(el.expression.elements);
+        } else {
+          flush();
+          segments.push({ kind: "spread", expr: emit(el.expression, ctx) });
+        }
+      } else {
+        lit.push(emit(el, ctx));
+      }
+    }
+  };
+
+  walk(node.elements);
+  flush();
+
+  if (segments.length === 0) return "[]";
+  if (segments.length === 1) {
+    const only = segments[0];
+    if (!only) return "[]";
+    return only.kind === "lit" ? `[${only.items.join(", ")}]` : only.expr;
+  }
+  const joined = segments
+    .map((s) => (s.kind === "lit" ? `[${s.items.join(", ")}]` : s.expr))
+    .join(" + ");
+  return `(${joined})`;
+}
+
+/**
+ * Lower an object literal with optional spread (`...obj`) properties.
+ *
+ * Mirrors the array-literal logic: runs of `key: value` properties become
+ * `lit` segments, spread of an object literal recurses, spread of a variable
+ * becomes its own segment. CEL `+` merges maps with right-side-wins on
+ * conflicting keys — same as JS object-spread semantics. Multi-segment
+ * outputs are parenthesised for safe composition.
+ */
+function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): string {
+  type Segment = { kind: "lit"; entries: string[] } | { kind: "spread"; expr: string };
+  const segments: Segment[] = [];
+  let lit: string[] = [];
+
+  const flush = (): void => {
+    if (lit.length > 0) {
+      segments.push({ kind: "lit", entries: lit });
+      lit = [];
+    }
+  };
+
+  const walk = (properties: ts.NodeArray<ts.ObjectLiteralElementLike>): void => {
+    for (const prop of properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        if (ts.isObjectLiteralExpression(prop.expression)) {
+          walk(prop.expression.properties);
+        } else {
+          flush();
+          segments.push({ kind: "spread", expr: emit(prop.expression, ctx) });
+        }
+      } else if (ts.isPropertyAssignment(prop)) {
+        const key = ts.isIdentifier(prop.name)
+          ? JSON.stringify(prop.name.text)
+          : ts.isStringLiteral(prop.name)
+            ? JSON.stringify(prop.name.text)
+            : emit(prop.name as ts.Expression, ctx);
+        lit.push(`${key}: ${emit(prop.initializer, ctx)}`);
+      } else {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Only `key: value` properties and `...spread` are allowed in object literals.",
+            prop
+          )
+        );
+      }
+    }
+  };
+
+  walk(node.properties);
+  flush();
+
+  if (segments.length === 0) return "{}";
+  if (segments.length === 1) {
+    const only = segments[0];
+    if (!only) return "{}";
+    return only.kind === "lit" ? `{${only.entries.join(", ")}}` : only.expr;
+  }
+  const joined = segments
+    .map((s) => (s.kind === "lit" ? `{${s.entries.join(", ")}}` : s.expr))
+    .join(" + ");
+  return `(${joined})`;
 }
 
 /**
