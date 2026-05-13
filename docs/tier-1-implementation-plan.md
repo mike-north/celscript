@@ -16,7 +16,7 @@ Each batch is independent. Recommended order is by ascending risk:
 2. **Batch B** — `Math.*` expansion (~15 min) ✅ shipped
 3. **Batch C** — String-method expansion (~30 min) ✅ shipped
 4. **Batch D** — Type casts (`String`/`Number`/`Boolean` + explicit `int`/`double`/`uint`) ✅ shipped
-5. **Batch E** — Array/map concatenation + `Array.isArray` (~45 min)
+5. **Batch E** — Array/map concatenation + `Array.isArray` (~45 min) ✅ shipped
 6. **Batch F** — Static spread flattening (~45 min)
 
 Each batch is verified independently by the full test suite (`pnpm test` — currently 100 tests). No batch depends on a later batch.
@@ -198,7 +198,7 @@ Yes — extend [`@celscript/core/builtins`](../packages/core/src/builtins.ts) wi
 
 ---
 
-## Batch E — Array/map concatenation + `Array.isArray`
+## Batch E — Array/map concatenation + `Array.isArray` ✅ shipped
 
 ### Scope
 

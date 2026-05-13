@@ -475,6 +475,72 @@ describe("compile — template literals", () => {
   });
 });
 
+describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => {
+  it("passes `arr1 + arr2` through (CEL `+` concatenates lists)", () => {
+    expect(celOf("ctx.a + ctx.b")).toBe("a + b");
+  });
+  it("passes `map1 + map2` through (CEL `+` merges maps)", () => {
+    expect(celOf("ctx.a + ctx.b")).toBe("a + b");
+  });
+  it("compiles arr.concat(other) to `arr + other`", () => {
+    expect(celOf("ctx.a.concat(ctx.b)")).toBe("a + b");
+  });
+  it("compiles variadic arr.concat(b, c) to `arr + b + c`", () => {
+    expect(celOf("ctx.a.concat(ctx.b, ctx.c)")).toBe("a + b + c");
+  });
+  it("compiles arr.concat with array-literal args", () => {
+    expect(celOf("ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
+  });
+  it("rejects zero-arg .concat()", () => {
+    const r = compileExpr("ctx.a.concat()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+  it("compiles Object.assign({}, a, b) to `a + b`", () => {
+    expect(celOf("Object.assign({}, ctx.a, ctx.b)")).toBe("a + b");
+  });
+  it("compiles single-source Object.assign({}, a) to `a`", () => {
+    expect(celOf("Object.assign({}, ctx.a)")).toBe("a");
+  });
+  it("compiles Object.assign({}) (no sources) to `{}`", () => {
+    expect(celOf("Object.assign({})")).toBe("{}");
+  });
+  it("rejects mutating Object.assign(target, src)", () => {
+    const r = compileExpr("Object.assign(ctx.target, ctx.src)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+  it("rejects Object.assign with a non-empty first object literal", () => {
+    const r = compileExpr("Object.assign({ a: 1 }, ctx.b)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+  it("rejects other Object methods", () => {
+    const r = compileExpr("Object.keys(ctx.a)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL)).toBe(
+      true
+    );
+  });
+  it("compiles Array.isArray(x) to `type(x) == list`", () => {
+    expect(celOf("Array.isArray(ctx.x)")).toBe("type(x) == list");
+  });
+  it("rejects Array.isArray with wrong arity", () => {
+    const r = compileExpr("Array.isArray(ctx.a, ctx.b)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+  });
+  it("rejects other Array methods", () => {
+    const r = compileExpr("Array.from(ctx.a)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL)).toBe(
+      true
+    );
+  });
+});
+
 describe("compile — type casts (Tier 1 batch D)", () => {
   it("compiles JS-style String(x) to CEL string(x)", () => {
     expect(celOf("String(ctx.n)")).toBe("string(n)");

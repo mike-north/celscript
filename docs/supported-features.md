@@ -61,6 +61,18 @@ Symbols:
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
 | `arr.includes(v)` | `v in arr` | value membership |
+| 🆕 `arr.concat(b, c)` | `arr + b + c` | variadic; works on strings too (CEL `+` concatenates both) |
+| 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
+| 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
+
+## Map / object merging
+
+| TS | CEL output | Notes |
+|---|---|---|
+| 🆕 `map1 + map2` | `map1 + map2` | CEL `+` merges maps |
+| 🆕 `Object.assign({}, a, b)` | `a + b` | non-mutating form only — `Object.assign(target, src)` is rejected because the mutation property doesn't survive CEL |
+| 🆕 `Object.assign({}, a)` | `a` | single source |
+| 🆕 `Object.assign({})` | `{}` | empty result |
 
 The callback body can itself be a block with `const` bindings — those nest cleanly inside the macro (see [Const bindings](#const-bindings)).
 
@@ -204,6 +216,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 1 / E | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Object.assign({}, a, b)` → `a + b` (non-mutating form only); `Array.isArray(x)` → `type(x) == list` |
 | 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |

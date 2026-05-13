@@ -499,6 +499,94 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       return "";
     }
 
+    // `Object.assign({}, ...maps)` → `m1 + m2 + ...`. Only the non-mutating
+    // form (empty `{}` as the first arg) is accepted — `Object.assign(t, s)`
+    // mutates `t` in JS, and that property doesn't survive in CEL (P4).
+    if (ts.isIdentifier(target) && target.text === "Object") {
+      if (method === "assign") {
+        const args = node.arguments;
+        if (args.length === 0) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`Object.assign()` needs at least one argument.",
+              node
+            )
+          );
+          return "";
+        }
+        const [first, ...rest] = args;
+        const isEmptyObjLiteral =
+          first &&
+          ts.isObjectLiteralExpression(first) &&
+          first.properties.length === 0;
+        if (!isEmptyObjLiteral) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "Only the non-mutating `Object.assign({}, …)` form is supported — the mutating form would change the first argument in JS, and CEL has no mutation primitive. Pass `{}` as the first arg, or use the `+` operator directly: `a + b`.",
+              first ?? node
+            )
+          );
+          return "";
+        }
+        if (rest.length === 0) return "{}";
+        return rest.map((a) => emit(a, ctx)).join(" + ");
+      }
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+          `\`Object.${method}()\` isn't supported. Only \`Object.assign({}, …)\` is recognized.`,
+          node
+        )
+      );
+      return "";
+    }
+
+    // `Array.isArray(x)` → `type(x) == list` (CEL's type-of check).
+    if (ts.isIdentifier(target) && target.text === "Array") {
+      if (method === "isArray") {
+        if (node.arguments.length !== 1) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`Array.isArray()` takes exactly one argument.",
+              node
+            )
+          );
+          return "";
+        }
+        const [arg] = node.arguments;
+        if (!arg) return "";
+        return `type(${emit(arg, ctx)}) == list`;
+      }
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+          `\`Array.${method}()\` isn't supported. Only \`Array.isArray(x)\` is recognized.`,
+          node
+        )
+      );
+      return "";
+    }
+
+    // `arr.concat(other, ...)` → `arr + other + ...`. CEL's `+` operator
+    // concatenates lists and strings with matching JS semantics.
+    if (method === "concat") {
+      if (node.arguments.length === 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.concat()` with no arguments is a no-op; drop the call.",
+            node
+          )
+        );
+        return "";
+      }
+      const parts = [emit(target, ctx), ...node.arguments.map((a) => emit(a, ctx))];
+      return parts.join(" + ");
+    }
+
     // `arr.includes(val)` — array value membership. CEL's `in` operator has
     // exactly the same value-equality semantics as `Array.prototype.includes`
     // for non-NaN values, so we emit `val in arr`.
