@@ -13,8 +13,8 @@ What follows is everything in Tier 1 that's **not yet shipped**, ordered by smal
 Each batch is independent. Recommended order is by ascending risk:
 
 1. **Batch A** — Numeric literal forms (~30 min) ✅ shipped
-2. **Batch B** — `Math.*` expansion (~15 min)
-3. **Batch C** — String-method expansion (~30 min)
+2. **Batch B** — `Math.*` expansion (~15 min) ✅ shipped
+3. **Batch C** — String-method expansion (~30 min) ✅ shipped
 4. **Batch D** — Type casts (`String`/`Number`/`Boolean`) (~1 hour, one design call)
 5. **Batch E** — Array/map concatenation + `Array.isArray` (~45 min)
 6. **Batch F** — Static spread flattening (~45 min)
@@ -109,7 +109,7 @@ Audit cel-go's `ext.Math()` to confirm which methods are reliably available. Ite
 
 ---
 
-## Batch C — String method expansion
+## Batch C — String method expansion ✅ shipped
 
 ### Scope
 

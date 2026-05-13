@@ -269,6 +269,44 @@ describe("compile — string method passthroughs", () => {
   });
 });
 
+describe("compile — additional string methods (Tier 1 batch C)", () => {
+  it("passes .substring(start) and .substring(start, end) through", () => {
+    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1, 4)");
+  });
+  it("passes .charAt(i) through (cel-go strings ext has it)", () => {
+    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
+  });
+  it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
+    expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
+    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+  it("passes .lastIndexOf(sub) and .lastIndexOf(sub, from) through", () => {
+    expect(celOf('ctx.s.lastIndexOf("x")')).toBe('s.lastIndexOf("x")');
+    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3)');
+  });
+  it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
+    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
+    // Variable args pass through unchanged in shape
+    expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
+  });
+  it("rejects `.slice(-n)` with a redirect to `substring(size(s) - n)`", () => {
+    const r = compileExpr("ctx.s.slice(-1)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects `.substr()` (deprecated in JS, not in CEL)", () => {
+    const r = compileExpr("ctx.s.substr(1, 3)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+});
+
 describe("compile — Math namespace", () => {
   it("compiles Math.min(a, b) to math.least(a, b)", () => {
     expect(celOf("Math.min(ctx.a, ctx.b)")).toBe("math.least(a, b)");

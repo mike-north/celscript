@@ -25,6 +25,10 @@ const STRING_METHOD_MAP: Record<string, string> = {
   trim: "trim",
   split: "split",
   replace: "replace",
+  substring: "substring",
+  charAt: "charAt",
+  indexOf: "indexOf",
+  lastIndexOf: "lastIndexOf",
   // Renames — JS spelling reaches the CEL string-extension function name
   toLowerCase: "lowerAscii",
   toUpperCase: "upperAscii",
@@ -441,6 +445,44 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       }
       const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
       return `math.${celName}(${args})`;
+    }
+
+    // `.slice(start, end?)` — JS slice with non-negative indices is
+    // semantically identical to `.substring(start, end?)`, which IS in the
+    // CEL strings extension. Reject literal negative indices (the property
+    // CEL can't carry) and rewrite the rest.
+    if (method === "slice") {
+      for (const arg of node.arguments) {
+        if (
+          ts.isPrefixUnaryExpression(arg) &&
+          arg.operator === ts.SyntaxKind.MinusToken &&
+          ts.isNumericLiteral(arg.operand)
+        ) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`.slice(-n)` (negative index) isn't supported — CEL's `substring` requires non-negative indices. Use `s.substring(size(s) - n)` for the last n characters, or `s.substring(0, size(s) - n)` to drop the last n.",
+              arg
+            )
+          );
+          return "";
+        }
+      }
+      const targetCel = emit(target, ctx);
+      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
+      return `${targetCel}.substring(${args})`;
+    }
+
+    // `.substr(start, length)` — deprecated in JS and not in CEL.
+    if (method === "substr") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.substr()` is deprecated in JavaScript and not supported. Use `.substring(start, end)` — note the second argument is an end *index*, not a length.",
+          node
+        )
+      );
+      return "";
     }
 
     // `arr.includes(val)` — array value membership. CEL's `in` operator has
