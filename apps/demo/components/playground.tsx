@@ -8,18 +8,55 @@ import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
 import { TemplatePicker } from "./template-picker";
+import { ThemePicker } from "./theme-picker";
 import { StatusBar } from "./status-bar";
-import { PANEL_PALETTE } from "./monaco-shared";
+import {
+  DEFAULT_THEME,
+  PANEL_PALETTE,
+  applyThemeChrome,
+  getMonacoThemeName,
+  isThemeKey,
+  type ThemeKey,
+} from "./monaco-shared";
 
 interface PlaygroundProps {
   initialSource: string;
 }
 
 const TREE_PANEL_HEIGHT = 520;
+const THEME_STORAGE_KEY = "celscript:theme";
 
 export function Playground({ initialSource }: PlaygroundProps) {
   const [source, setSource] = useState(initialSource);
   const [debouncedSource, setDebouncedSource] = useState(initialSource);
+  const [themeKey, setThemeKey] = useState<ThemeKey>(DEFAULT_THEME);
+
+  // Hydrate the saved theme on mount. Done in a layout effect so the swap
+  // happens before paint, avoiding a Cobalt2-default flash for users who
+  // previously chose a different theme.
+  useLayoutEffect(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved && isThemeKey(saved) && saved !== DEFAULT_THEME) {
+        setThemeKey(saved);
+      }
+    } catch {
+      // localStorage access can throw in private mode / disabled storage —
+      // fall back to the default theme silently.
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    applyThemeChrome(themeKey);
+  }, [themeKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeKey);
+    } catch {
+      // Persistence is best-effort; ignore storage failures.
+    }
+  }, [themeKey]);
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -54,6 +91,7 @@ export function Playground({ initialSource }: PlaygroundProps) {
   }, [debouncedSource]);
 
   const isBlocked = celResult === null;
+  const monacoTheme = getMonacoThemeName(themeKey);
 
   return (
     <main
@@ -75,19 +113,34 @@ export function Playground({ initialSource }: PlaygroundProps) {
           and decision tree appear further down the page.
         </p>
       </header>
-      <TemplatePicker
-        onLoad={(template) => {
-          setSource(template.source);
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 16,
+          flexWrap: "wrap",
         }}
-      />
+      >
+        <TemplatePicker
+          onLoad={(template) => {
+            setSource(template.source);
+          }}
+        />
+        <ThemePicker value={themeKey} onChange={setThemeKey} />
+      </div>
       <Panel title="Source (TypeScript)" autoHeight transitionHeight={false}>
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <Editor value={source} onChange={setSource} diagnostics={diagnostics} />
+          <Editor
+            value={source}
+            onChange={setSource}
+            diagnostics={diagnostics}
+            theme={monacoTheme}
+          />
           <StatusBar diagnostics={diagnostics} />
         </div>
       </Panel>
       <Panel title="Compiled CEL (read-only)" autoHeight blocked={isBlocked}>
-        <CelOutput cel={celResult} blocked={isBlocked} />
+        <CelOutput cel={celResult} blocked={isBlocked} theme={monacoTheme} />
       </Panel>
       <Panel
         title="Decision tree (outer branching)"

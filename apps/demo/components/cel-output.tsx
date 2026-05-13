@@ -4,10 +4,9 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import {
-  CELSCRIPT_THEME,
   PANEL_PALETTE,
   SHARED_GUTTER_OPTIONS,
-  registerCelscriptTheme,
+  registerAllThemes,
 } from "./monaco-shared";
 
 const MonacoEditor = dynamic(
@@ -18,23 +17,26 @@ const MonacoEditor = dynamic(
 interface CelOutputProps {
   cel: string | null;
   blocked?: boolean;
+  /** Registered Monaco theme name; see `getMonacoThemeName` in monaco-shared. */
+  theme: string;
 }
 
 // Approximate Monaco line height for fontSize 13, default lineHeight 1.5 ≈ 19–20px.
 // We require room for 2 lines so the panel never collapses below something legible.
 const MIN_MONACO_HEIGHT = 40;
 
-export function CelOutput({ cel, blocked = false }: CelOutputProps) {
+export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
   const [displayed, setDisplayed] = useState<string | null>(cel);
   const [editorHeight, setEditorHeight] = useState<number>(MIN_MONACO_HEIGHT);
   const [copied, setCopied] = useState(false);
 
-  if (blocked) {
-    return <BlockedBanner message="Resolve the source errors to see compiled CEL." />;
-  }
-
   // Format the CEL via Prettier in the background. Falls back to the raw
   // string if Prettier can't parse it (or hasn't loaded yet).
+  //
+  // NB: all hooks must run before the `blocked` early-return below — otherwise
+  // toggling between a valid and a blocked snippet changes the hook call count
+  // between renders and React errors out ("Rendered fewer hooks than
+  // expected"). Bailing out via JSX selection only is safe.
   useEffect(() => {
     if (!cel) {
       setDisplayed(null);
@@ -61,8 +63,12 @@ export function CelOutput({ cel, blocked = false }: CelOutputProps) {
     });
   }, [displayed, cel]);
 
+  if (blocked) {
+    return <BlockedBanner message="Resolve the source errors to see compiled CEL." />;
+  }
+
   const handleBeforeMount: BeforeMount = (monaco) => {
-    registerCelscriptTheme(monaco);
+    registerAllThemes(monaco);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
@@ -84,7 +90,7 @@ export function CelOutput({ cel, blocked = false }: CelOutputProps) {
         <div style={{ height: editorHeight + 16, padding: "8px 0" }}>
           <MonacoEditor
             language="typescript"
-            theme={CELSCRIPT_THEME}
+            theme={theme}
             value={displayed}
             beforeMount={handleBeforeMount}
             onMount={handleMount}

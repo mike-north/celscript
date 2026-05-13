@@ -1,11 +1,14 @@
 import type { Monaco } from "@monaco-editor/react";
-import Cobalt2 from "monaco-themes/themes/Cobalt2.json";
-import Dracula from "monaco-themes/themes/Dracula.json";
-import Monokai from "monaco-themes/themes/Monokai.json";
-import NightOwl from "monaco-themes/themes/Night Owl.json";
-import Nord from "monaco-themes/themes/Nord.json";
-import SolarizedDark from "monaco-themes/themes/Solarized-dark.json";
-import TomorrowNight from "monaco-themes/themes/Tomorrow-Night.json";
+// Theme JSONs are vendored under apps/demo/lib/themes/. They originate from
+// the `monaco-themes` package, whose `exports` field intentionally hides the
+// raw JSON files from bundlers — vendoring decouples us from that surface.
+import Cobalt2 from "../lib/themes/cobalt2.json";
+import Dracula from "../lib/themes/dracula.json";
+import Monokai from "../lib/themes/monokai.json";
+import NightOwl from "../lib/themes/night-owl.json";
+import Nord from "../lib/themes/nord.json";
+import SolarizedDark from "../lib/themes/solarized-dark.json";
+import TomorrowNight from "../lib/themes/tomorrow-night.json";
 
 /**
  * Monaco options shared between the source editor and the read-only CEL output.

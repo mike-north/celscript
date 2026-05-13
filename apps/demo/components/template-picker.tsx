@@ -41,9 +41,9 @@ export function TemplatePicker({ onLoad }: TemplatePickerProps) {
           setSelected("");
         }}
         style={{
-          background: "#1c2230",
-          color: "#e6e9ee",
-          border: "1px solid #2b3140",
+          background: "var(--btn-bg)",
+          color: "var(--btn-text)",
+          border: "1px solid var(--btn-border)",
           borderRadius: 6,
           padding: "4px 8px",
           fontSize: 12,

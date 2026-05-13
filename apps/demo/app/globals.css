@@ -45,3 +45,18 @@ code,
 pre {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+/*
+ * React Flow's stock Controls render in a light-mode palette (#fefefe button,
+ * #eee border) that sits invisibly on our dark panels. Override the documented
+ * CSS variables so the controls inherit our theme palette and re-tune
+ * automatically whenever applyThemeChrome() swaps the underlying tokens.
+ */
+.react-flow {
+  --xy-controls-button-background-color: var(--panel-header-bg);
+  --xy-controls-button-background-color-hover: var(--panel-bg);
+  --xy-controls-button-color: var(--page-text);
+  --xy-controls-button-color-hover: var(--page-text);
+  --xy-controls-button-border-color: var(--panel-border);
+  --xy-controls-box-shadow: 0 0 0 1px var(--panel-border);
+}

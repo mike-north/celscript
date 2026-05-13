@@ -118,7 +118,7 @@ export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
     >
       <MonacoEditor
         language="typescript"
-        theme={CELSCRIPT_THEME}
+        theme={theme}
         value={value}
         onChange={(v) => {
           onChange(v ?? "");
