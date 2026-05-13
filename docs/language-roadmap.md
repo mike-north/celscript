@@ -207,6 +207,7 @@ Every rejection below is grounded in principle 4: a defining semantic property o
 | `obj instanceof X` | Prototype chain lookup | Compare against the value directly |
 | `typeof x` | JS runtime type tags | Compare against the value directly |
 | `in` over array literals | JS checks index properties; CEL would check values | `.includes(x)` |
+| `Object.assign(target, …)` | mutates `target` — including the throwaway `Object.assign({}, …)` form, whose keyword identity is still mutation even when the target is discarded | object spread `{ ...a, ...b }` (preserves "non-mutating merge" identity) |
 | Tagged template literals | User-defined tag function executed at runtime | Inline the resulting expression |
 | `delete x.y` | Mutation | (no replacement — restructure the expression) |
 | `void x` | Discards the value of a side-effecting operand | (no replacement — CEL has no side effects) |

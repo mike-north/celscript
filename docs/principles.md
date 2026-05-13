@@ -92,6 +92,7 @@ A construct's "conceptual identity" is the semantic property a JS developer assu
 | `typeof x` | JS runtime type tags | comparison against the value |
 | `x!` (non-null assertion) | runtime claim "this isn't null" with no enforcement primitive in CEL (no `throw`) | optional chaining `a?.b` or explicit `a == null ? fallback : a.b` |
 | `'foo' in [array literal]` | index-property check (always false for strings on arrays) | `.includes(x)` |
+| `Object.assign(target, …)` | mutates the first argument — the keyword's defining property, present even in the throwaway `Object.assign({}, …)` form | object spread `{ ...a, ...b }` |
 | Tagged template literals | user-defined tag function executed at runtime | inline the resulting expression |
 
 When *no* surviving TS form exists (e.g. `delete`, `void`, `++`, mutation, `async`/`await`), reject without redirect — there's nothing to point at.

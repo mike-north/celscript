@@ -497,23 +497,14 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
       true
     );
   });
-  it("compiles Object.assign({}, a, b) to `a + b`", () => {
-    expect(celOf("Object.assign({}, ctx.a, ctx.b)")).toBe("a + b");
-  });
-  it("compiles single-source Object.assign({}, a) to `a`", () => {
-    expect(celOf("Object.assign({}, ctx.a)")).toBe("a");
-  });
-  it("compiles Object.assign({}) (no sources) to `{}`", () => {
-    expect(celOf("Object.assign({})")).toBe("{}");
-  });
-  it("rejects mutating Object.assign(target, src)", () => {
-    const r = compileExpr("Object.assign(ctx.target, ctx.src)");
+  it("rejects Object.assign({}, …) — even the throwaway-target form (P4: keyword identity is mutation)", () => {
+    const r = compileExpr("Object.assign({}, ctx.a, ctx.b)");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
       true
     );
   });
-  it("rejects Object.assign with a non-empty first object literal", () => {
-    const r = compileExpr("Object.assign({ a: 1 }, ctx.b)");
+  it("rejects mutating Object.assign(target, src)", () => {
+    const r = compileExpr("Object.assign(ctx.target, ctx.src)");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
       true
     );

@@ -69,10 +69,10 @@ Symbols:
 
 | TS | CEL output | Notes |
 |---|---|---|
-| 🆕 `map1 + map2` | `map1 + map2` | CEL `+` merges maps |
-| 🆕 `Object.assign({}, a, b)` | `a + b` | non-mutating form only — `Object.assign(target, src)` is rejected because the mutation property doesn't survive CEL |
-| 🆕 `Object.assign({}, a)` | `a` | single source |
-| 🆕 `Object.assign({})` | `{}` | empty result |
+| 🆕 `map1 + map2` | `map1 + map2` | CEL `+` merges maps. JS `+` on plain objects is string-coercion, so this is type-checked by TS (a no-op for the JS reader but meaningful for CEL); Tier 2 will tighten the equivalence check |
+| 🆕 `{ ...a, ...b }` *(coming in Batch F)* | `a + b` | object spread is the conceptually-clean form; preserves the "non-mutating merge" identity in both TS and CEL |
+
+`Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.
 
 The callback body can itself be a block with `const` bindings — those nest cleanly inside the macro (see [Const bindings](#const-bindings)).
 
@@ -216,7 +216,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
-| 2026-05-13 | Tier 1 / E | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Object.assign({}, a, b)` → `a + b` (non-mutating form only); `Array.isArray(x)` → `type(x) == list` |
+| 2026-05-13 | Tier 1 / E (revised) | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
 | 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |

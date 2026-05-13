@@ -499,44 +499,27 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       return "";
     }
 
-    // `Object.assign({}, ...maps)` → `m1 + m2 + ...`. Only the non-mutating
-    // form (empty `{}` as the first arg) is accepted — `Object.assign(t, s)`
-    // mutates `t` in JS, and that property doesn't survive in CEL (P4).
+    // `Object.assign` — rejected wholesale. The signature is
+    // `Object.assign(target, …sources)` and the operation's defining property
+    // is "mutate target and return it". CEL has no mutation primitive, so
+    // accepting any form (even `Object.assign({}, a, b)` with a throwaway
+    // target) would silently strip the keyword's identity (P4). The form
+    // whose identity survives is object spread `{...a, ...b}`.
     if (ts.isIdentifier(target) && target.text === "Object") {
       if (method === "assign") {
-        const args = node.arguments;
-        if (args.length === 0) {
-          ctx.diagnostics.push(
-            diag(
-              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-              "`Object.assign()` needs at least one argument.",
-              node
-            )
-          );
-          return "";
-        }
-        const [first, ...rest] = args;
-        const isEmptyObjLiteral =
-          first &&
-          ts.isObjectLiteralExpression(first) &&
-          first.properties.length === 0;
-        if (!isEmptyObjLiteral) {
-          ctx.diagnostics.push(
-            diag(
-              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-              "Only the non-mutating `Object.assign({}, …)` form is supported — the mutating form would change the first argument in JS, and CEL has no mutation primitive. Pass `{}` as the first arg, or use the `+` operator directly: `a + b`.",
-              first ?? node
-            )
-          );
-          return "";
-        }
-        if (rest.length === 0) return "{}";
-        return rest.map((a) => emit(a, ctx)).join(" + ");
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`Object.assign()` mutates its first argument — that property has no equivalent in CEL. Use object spread instead: `{ ...a, ...b }` creates a new merged map without mutation.",
+            node
+          )
+        );
+        return "";
       }
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
-          `\`Object.${method}()\` isn't supported. Only \`Object.assign({}, …)\` is recognized.`,
+          `\`Object.${method}()\` isn't supported.`,
           node
         )
       );
