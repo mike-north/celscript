@@ -136,64 +136,26 @@ The compiler builds a `ts.Program` with a `TypeChecker` (foundation in Batch G) 
 
 ---
 
-## Tier 3 — semantic rewrites (⏳ planned)
+## Tier 3 — semantic rewrites (✅ shipped)
 
-Builds on Tier 2. These are AST-pattern detections that rewrite an "imperative-looking" TS form into the equivalent CEL macro.
+Pattern-detections over the Tier 2 emitter that rewrite imperative-looking TS forms into the equivalent CEL macro or guarded expression. Detailed batch-by-batch plan in [`tier-3-implementation-plan.md`](./tier-3-implementation-plan.md).
 
-### IIFE → `cel.bind` lift
+### What's in
 
-```ts
-((x: T) => body)(value)  ⇒  cel.bind(x, value, body)
-```
+| Feature | Lowering | Batch |
+|---|---|---|
+| Optional chaining `a?.b`, `a?.[i]` | `cel.bind(__t, a, __t == null ? null : __t.b)` (nested one bind per `?.`) | M |
+| Nullish coalescing `a ?? d` | `cel.bind(__t, a, __t == null ? d : __t)` | M |
+| IIFE `((x, y) => body)(a, b)` | `cel.bind(x, a, cel.bind(y, b, body))` (block or expression body) | N |
+| Constrained `for-of` / `for-in` → `.exists` / `.all` | `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` lifts to `iter.exists/all(x, …)` | O |
+| Optional-chain seam `a?.b ?? d` | folded — fallback inlined at each `?.` step's null branch and a final inline check, saving one `cel.bind` over the naive composition | P |
 
-The plumbing already exists from Tier-1 `const` bindings; this is shape detection over the same emitter.
+Together these close the `x!` story: where vanilla-TS authors reach for non-null assertion, celscript authors write `ctx.user?.role ?? "guest"` and get safe null-checked access with a faithful CEL lowering.
 
-### Optional chaining & nullish coalescing
+### Out of scope
 
-The full optional-chaining family lowers uniformly:
-
-```ts
-a?.b                     // property access
-a?.[i]                   // index access
-a?.()                    // call
-a?.b ?? "default"        // with fallback
-```
-
-Lowering, conservative (no extra extensions required):
-
-```
-a?.b                     ⇒  a == null ? null : a.b
-a?.[i]                   ⇒  a == null ? null : a[i]
-a ?? d                   ⇒  a == null ? d : a
-a?.b ?? d                ⇒  a == null ? d : a.b
-```
-
-A type-aware path (Tier 2 prerequisite) can use `has(a.b)` for map-shaped operands to disambiguate "key absent" from "key present but null". Alternatively, if the host enables the CEL **optionals** extension, the compiler can emit native optional syntax (`a.?b`, `a.?b.orValue(d)`) which is shorter and more idiomatic on the CEL side.
-
-**Why this matters for `x!`.** Optional chaining is the runtime-safe replacement for non-null assertion. Where a vanilla-TS author might reach for `ctx.user!.name`, the celscript author writes `ctx.user?.name` (and `?? defaultValue` if they need a non-null result). That's a form whose identity *does* survive CEL — null-checked access with no throw needed.
-
-### Constrained `for…of` / `for…in` lift
-
-Shapes that map cleanly to existing macros:
-
-```ts
-// existence
-for (const r of arr) { if (predicate(r)) return true; }
-return false;
-// → arr.exists(r, predicate)
-
-// universal
-for (const x of arr) { if (!predicate(x)) return false; }
-return true;
-// → arr.all(x, predicate)
-
-// for…in for object keys
-for (const k in obj) { if (predicate(k)) return true; }
-return false;
-// → obj.exists(k, predicate)
-```
-
-Constraints for safe lift: arrow body is a `Block`; loop body is exactly `if (cond) return <literal-bool>;`; trailing statement is `return <opposite-literal-bool>;`; no `break`/`continue`/mutation/nested loops; loop variable used only inside the predicate. Anything else → reject with a hint pointing at the macro form.
+- `?.()` (optional call) — celscript doesn't allow arbitrary call expressions in the first place, so optional calls have nothing to short-circuit
+- Native CEL `optionals` extension (`a.?b`, `a.?b.orValue(d)`) — a future "emit native optionals when host enables the extension" mode is possible but isn't shipping by default since the bindings-based form is portable across all CEL runtimes
 
 ---
 

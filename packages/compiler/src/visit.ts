@@ -437,6 +437,19 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
       );
       return "";
     case ts.SyntaxKind.QuestionQuestionToken: {
+      // Batch P seam optimization: when the LHS is an optional chain, fold
+      // the `??` fallback directly into each `?.` step's null branch and
+      // into a final inline null check. This saves one `cel.bind` over the
+      // naive composition (which would bind both the chain result and then
+      // null-check it against the fallback).
+      const left = unwrapParens(node.left);
+      if (
+        (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) &&
+        isOutermostOptionalChain(left)
+      ) {
+        const fallback = emit(node.right, ctx);
+        return emitOptionalChainWithFallback(left, fallback, ctx);
+      }
       const name = freshBindName(ctx);
       return `cel.bind(${name}, ${emit(node.left, ctx)}, ${name} == null ? ${emit(
         node.right,
@@ -1391,6 +1404,75 @@ function emitOptionalChain(
   }
   const receiver = emit(cursor as ts.Expression, ctx);
   return buildChain(receiver, steps, ctx);
+}
+
+/**
+ * Variant of `emitOptionalChain` used at the `a?.b ?? d` seam. Substitutes
+ * the `??` fallback `d` in place of `null` at every short-circuit point
+ * (each `?.` step's null branch and the final value's null check), so the
+ * whole `optional-chain ?? d` expression flattens into a single guarded
+ * chain instead of two stacked `cel.bind`s.
+ *
+ * Compared to the naive composition (Batch M behavior):
+ *
+ *   a?.b ?? d
+ *   →  cel.bind(__t1, cel.bind(__t2, a, __t2 == null ? null : __t2.b),
+ *        __t1 == null ? d : __t1)
+ *
+ * vs. Batch P:
+ *
+ *   →  cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))
+ *
+ * Same number of null checks; one fewer `cel.bind` and the structure mirrors
+ * the source. The fallback is inlined textually at each substitution point —
+ * CEL has no side effects so repeated evaluation is purely a code-size cost.
+ */
+function emitOptionalChainWithFallback(
+  top: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  fallback: string,
+  ctx: EmitContext
+): string {
+  const steps: ChainStep[] = [];
+  let cursor: ts.Node = top;
+  while (
+    (ts.isPropertyAccessExpression(cursor) || ts.isElementAccessExpression(cursor)) &&
+    cursor.flags & ts.NodeFlags.OptionalChain
+  ) {
+    const optional = cursor.questionDotToken !== undefined;
+    if (ts.isPropertyAccessExpression(cursor)) {
+      steps.unshift({ kind: "prop", name: cursor.name.text, optional });
+    } else {
+      steps.unshift({
+        kind: "index",
+        index: emit(cursor.argumentExpression, ctx),
+        optional,
+      });
+    }
+    cursor = cursor.expression;
+  }
+  const receiver = emit(cursor as ts.Expression, ctx);
+  return buildChainWithFallback(receiver, steps, fallback, ctx);
+}
+
+function buildChainWithFallback(
+  receiver: string,
+  steps: readonly ChainStep[],
+  fallback: string,
+  ctx: EmitContext
+): string {
+  if (steps.length === 0) {
+    // Final null check on the chain's value — inlined (not bound) so the
+    // whole seam stays at one fewer `cel.bind` than the unfused form.
+    return `(${receiver} == null ? ${fallback} : ${receiver})`;
+  }
+  const [step, ...rest] = steps;
+  if (!step) return receiver;
+  if (step.optional) {
+    const name = freshBindName(ctx);
+    const inner = buildChainWithFallback(applyStep(name, step), rest, fallback, ctx);
+    return `cel.bind(${name}, ${receiver}, ${name} == null ? ${fallback} : ${inner})`;
+  }
+  return buildChainWithFallback(applyStep(receiver, step), rest, fallback, ctx);
 }
 
 function buildChain(receiver: string, steps: readonly ChainStep[], ctx: EmitContext): string {

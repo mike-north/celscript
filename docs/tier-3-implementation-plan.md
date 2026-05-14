@@ -108,7 +108,7 @@ Anything else → reject with a hint pointing at the macro form.
 
 ---
 
-## Batch P — Optional-chain seam optimization
+## Batch P — Optional-chain seam optimization ✅ shipped
 
 ### Scope
 

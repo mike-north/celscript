@@ -154,7 +154,16 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 
 Requires the **bindings** extension on the host (same one used by `const`). Each `?.` introduces one `cel.bind` so the receiver is evaluated exactly once even when it appears in both the null check and the success branch.
 
-The verbose composition `(a?.b) ?? d` produces two nested `cel.bind` calls; a future Tier 3 batch P will tighten this seam into a single guarded expression.
+When `??` directly wraps an optional chain, the seam is fused: the fallback is inlined into each `?.` step's null branch and into a final inline null check, saving one `cel.bind` over the naive composition.
+
+```ts
+a?.b ?? d
+// → cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))
+
+a?.b?.c ?? d
+// → cel.bind(__t1, a, __t1 == null ? d :
+//     cel.bind(__t2, __t1.b, __t2 == null ? d : (__t2.c == null ? d : __t2.c)))
+```
 
 ## Type-only annotations (stripped)
 
@@ -310,6 +319,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 3 / P | Optional-chain seam optimization: when `??` directly wraps an optional chain, the fallback is folded into each `?.` step's null branch and into a final inline null check on the chain's value, saving one `cel.bind` over the naive composition. Plain `??` (without an optional chain on the left) is unchanged. |
 | 2026-05-13 | Tier 3 / N | IIFE → `cel.bind` lift: `((x, y) => body)(a, b)` lowers to a nested `cel.bind` chain. Supports expression and block bodies (which can themselves contain const declarations or the Tier 3 macro-lift loop). Rejects rest params, default values, destructuring, and arg-count mismatches. |
 | 2026-05-13 | Tier 3 / O | Constrained `for-of` / `for-in` lift: `for (const x of/in iter) { if (cond) return <bool>; } return <opposite-bool>;` lowers to `.exists(x, cond)` or `.all(x, !cond)` (with `!` unwrapped when natural). Anything outside the strict shape rejects with a hint pointing at `.some()` / `.every()` callbacks. `const` declarations before the loop bind in scope of the predicate. |
 | 2026-05-13 | Tier 3 / M | Optional chaining (`a?.b`, `a?.[i]`, multi-step chains) and nullish coalescing (`a ?? d`) lower to `cel.bind`-guarded expressions. Updates the `x!` rejection message to point at the new feature. |

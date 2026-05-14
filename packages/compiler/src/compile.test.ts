@@ -938,12 +938,12 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
       'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
     );
   });
-  it("composes with optional chaining (verbose, pre-Batch-P)", () => {
-    // The two lowerings stack. The outer `??` allocates its bind name first
-    // (__t1), then descends into the optional chain which allocates __t2.
-    // Batch P will tighten the seam.
+  it("fuses with optional chaining at the seam (Batch P)", () => {
+    // Batch P collapses the verbose two-bind composition into a single
+    // guarded chain: each `?.` step takes the fallback directly, and the
+    // final value gets an inline null check.
     expect(celOf('ctx.user?.role ?? "guest"')).toBe(
-      'cel.bind(__t1, cel.bind(__t2, user, __t2 == null ? null : __t2.role), __t1 == null ? "guest" : __t1)'
+      'cel.bind(__t1, user, __t1 == null ? "guest" : (__t1.role == null ? "guest" : __t1.role))'
     );
   });
   it("works with a chain of `??` (left-associative per JS spec)", () => {
@@ -1124,6 +1124,53 @@ describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
     expect(
       r.diagnostics.some((d) => d.message.includes("destructuring isn't supported"))
     ).toBe(true);
+  });
+});
+
+describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => {
+  it("fuses single-step `a?.b ?? d` into one bind with inline final null check", () => {
+    expect(celOf("ctx.a?.b ?? ctx.d")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))"
+    );
+  });
+  it("fuses two-step `a?.b?.c ?? d` with one bind per `?.` step", () => {
+    expect(celOf("ctx.a?.b?.c ?? ctx.d")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? d : cel.bind(__t2, __t1.b, __t2 == null ? d : (__t2.c == null ? d : __t2.c)))"
+    );
+  });
+  it("fuses `a?.b.c ?? d` (chain continues after `?.` without further short-circuit)", () => {
+    // The `.c` step is not optional — the fused chain folds `.c` into the
+    // first step's success branch and the final inline null check uses the
+    // full `.b.c` access.
+    expect(celOf("ctx.a?.b.c ?? ctx.d")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? d : (__t1.b.c == null ? d : __t1.b.c))"
+    );
+  });
+  it("fuses `a?.[i] ?? d`", () => {
+    expect(celOf('ctx.arr?.[0] ?? "missing"')).toBe(
+      'cel.bind(__t1, arr, __t1 == null ? "missing" : (__t1[0] == null ? "missing" : __t1[0]))'
+    );
+  });
+  it("does NOT fuse a plain `a ?? d` (no optional chain on the left)", () => {
+    // Bare nullish coalescing — no fusion target, default Batch M lowering.
+    expect(celOf('ctx.name ?? "anon"')).toBe(
+      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+    );
+  });
+  it("does NOT fuse when the optional chain is hidden behind a non-pass-through expression", () => {
+    // `(a?.b + "x") ?? d` — the LHS of `??` is a BinaryExpression, not an
+    // optional chain at the top. Fall through to default. Author's parens
+    // around the addition are preserved on emit.
+    expect(celOf('(ctx.a?.b + "x") ?? "z"')).toBe(
+      'cel.bind(__t1, (cel.bind(__t2, a, __t2 == null ? null : __t2.b) + "x"), __t1 == null ? "z" : __t1)'
+    );
+  });
+  it("composes correctly when used inside a larger expression", () => {
+    // Author wrote parens around the `??` expression; the emitter preserves
+    // them. The compose result is still correct CEL.
+    expect(celOf('(ctx.user?.role ?? "guest") === "admin"')).toBe(
+      '(cel.bind(__t1, user, __t1 == null ? "guest" : (__t1.role == null ? "guest" : __t1.role))) == "admin"'
+    );
   });
 });
 
