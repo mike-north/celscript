@@ -1250,3 +1250,43 @@ describe("compile — entry-point detection", () => {
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE)).toBe(true);
   });
 });
+
+describe("compile — browser path (synthetic lib activates type-aware defenses)", () => {
+  // Simulates the in-browser environment by passing `host: "browser"` to the
+  // compiler — same code path that runs when `ts.sys` is undefined at
+  // runtime, but explicit so we can exercise it from Node. The synthetic
+  // minimal lib (Array, ReadonlyArray, Record) replaces the standard
+  // `lib.es*.d.ts` so the checker still recognizes `T[]` and `Record<K, V>`.
+  it("rejects `for-in` over a typed `string[]` even without real lib files", () => {
+    const r = compile(
+      `import { expr } from "@celscript/core";\n` +
+        `type Ctx = { roles: string[]; req: string };\n` +
+        `export default expr<Ctx>((ctx) => {\n` +
+        `  for (const r in ctx.roles) { if (r === ctx.req) return true; }\n` +
+        `  return false;\n` +
+        `});`,
+      { host: "browser" }
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("iterates index strings")
+      )
+    ).toBe(true);
+  });
+
+  it("lifts `for-in` over `Record<string, T>` cleanly under the synthetic lib", () => {
+    // Record<K, V> resolves only because the synthetic lib declares it.
+    const r = compile(
+      `import { expr } from "@celscript/core";\n` +
+        `type Ctx = { labels: Record<string, string>; prefix: string };\n` +
+        `export default expr<Ctx>((ctx) => {\n` +
+        `  for (const k in ctx.labels) { if (k === ctx.prefix) return true; }\n` +
+        `  return false;\n` +
+        `});`,
+      { host: "browser" }
+    );
+    expect(r.zones[0]?.cel).toBe("labels.exists(k, k == prefix)");
+  });
+});

@@ -6,6 +6,17 @@ import { emitCel } from "./visit.js";
 export interface CompileOptions {
   /** Synthetic filename for the source — only affects diagnostics. */
   readonly fileName?: string;
+  /**
+   * Which compiler host to build:
+   *  - `"auto"` (default) — wraps `ts.createCompilerHost` when `ts.sys` is
+   *    available (Node), otherwise uses the synthetic browser host
+   *  - `"node"` — force the Node host (only valid in environments where
+   *    `ts.sys` is defined)
+   *  - `"browser"` — force the synthetic host with the minimal lib (Array,
+   *    ReadonlyArray, Record). Use this to exercise the browser code path
+   *    from Node tests, or to opt out of host disk access when bundling.
+   */
+  readonly host?: "auto" | "node" | "browser";
 }
 
 export interface CompiledZone {
@@ -56,6 +67,38 @@ declare module "@celscript/core" {
 }
 `;
 
+/**
+ * Synthetic lib path served to the program. In Node, the host delegates
+ * lib resolution to `ts.createCompilerHost`, which loads the real
+ * `lib.es*.d.ts` files. In the browser there's no filesystem, so we supply
+ * a *minimal* lib that declares the handful of well-known globals the
+ * checker needs to recognize TypeScript shorthand like `T[]` (which
+ * desugars to `Array<T>`) and `Record<K, V>`. Without this, Tier 2 features
+ * that rely on `checker.isArrayType` — most importantly the `for-in` over
+ * a typed array defense — silently no-op.
+ */
+const SYNTHETIC_LIB_PATH = "/__celscript_minimal_lib__.d.ts";
+
+/**
+ * Just enough of `lib.es5.d.ts` for the type checker to resolve `T[]`,
+ * `readonly T[]`, and `Record<K, V>`. The declarations are surface-only
+ * (no method bodies, no extra methods) because we only care about
+ * identity recognition, not method-resolution. The real `lib.es5.d.ts`
+ * declares richer prototypes; when running in Node the real host's lib
+ * files take precedence over this one.
+ */
+const SYNTHETIC_LIB_DTS = `
+interface Array<T> {
+  readonly length: number;
+  [n: number]: T;
+}
+interface ReadonlyArray<T> {
+  readonly length: number;
+  readonly [n: number]: T;
+}
+type Record<K extends keyof any, T> = { [P in K]: T };
+`;
+
 const PROGRAM_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.Latest,
   module: ts.ModuleKind.ESNext,
@@ -67,7 +110,7 @@ const PROGRAM_OPTIONS: ts.CompilerOptions = {
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const fileName = options.fileName ?? "/input.ts";
-  const program = buildProgram(source, fileName);
+  const program = buildProgram(source, fileName, options.host ?? "auto");
   const sourceFile = program.getSourceFile(fileName);
   if (!sourceFile) {
     // Should be unreachable — the host always returns our source.
@@ -124,23 +167,40 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
  * for globals, primitives, and built-in generics.
  *
  * In the **browser**, `ts.sys` is undefined (no filesystem). We provide a
- * fully synthetic host that only knows about our virtual files. The checker
- * still runs, but anything depending on lib types degrades to `any`. That's
- * the graceful-degradation contract: Tier 1 syntactic features keep working,
- * and Tier 2 type-aware features no-op (fall back to current behavior) when
- * the operand's type can't be resolved.
+ * fully synthetic host that only knows about our virtual files plus a
+ * minimal synthetic lib (Array, ReadonlyArray, Record) — just enough for
+ * the checker to recognize `T[]`, `readonly T[]`, and `Record<K, V>` so
+ * Tier 2 array-aware defenses fire instead of silently passing typed
+ * arrays through. Things still missing from the real lib (Math globals,
+ * String prototype, etc.) degrade to `any`; that matches existing
+ * graceful-degradation behavior for the in-browser demo.
  */
-function buildProgram(source: string, fileName: string): ts.Program {
+function buildProgram(
+  source: string,
+  fileName: string,
+  hostMode: "auto" | "node" | "browser"
+): ts.Program {
   const virtual = new Map<string, string>([
     [AMBIENT_PATH, AMBIENT_DTS],
     [fileName, source],
   ]);
 
   // `ts.sys` is typed as a required `ts.System` but is `undefined` at runtime
-  // in non-Node environments (browsers, web workers, edge). The typeof check
-  // is the only honest cross-environment detection.
-  const realHost: ts.CompilerHost | null =
-    typeof ts.sys === "undefined" ? null : ts.createCompilerHost(PROGRAM_OPTIONS);
+  // in non-Node environments (browsers, web workers, edge). For `"auto"`
+  // we detect; `"node"` / `"browser"` skip detection (the latter is what
+  // tests use to exercise the browser code path from Node).
+  const useNodeHost =
+    hostMode === "node" ||
+    (hostMode === "auto" && typeof ts.sys !== "undefined");
+  const realHost: ts.CompilerHost | null = useNodeHost
+    ? ts.createCompilerHost(PROGRAM_OPTIONS)
+    : null;
+  // Only the browser path adds the synthetic lib — in Node, the real host
+  // already loads the full lib.es*.d.ts files and a stub `Array<T>` here
+  // would shadow them.
+  if (realHost === null) {
+    virtual.set(SYNTHETIC_LIB_PATH, SYNTHETIC_LIB_DTS);
+  }
 
   const host: ts.CompilerHost = {
     getSourceFile(name, langVersion, onError, shouldCreate) {
@@ -151,7 +211,7 @@ function buildProgram(source: string, fileName: string): ts.Program {
       return realHost?.getSourceFile(name, langVersion, onError, shouldCreate);
     },
     getDefaultLibFileName: (opts) =>
-      realHost?.getDefaultLibFileName(opts) ?? "/lib.d.ts",
+      realHost?.getDefaultLibFileName(opts) ?? SYNTHETIC_LIB_PATH,
     writeFile: () => {
       // noop — we never emit.
     },
@@ -164,8 +224,16 @@ function buildProgram(source: string, fileName: string): ts.Program {
     readFile: (name) => virtual.get(name) ?? realHost?.readFile(name),
   };
 
+  // In the browser, force the synthetic lib into the program as a root file
+  // so the checker actually loads it. `getDefaultLibFileName` alone isn't
+  // enough — it's only consulted if the program includes a "lib reference."
+  const rootNames =
+    realHost === null
+      ? [fileName, AMBIENT_PATH, SYNTHETIC_LIB_PATH]
+      : [fileName, AMBIENT_PATH];
+
   return ts.createProgram({
-    rootNames: [fileName, AMBIENT_PATH],
+    rootNames,
     options: PROGRAM_OPTIONS,
     host,
   });
