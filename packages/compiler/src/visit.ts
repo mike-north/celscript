@@ -494,6 +494,14 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
 }
 
 function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
+  // Tier 3 IIFE lift: `((x, y) => body)(a, b)` → `cel.bind(x, a, cel.bind(y, b, body))`.
+  // Pattern detection: a CallExpression whose callee (after stripping any
+  // surrounding parens) is an ArrowFunction.
+  const callee = unwrapParens(node.expression);
+  if (ts.isArrowFunction(callee)) {
+    return emitIIFE(callee, node, ctx);
+  }
+
   if (ts.isPropertyAccessExpression(node.expression)) {
     const method = node.expression.name.text;
     const target = node.expression.expression;
@@ -1209,6 +1217,92 @@ function parseLoopVariable(
     return null;
   }
   return decl.name.text;
+}
+
+/**
+ * Lower an IIFE `((P1, …) => body)(A1, …)` into a nested `cel.bind` chain:
+ *
+ *   cel.bind(P1, A1, cel.bind(P2, A2, … body))
+ *
+ * Each parameter becomes a binding scoped over the rest of the chain and
+ * the body — same semantics as `const P1 = A1; const P2 = A2; …; return body;`
+ * inside a block-bodied arrow. Reuses `emitWithBindingsAround` so the body
+ * can be either an expression or a block (which itself can contain const
+ * declarations or a Tier 3 macro-lift loop).
+ *
+ * Rejections:
+ *  - parameter count ≠ argument count
+ *  - destructuring or rest parameters
+ *  - parameter default values (would be evaluated lazily in JS but eagerly here)
+ */
+function emitIIFE(
+  arrow: ts.ArrowFunction,
+  call: ts.CallExpression,
+  ctx: EmitContext
+): string {
+  // Validate each parameter's shape first — rest / default / destructuring
+  // each carry their own diagnostic, and rest in particular needs to fire
+  // before the arg-count check (since rest collapses many args into one
+  // parameter).
+  for (const p of arrow.parameters) {
+    if (p.dotDotDotToken) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Rest parameters (`...args`) aren't supported in IIFEs — CEL has no variadic call form.",
+          p
+        )
+      );
+      return "";
+    }
+    if (p.initializer) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Default parameter values aren't supported in IIFEs — pass the value explicitly at the call site.",
+          p.initializer
+        )
+      );
+      return "";
+    }
+    if (!ts.isIdentifier(p.name)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "IIFE parameter must be a single identifier — destructuring isn't supported.",
+          p.name
+        )
+      );
+      return "";
+    }
+  }
+
+  if (arrow.parameters.length !== call.arguments.length) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `IIFE argument count (${String(call.arguments.length)}) doesn't match parameter count (${String(arrow.parameters.length)}). Each parameter must receive exactly one argument.`,
+        call
+      )
+    );
+    return "";
+  }
+
+  const bindings: ConstBinding[] = [];
+  for (let i = 0; i < arrow.parameters.length; i++) {
+    const p = arrow.parameters[i];
+    const a = call.arguments[i];
+    if (!p || !a || !ts.isIdentifier(p.name)) continue;
+    bindings.push({ name: p.name.text, initializer: a });
+  }
+
+  const body = arrow.body;
+  const result = emitWithBindingsAround(
+    bindings,
+    () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
+    ctx
+  );
+  return result ?? "";
 }
 
 function unwrapParens(expr: ts.Expression): ts.Expression {

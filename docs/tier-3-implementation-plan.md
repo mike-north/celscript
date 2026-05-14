@@ -68,7 +68,7 @@ Update the `x!` rejection diagnostic to point at `a?.b` and `a ?? d` as the now-
 
 ---
 
-## Batch N — IIFE → `cel.bind` lift
+## Batch N — IIFE → `cel.bind` lift ✅ shipped
 
 ### Scope
 

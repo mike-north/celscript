@@ -1070,6 +1070,63 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
   });
 });
 
+describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
+  it("lifts a single-param IIFE with an expression body", () => {
+    expect(celOf('((x) => x === "admin")(ctx.user.role)')).toBe(
+      'cel.bind(x, user.role, x == "admin")'
+    );
+  });
+  it("lifts a multi-param IIFE into a nested cel.bind chain", () => {
+    expect(celOf("((a, b) => a > b)(ctx.x, ctx.y)")).toBe(
+      "cel.bind(a, x, cel.bind(b, y, a > b))"
+    );
+  });
+  it("lifts a zero-arg IIFE (drops the bind entirely)", () => {
+    expect(celOf('(() => "constant")()')).toBe('"constant"');
+  });
+  it("lifts an IIFE with a block body containing const declarations", () => {
+    expect(
+      celOf("((x) => { const y = x + 1; return y * 2; })(ctx.n)")
+    ).toBe("cel.bind(x, n, cel.bind(y, x + 1, y * 2))");
+  });
+  it("lifts an IIFE wrapping a macro-lift loop", () => {
+    expect(
+      celOf(
+        '((target) => { for (const r of ctx.roles) { if (r === target) return true; } return false; })("admin")'
+      )
+    ).toBe('cel.bind(target, "admin", roles.exists(r, r == target))');
+  });
+  it("composes with optional chaining inside the IIFE body", () => {
+    expect(celOf("((u) => u?.name)(ctx.user)")).toBe(
+      "cel.bind(u, user, cel.bind(__t1, u, __t1 == null ? null : __t1.name))"
+    );
+  });
+  it("rejects an IIFE with mismatched arg count", () => {
+    const r = compileExpr("((a, b) => a)(ctx.x)");
+    expect(
+      r.diagnostics.some((d) => d.message.includes("doesn't match parameter count"))
+    ).toBe(true);
+  });
+  it("rejects an IIFE with a rest parameter", () => {
+    const r = compileExpr("((...args) => args)(ctx.x, ctx.y)");
+    expect(
+      r.diagnostics.some((d) => d.message.includes("Rest parameters"))
+    ).toBe(true);
+  });
+  it("rejects an IIFE with a default parameter value", () => {
+    const r = compileExpr('((x = "default") => x)(ctx.maybe)');
+    expect(
+      r.diagnostics.some((d) => d.message.includes("Default parameter values"))
+    ).toBe(true);
+  });
+  it("rejects an IIFE with a destructured parameter", () => {
+    const r = compileExpr("(({ a }) => a)(ctx.obj)");
+    expect(
+      r.diagnostics.some((d) => d.message.includes("destructuring isn't supported"))
+    ).toBe(true);
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `
