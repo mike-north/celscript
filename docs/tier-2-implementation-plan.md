@@ -128,7 +128,7 @@ if (isAssignableToString(receiverType)) {
 
 ---
 
-## Batch I — Reject `===` between statically disjoint types
+## Batch I — Reject `===` between statically disjoint types ✅ shipped
 
 ### Scope
 

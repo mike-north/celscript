@@ -239,6 +239,7 @@ Issued from [`packages/compiler/src/diagnostics.ts`](../packages/compiler/src/di
 | `CEL007` `UNBOUND_IDENTIFIER` | Identifier not in scope (not context param, not `boundIdentifiers`, not a builtin) |
 | `CEL008` `INVALID_ZONE_SHAPE` | Missing `export default expr(...)`, or block body doesn't end with `return` |
 | `CEL009` `IN_OVER_ARRAY` | `val in [array literal]` |
+| `CEL010` `STATIC_TYPE_MISMATCH` | `===` / `!==` between operands whose TS types share no values |
 | `CEL999` `INTERNAL_UNHANDLED` | Compiler bug — unhandled AST node kind |
 
 Demo-only:

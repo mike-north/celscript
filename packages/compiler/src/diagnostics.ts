@@ -25,6 +25,10 @@ export const DIAGNOSTIC_CODES = {
   /** `val in [array literal]` — JS checks index properties, CEL checks value
    *  membership; the two evaluate differently. Use `.includes()` instead. */
   IN_OVER_ARRAY: "CEL009",
+  /** `===` or `!==` between operands whose TypeScript types share no values
+   *  (e.g. `ctx.n === "x"` with `ctx.n: number`). JS returns `false`, CEL
+   *  errors at runtime — surface it at compile time instead. */
+  STATIC_TYPE_MISMATCH: "CEL010",
   /** Internal compiler bug — unhandled node kind. */
   INTERNAL_UNHANDLED: "CEL999",
 } as const;

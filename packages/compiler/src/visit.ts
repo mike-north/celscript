@@ -360,9 +360,27 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
       );
       return "";
     case ts.SyntaxKind.EqualsEqualsEqualsToken:
-      return `${emit(node.left, ctx)} == ${emit(node.right, ctx)}`;
-    case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-      return `${emit(node.left, ctx)} != ${emit(node.right, ctx)}`;
+    case ts.SyntaxKind.ExclamationEqualsEqualsToken: {
+      if (typesAreDisjoint(ctx.checker, node.left, node.right)) {
+        const opText = node.operatorToken.getText();
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH,
+            `\`${opText}\` between operands whose types share no values: TypeScript proves \`${ctx.checker.typeToString(
+              ctx.checker.getTypeAtLocation(node.left)
+            )}\` and \`${ctx.checker.typeToString(
+              ctx.checker.getTypeAtLocation(node.right)
+            )}\` are disjoint. JS would return \`${
+              op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "false" : "true"
+            }\` and CEL would error at runtime — surface the bug here.`,
+            node.operatorToken
+          )
+        );
+        return "";
+      }
+      const celOp = op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "==" : "!=";
+      return `${emit(node.left, ctx)} ${celOp} ${emit(node.right, ctx)}`;
+    }
     case ts.SyntaxKind.AmpersandAmpersandToken:
       return `${emit(node.left, ctx)} && ${emit(node.right, ctx)}`;
     case ts.SyntaxKind.BarBarToken:
@@ -923,6 +941,43 @@ function isAssignableToString(t: ts.Type): boolean {
   if (t.flags & ts.TypeFlags.StringLike) return true;
   if (t.isUnion()) return t.types.every(isAssignableToString);
   return false;
+}
+
+/**
+ * True iff TypeScript can prove the two operands' types share no values —
+ * e.g. `string` vs `number`, or `"admin"` vs `5`. When the type system
+ * lacks information (either side is `any`, `unknown`, or `never`), returns
+ * false so the syntactic emitter takes over.
+ *
+ * For unions, each pair of constituents is checked independently. The types
+ * overlap if *any* pair is mutually assignable in either direction, so e.g.
+ * `string | number` vs `string | boolean` is *not* disjoint (they share
+ * `string`). Only when every pair fails both directions of assignability
+ * do we conclude there can be no value in common.
+ */
+function typesAreDisjoint(
+  checker: ts.TypeChecker,
+  left: ts.Expression,
+  right: ts.Expression
+): boolean {
+  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
+  const lt = checker.getTypeAtLocation(left);
+  const rt = checker.getTypeAtLocation(right);
+  if (lt.flags & opaque || rt.flags & opaque) return false;
+
+  const ltParts = lt.isUnion() ? lt.types : [lt];
+  const rtParts = rt.isUnion() ? rt.types : [rt];
+
+  for (const a of ltParts) {
+    if (a.flags & opaque) return false;
+    for (const b of rtParts) {
+      if (b.flags & opaque) return false;
+      if (checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**

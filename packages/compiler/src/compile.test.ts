@@ -742,6 +742,40 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
   });
 });
 
+describe("compile — strict equality between disjoint types (Tier 2 batch I)", () => {
+  it("rejects === between a number and a string literal", () => {
+    const r = compileTyped("{ n: number }", 'ctx.n === "x"');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between a string and a numeric literal", () => {
+    const r = compileTyped("{ s: string }", "ctx.s === 5");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH)).toBe(true);
+  });
+  it("rejects !== between disjoint types too", () => {
+    const r = compileTyped("{ n: number }", 'ctx.n !== "x"');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH)).toBe(true);
+  });
+  it("accepts === between a primitive and a literal subtype (overlap)", () => {
+    // "admin" is assignable to string, so there's overlap; not a static error.
+    expect(celOfTyped("{ role: string }", 'ctx.role === "admin"')).toBe('role == "admin"');
+  });
+  it("accepts === between two operands of the same type", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a === ctx.b")).toBe("a == b");
+  });
+  it("accepts === between unions that share a member", () => {
+    // string | number  vs  string | boolean  share `string` — overlap exists.
+    expect(
+      celOfTyped("{ x: string | number; y: string | boolean }", "ctx.x === ctx.y")
+    ).toBe("x == y");
+  });
+  it("leaves untyped === alone (fallback when checker can't tell)", () => {
+    // No Ctx type → ctx is `any` → both operands are `any` → no static
+    // information → the syntactic emitter compiles unchanged.
+    expect(celOf('ctx.a === "x"')).toBe('a == "x"');
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `

@@ -234,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 2 / I | New diagnostic `CEL010 STATIC_TYPE_MISMATCH`: rejects `===` / `!==` between operands whose TS types share no values (e.g. `ctx.n === "x"` with `n: number`). Conservative — partial-overlap unions are accepted; untyped operands fall through to the syntactic emitter. |
 | 2026-05-13 | Tier 2 / H | `.includes()` dispatch: when the receiver is typed `string`, emits `s.contains(v)` (CEL strings extension); array receiver continues to emit `v in arr`; untyped fallback keeps the array form for backwards compatibility. |
 | 2026-05-13 | Tier 2 / G | Foundation upgrade: compiler now builds a `ts.createProgram` with a `TypeChecker` and threads it through the emitter. No user-visible behavior change — all 135 conformance tests pass byte-identical. Unblocks every type-aware Tier 2 feature. |
 | 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
