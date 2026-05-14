@@ -964,6 +964,112 @@ describe("compile — x! still rejects, with updated message (Tier 3 batch M)", 
   });
 });
 
+describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", () => {
+  function compileBlock(body: string) {
+    const source =
+      `import { expr } from "@celscript/core";\n` +
+      `export default expr((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
+  function celOfBlock(body: string): string {
+    const r = compileBlock(body);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  it("lifts `for-of { if (cond) return true } return false` to .exists", () => {
+    expect(
+      celOfBlock(
+        `for (const r of ctx.roles) { if (r === "admin") return true; }\nreturn false;`
+      )
+    ).toBe('roles.exists(r, r == "admin")');
+  });
+  it("lifts `for-of { if (!cond) return false } return true` to .all (unwraps the negation)", () => {
+    // `if (!ok) return false` → .all(x, ok) — common idiom, the natural
+    // form is captured without an extra `!` around the predicate.
+    expect(
+      celOfBlock(
+        `for (const r of ctx.roles) { if (!(r === "blocked")) return false; }\nreturn true;`
+      )
+    ).toBe('roles.all(r, r == "blocked")');
+  });
+  it("lifts `for-of { if (cond) return false } return true` to .all (with negation)", () => {
+    // When cond isn't already a `!X`, emit `!cond` inside .all.
+    expect(
+      celOfBlock(
+        `for (const r of ctx.roles) { if (r === "blocked") return false; }\nreturn true;`
+      )
+    ).toBe('roles.all(r, !(r == "blocked"))');
+  });
+  it("lifts a for-in over a map to .exists on the map (iterates keys)", () => {
+    expect(
+      celOfBlock(
+        `for (const k in ctx.labels) { if (k === "env") return true; }\nreturn false;`
+      )
+    ).toBe('labels.exists(k, k == "env")');
+  });
+  it("composes with preceding `const` declarations", () => {
+    expect(
+      celOfBlock(
+        `const target = "admin";\nfor (const r of ctx.roles) { if (r === target) return true; }\nreturn false;`
+      )
+    ).toBe('cel.bind(target, "admin", roles.exists(r, r == target))');
+  });
+  it("rejects when the trailing return is the same bool as the if-return", () => {
+    const r = compileBlock(
+      `for (const r of ctx.roles) { if (r === "admin") return true; }\nreturn true;`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("opposite booleans")
+      )
+    ).toBe(true);
+  });
+  it("rejects when the trailing return isn't a bool literal", () => {
+    const r = compileBlock(
+      `for (const r of ctx.roles) { if (r === "admin") return true; }\nreturn ctx.fallback;`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("return true") &&
+          d.message.includes("return false")
+      )
+    ).toBe(true);
+  });
+  it("rejects when the if has an else branch", () => {
+    const r = compileBlock(
+      `for (const r of ctx.roles) { if (r === "admin") return true; else return false; }\nreturn false;`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("no `else`"))
+    ).toBe(true);
+  });
+  it("rejects when the loop body has more than one statement", () => {
+    const r = compileBlock(
+      `for (const r of ctx.roles) { const x = r; if (r === "admin") return true; }\nreturn false;`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("exactly one statement"))
+    ).toBe(true);
+  });
+  it("rejects `let` as the loop variable", () => {
+    const r = compileBlock(
+      `for (let r of ctx.roles) { if (r === "admin") return true; }\nreturn false;`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("declared with `const`"))
+    ).toBe(true);
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `

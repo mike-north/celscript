@@ -836,11 +836,18 @@ interface ConstBinding {
 /**
  * Lower a block-bodied arrow into CEL.
  *
- * The block must be a sequence of zero-or-more simple `const` declarations
- * followed by a single `return <expression>;`. Each `const NAME = init;`
- * lowers to a `cel.bind(NAME, init, …)` wrapping the rest. The semantics
- * match JS exactly: bindings are immutable, lexically scoped, and the
- * initializer is evaluated once.
+ * Supported block shapes:
+ *
+ *   1. `{ const A = …; const B = …; return EXPR; }` — the canonical const-
+ *      bindings form. Each `const NAME = init;` becomes a `cel.bind(NAME,
+ *      init, …)` wrapping the rest.
+ *
+ *   2. `{ const A = …; for (const X of/in ITER) { if (P) return BOOL_A; }
+ *        return BOOL_B; }` — the Tier 3 macro-lift form. When the inner
+ *      `if-return-bool` and the trailing `return bool` are opposite
+ *      literals, the loop lifts to `.exists` or `.all` on the iterable.
+ *      Any other shape is rejected with a hint pointing at the macro
+ *      callback form.
  *
  * Returns null when the block's shape isn't supported (a diagnostic has
  * been emitted in that case).
@@ -870,16 +877,57 @@ function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
     return null;
   }
 
+  // Collect leading const declarations until we hit something else (the
+  // for-loop in the macro-lift shape, or the trailing return in the canonical
+  // shape). Anything that isn't a const declaration and isn't the recognised
+  // for-loop or final return produces a diagnostic via `parseConstDecl` /
+  // the for-loop validator.
   const bindings: ConstBinding[] = [];
-  for (let i = 0; i < statements.length - 1; i++) {
+  let i = 0;
+  while (i < statements.length - 1) {
     const stmt = statements[i];
-    if (!stmt) continue;
-    const binding = parseConstDecl(stmt, ctx);
-    if (!binding) return null;
-    bindings.push(binding);
+    if (!stmt) {
+      i++;
+      continue;
+    }
+    if (ts.isVariableStatement(stmt)) {
+      const binding = parseConstDecl(stmt, ctx);
+      if (!binding) return null;
+      bindings.push(binding);
+      i++;
+      continue;
+    }
+    break;
   }
 
-  return emitWithBindings(bindings, last.expression, ctx);
+  // After the const-decl prefix, two possibilities for the remainder:
+  //   (a) just the trailing return — canonical shape
+  //   (b) a for-of / for-in followed by the trailing return — macro lift
+  if (i === statements.length - 1) {
+    return emitWithBindings(bindings, last.expression, ctx);
+  }
+  if (i === statements.length - 2) {
+    const loopStmt = statements[i];
+    if (loopStmt && (ts.isForOfStatement(loopStmt) || ts.isForInStatement(loopStmt))) {
+      // The const-binding chain must register its names *before* the loop's
+      // iterable and predicate are emitted — they may reference them.
+      return emitWithBindingsAround(
+        bindings,
+        () => tryLiftLoop(loopStmt, last, ctx),
+        ctx
+      );
+    }
+  }
+
+  const offending = statements[i] ?? block;
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Only \`const\` declarations, an optional \`for…of\` / \`for…in\` macro-lift loop, and a final \`return\` are allowed in a block body. Got ${ts.SyntaxKind[offending.kind]}.`,
+      offending
+    )
+  );
+  return null;
 }
 
 function parseConstDecl(stmt: ts.Statement, ctx: EmitContext): ConstBinding | null {
@@ -957,19 +1005,235 @@ function emitWithBindings(
   body: ts.Expression,
   ctx: EmitContext
 ): string {
-  if (bindings.length === 0) {
-    return emit(body, ctx);
-  }
+  // emit() never returns null, so the around-form never returns null either.
+  // The cast keeps callers of the legacy signature happy.
+  return emitWithBindingsAround(bindings, () => emit(body, ctx), ctx) ?? "";
+}
+
+/**
+ * Variant of `emitWithBindings` that takes a callback producing the body's
+ * CEL string (or `null` to signal "body validation failed; abort the chain").
+ * Used by the macro-lift path, which emits the body (`<iter>.exists(x, …)`)
+ * directly rather than via `emit()` on an AST node. Bound identifiers are
+ * registered before the callback runs so the callback's emit() sees them.
+ */
+function emitWithBindingsAround(
+  bindings: readonly ConstBinding[],
+  bodyEmitter: () => string | null,
+  ctx: EmitContext
+): string | null {
+  if (bindings.length === 0) return bodyEmitter();
   const [first, ...rest] = bindings;
-  if (!first) return emit(body, ctx);
+  if (!first) return bodyEmitter();
   const initCel = emit(first.initializer, ctx);
   ctx.boundIdentifiers.add(first.name);
   try {
-    const inner = emitWithBindings(rest, body, ctx);
+    const inner = emitWithBindingsAround(rest, bodyEmitter, ctx);
+    if (inner === null) return null;
     return `cel.bind(${first.name}, ${initCel}, ${inner})`;
   } finally {
     ctx.boundIdentifiers.delete(first.name);
   }
+}
+
+/**
+ * Try to lift a constrained `for…of` / `for…in` loop followed by a trailing
+ * `return <bool>;` into a CEL `.exists` or `.all` macro call.
+ *
+ * Recognized shapes:
+ *
+ *   for (const X of ITER) { if (COND) return true; }   return false;
+ *   for (const X of ITER) { if (COND) return false; }  return true;
+ *
+ * → `ITER.exists(X, COND)` and `ITER.all(X, !COND)` respectively. If COND
+ * is itself a leading `!` negation, the predicate is unwrapped so the
+ * common idiom `if (!ok) return false` lowers to `ITER.all(x, ok)`.
+ *
+ * Returns null and emits a diagnostic when any constraint fails. The hint
+ * points authors at the equivalent `.some/.every` macro-callback form,
+ * which the existing macro emitter handles directly.
+ */
+function tryLiftLoop(
+  loop: ts.ForOfStatement | ts.ForInStatement,
+  trailingReturn: ts.ReturnStatement,
+  ctx: EmitContext
+): string | null {
+  const kind = ts.isForOfStatement(loop) ? "for-of" : "for-in";
+  const hint =
+    kind === "for-of"
+      ? " (or use `.some()` / `.every()` callback form directly)"
+      : " (or use `.exists()` / `.all()` callback form directly)";
+
+  const trailingBool = boolLiteralValue(trailingReturn.expression);
+  if (trailingBool === undefined) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kind}\` loops can only be lifted when followed by \`return true;\` or \`return false;\` — the trailing return is what determines whether the loop maps to \`.exists\` or \`.all\`.${hint}`,
+        trailingReturn
+      )
+    );
+    return null;
+  }
+
+  if (loop.awaitModifier) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`for await` isn't supported — CEL has no asynchrony.",
+        loop
+      )
+    );
+    return null;
+  }
+
+  const loopVar = parseLoopVariable(loop, ctx);
+  if (!loopVar) return null;
+
+  if (!ts.isBlock(loop.statement)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kind}\` body must be a block containing exactly \`if (cond) return <bool>;\`${hint}.`,
+        loop.statement
+      )
+    );
+    return null;
+  }
+  if (loop.statement.statements.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kind}\` body must contain exactly one statement — an \`if (cond) return <bool>;\`${hint}.`,
+        loop.statement
+      )
+    );
+    return null;
+  }
+  const inner = loop.statement.statements[0];
+  if (!inner || !ts.isIfStatement(inner) || inner.elseStatement) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kind}\` body must be \`if (cond) return <bool>;\` with no \`else\` branch${hint}.`,
+        inner ?? loop.statement
+      )
+    );
+    return null;
+  }
+  const earlyBool = extractIfReturnBool(inner.thenStatement);
+  if (earlyBool === undefined) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `The \`if\` body must be exactly \`return true;\` or \`return false;\`${hint}.`,
+        inner.thenStatement
+      )
+    );
+    return null;
+  }
+  if (earlyBool === trailingBool) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `The \`if\` return (\`${String(earlyBool)}\`) and the trailing return (\`${String(
+          trailingBool
+        )}\`) must be opposite booleans — otherwise the loop is a no-op${hint}.`,
+        trailingReturn
+      )
+    );
+    return null;
+  }
+
+  // existence: `if (cond) return true; …else return false;` → .exists(x, cond)
+  // universal: `if (cond) return false; …else return true;` → .all(x, !cond)
+  //   If cond is itself `!P` (with any redundant parens around P stripped),
+  //   unwrap so .all(x, P) — the natural idiom for "every x is ok".
+  const macro = earlyBool ? "exists" : "all";
+  let predicateExpr = inner.expression;
+  let negate = macro === "all";
+  if (
+    negate &&
+    ts.isPrefixUnaryExpression(predicateExpr) &&
+    predicateExpr.operator === ts.SyntaxKind.ExclamationToken
+  ) {
+    predicateExpr = unwrapParens(predicateExpr.operand);
+    negate = false;
+  }
+
+  const iterableCel = emit(loop.expression, ctx);
+  ctx.boundIdentifiers.add(loopVar);
+  try {
+    const predicateCel = emit(predicateExpr, ctx);
+    const finalPredicate = negate ? `!(${predicateCel})` : predicateCel;
+    return `${iterableCel}.${macro}(${loopVar}, ${finalPredicate})`;
+  } finally {
+    ctx.boundIdentifiers.delete(loopVar);
+  }
+}
+
+function parseLoopVariable(
+  loop: ts.ForOfStatement | ts.ForInStatement,
+  ctx: EmitContext
+): string | null {
+  const init = loop.initializer;
+  if (!ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.Const)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Loop variable must be declared with `const` — celscript bindings are immutable.",
+        init
+      )
+    );
+    return null;
+  }
+  if (init.declarations.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Loop must declare exactly one variable.",
+        init
+      )
+    );
+    return null;
+  }
+  const decl = init.declarations[0];
+  if (!decl || !ts.isIdentifier(decl.name)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Loop variable must be a single identifier — destructuring isn't supported.",
+        decl?.name ?? init
+      )
+    );
+    return null;
+  }
+  return decl.name.text;
+}
+
+function unwrapParens(expr: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(expr)) {
+    expr = expr.expression;
+  }
+  return expr;
+}
+
+function boolLiteralValue(expr: ts.Expression | undefined): boolean | undefined {
+  if (!expr) return undefined;
+  if (expr.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (expr.kind === ts.SyntaxKind.FalseKeyword) return false;
+  return undefined;
+}
+
+function extractIfReturnBool(stmt: ts.Statement): boolean | undefined {
+  if (ts.isBlock(stmt)) {
+    if (stmt.statements.length !== 1) return undefined;
+    const only = stmt.statements[0];
+    if (!only) return undefined;
+    return extractIfReturnBool(only);
+  }
+  if (!ts.isReturnStatement(stmt)) return undefined;
+  return boolLiteralValue(stmt.expression);
 }
 
 function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {

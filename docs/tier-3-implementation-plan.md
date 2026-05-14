@@ -82,7 +82,7 @@ The shape is already supported by the `const` lowering — it's the same emitter
 
 ---
 
-## Batch O — Constrained `for…of` / `for…in` lift
+## Batch O — Constrained `for…of` / `for…in` lift ✅ shipped
 
 ### Scope
 

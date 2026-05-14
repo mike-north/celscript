@@ -166,6 +166,49 @@ The verbose composition `(a?.b) ?? d` produces two nested `cel.bind` calls; a fu
 
 Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or explicit handling: `a == null ? fallback : a.b`.
 
+## Constrained `for…of` / `for…in` lifts
+
+Imperative-looking loops that follow the *if-return-bool followed by trailing-return-bool* pattern lift to `.exists` or `.all` macros so authors get a clean CEL output without having to know about macro callbacks:
+
+```ts
+// Existence check (early return true / trailing return false)
+for (const r of ctx.roles) {
+  if (r === "admin") return true;
+}
+return false;
+```
+
+→ `roles.exists(r, r == "admin")`
+
+```ts
+// Universal check (early return false / trailing return true)
+for (const r of ctx.roles) {
+  if (!(r === "blocked")) return false;
+}
+return true;
+```
+
+→ `roles.all(r, r == "blocked")` (the `!` is unwrapped from the condition)
+
+```ts
+// for-in over a map iterates keys — matches CEL's .exists/.all on a map
+for (const k in ctx.labels) {
+  if (k === "env") return true;
+}
+return false;
+```
+
+→ `labels.exists(k, k == "env")`
+
+**Constraints** (any deviation produces a diagnostic with a hint to use `.some()` / `.every()` callbacks directly):
+
+- Loop variable is a single `const` identifier (`let` / destructuring rejected)
+- Loop body is a block containing exactly one statement: `if (cond) return <bool>;`
+- The if has no `else` branch
+- The trailing return is the opposite bool literal — same value would be a no-op
+- No `break`, `continue`, or nested loops
+- `const` declarations are allowed before the loop and bind in scope of the predicate
+
 ## Const bindings
 
 ```ts
@@ -248,6 +291,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 3 / O | Constrained `for-of` / `for-in` lift: `for (const x of/in iter) { if (cond) return <bool>; } return <opposite-bool>;` lowers to `.exists(x, cond)` or `.all(x, !cond)` (with `!` unwrapped when natural). Anything outside the strict shape rejects with a hint pointing at `.some()` / `.every()` callbacks. `const` declarations before the loop bind in scope of the predicate. |
 | 2026-05-13 | Tier 3 / M | Optional chaining (`a?.b`, `a?.[i]`, multi-step chains) and nullish coalescing (`a ?? d`) lower to `cel.bind`-guarded expressions. Updates the `x!` rejection message to point at the new feature. |
 | 2026-05-13 | Tier 2 / L | `CEL005 TEMPLATE_INTERPOLATION` (previously reserved) now fires: rejects interpolating a list, map, or other object-typed operand into a template literal. Primitives (string/number/bool/etc.) and the untyped fallback are unchanged. |
 | 2026-05-13 | Tier 2 / K | Template literal cast pruning: `` `hi ${name}` `` with `name: string` now emits `"hi " + name` instead of `"hi " + string(name)`. Non-string operands and the untyped fallback continue to insert the cast. |
