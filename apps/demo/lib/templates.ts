@@ -95,6 +95,134 @@ export default expr<Context>((ctx) =>
 `,
 };
 
+const optionalChainFallback: Template = {
+  id: "optional-chain-fallback",
+  name: "Optional chaining + nullish fallback",
+  complexity: 2,
+  description:
+    "Null-safe access with a default. Tier 3 fuses `?.` and `??` into one guarded chain.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  user?: { role?: string };
+  defaults: { role: string };
+};
+
+// Optional chaining short-circuits when the receiver is nullish; \`??\`
+// supplies the fallback. The compiler folds them into a single
+// \`cel.bind\`-guarded expression (Tier 3/P seam optimization) instead of
+// the verbose two-bind composition.
+export default expr<Context>((ctx) =>
+  (ctx.user?.role ?? ctx.defaults.role) === "admin"
+);
+`,
+};
+
+const forOfExists: Template = {
+  id: "for-of-exists",
+  name: "for-of → .exists (existence quantifier)",
+  complexity: 2,
+  description:
+    "Imperative loop with `if (cond) return true; return false;` lifts to the existential macro.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  roles: string[];
+  required: string;
+};
+
+// Tier 3/O detects \`if (cond) return true; …; return false;\` as the
+// existence-quantifier idiom and rewrites the whole block to
+// \`roles.exists(r, r == required)\`. The CEL output looks exactly like
+// what an author who knew \`.some()\` would have written.
+export default expr<Context>((ctx) => {
+  for (const r of ctx.roles) {
+    if (r === ctx.required) return true;
+  }
+  return false;
+});
+`,
+};
+
+const forOfAll: Template = {
+  id: "for-of-all",
+  name: "for-of → .all (universal quantifier)",
+  complexity: 3,
+  description:
+    "When the if-body returns `false`, the loop lifts to `.all` and unwraps a leading `!` on the predicate.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  services: { ok: boolean; name: string }[];
+};
+
+// \`if (!s.ok) return false;\` is the universal-quantifier idiom — every
+// \`s\` must satisfy \`s.ok\`. Tier 3/O emits \`services.all(s, s.ok)\`
+// (the \`!\` is unwrapped because the natural CEL spelling is the
+// non-negated predicate inside \`.all\`).
+export default expr<Context>((ctx) => {
+  for (const s of ctx.services) {
+    if (!s.ok) return false;
+  }
+  return true;
+});
+`,
+};
+
+const forInMapKeys: Template = {
+  id: "for-in-map-keys",
+  name: "for-in over a map → .exists on keys",
+  complexity: 3,
+  description:
+    "for-in over a string-keyed Record iterates the keys; the lift produces `.exists` on the map.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  labels: Record<string, string>;
+  prefix: string;
+};
+
+// for-in over a \`Record<string, T>\` iterates its keys, which matches
+// CEL's \`.exists\` on a map (also key-iterating). Type-aware: when the
+// receiver is array- or tuple-typed, the compiler rejects with a
+// redirect to for-of so JS index-string semantics don't silently leak.
+export default expr<Context>((ctx) => {
+  for (const k in ctx.labels) {
+    if (k.startsWith(ctx.prefix)) return true;
+  }
+  return false;
+});
+`,
+};
+
+const iifeSharedSubexpression: Template = {
+  id: "iife-shared-subexpression",
+  name: "IIFE for a shared subexpression",
+  complexity: 3,
+  description:
+    "Immediately-invoked arrow binds a computed value once; lowers to `cel.bind`.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  sum: number;
+  count: number;
+  threshold: number;
+};
+
+// The IIFE binds \`avg\` to the computed average so both comparisons see
+// the same value without recomputing the division. Tier 3/N lowers to
+// \`cel.bind(avg, sum / count, avg >= threshold && avg < 100)\`.
+export default expr<Context>((ctx) =>
+  ((avg) => avg >= ctx.threshold && avg < 100)(ctx.sum / ctx.count)
+);
+`,
+};
+
 const universalQuantifier: Template = {
   id: "universal-quantifier",
   name: "Quantified resource check",
@@ -225,6 +353,11 @@ export const TEMPLATES: readonly Template[] = [
   adminCheck,
   adultGet,
   pathAllowlist,
+  optionalChainFallback,
+  forOfExists,
+  forOfAll,
+  forInMapKeys,
+  iifeSharedSubexpression,
   rbac,
   universalQuantifier,
   abacTiered,

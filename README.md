@@ -8,25 +8,32 @@ Write policies, predicates, and side-effect-free expressions as **typed TypeScri
 import { expr } from "@celscript/core";
 
 export type Context = {
-  user: { role: string; age: number };
+  user?: { role?: string; tags?: string[] };
   req: { method: string };
+  defaults: { role: string };
 };
 
 export default expr<Context>((ctx) =>
-  ctx.user.role === "admin" || (ctx.user.age >= 18 && ctx.req.method === "GET")
+  (ctx.user?.role ?? ctx.defaults.role) === "admin" ||
+  (ctx.req.method === "GET" && ctx.user?.tags?.some((t) => t === "reader"))
 );
-//                              ↓ compiles to
-// user.role == "admin" || (user.age >= 18 && req.method == "GET")
+```
+
+compiles to
+
+```cel
+cel.bind(__t1, user, __t1 == null ? defaults.role : __t1.role == null ? defaults.role : __t1.role) == "admin" ||
+(req.method == "GET" && cel.bind(__t2, user, __t2 == null ? null : __t2.tags.exists(t, t == "reader")))
 ```
 
 ## Packages
 
 | Package | Purpose |
 | --- | --- |
-| [`@celscript/core`](./packages/core) | The runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import into their app code. |
-| [`@celscript/compiler`](./packages/compiler) | Walks a typed TS AST and emits CEL. Pure, no IO. |
-| [`@celscript/analyzer`](./packages/analyzer) | Extracts the "outer branching" decision tree of a zone. Used by the demo visualization. |
-| [`@celscript/eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings. |
+| [`@celscript/core`](./packages/core) | Runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import. |
+| [`@celscript/compiler`](./packages/compiler) | Walks a typed TS AST and emits CEL. Pure, no IO. Builds a real `ts.Program` so the emitter can use the TypeChecker. |
+| [`@celscript/analyzer`](./packages/analyzer) | Extracts the outer-branching decision tree of a zone for visualization. |
+| [`@celscript/eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread. |
 | [`@celscript/ts-plugin`](./packages/ts-plugin) | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover. |
 | [`@celscript/demo`](./apps/demo) | Live Next.js demo (Monaco editor + React Flow tree). |
 
@@ -34,8 +41,8 @@ export default expr<Context>((ctx) =>
 
 A celscript snippet is a single TypeScript file with two exports:
 
-1. **`Context`** — a `type` or `interface` describing the data the expression evaluates against. Drives autocomplete and type-checking inside the expression.
-2. **Default export** — the entry point. Wrap an arrow function in the marker `expr(...)` and `export default` it. The compiler walks to the default export, finds the `expr(...)` call, and compiles the arrow body.
+1. **`Context`** — a `type` describing the data the expression evaluates against. Drives autocomplete and type-checking inside the expression body.
+2. **Default export** — the entry point. Wrap an arrow function in the `expr(...)` marker and `export default` it. The compiler walks to the default export, finds the `expr(...)` call, and compiles the arrow body.
 
 ```ts
 import { expr } from "@celscript/core";
@@ -45,7 +52,7 @@ export type Context = { foo: string };
 export default expr<Context>((ctx) => ctx.foo === "bar");
 ```
 
-The result of `expr()` is a small object you can use at runtime for local testing:
+The wrapped expression carries a JS evaluator for local testing:
 
 ```ts
 import policy from "./policy.ts";
@@ -54,27 +61,100 @@ policy.eval({ foo: "bar" }); // JS evaluator — same value as the compiled CEL
 policy.cel;                  // compiled CEL string (populated at build time)
 ```
 
-## TypeScript subset
+## Language coverage
 
-The full catalog of supported forms (with the CEL each one lowers to) lives in [docs/supported-features.md](./docs/supported-features.md). Design rationale is in [docs/principles.md](./docs/principles.md); upcoming work in [docs/language-roadmap.md](./docs/language-roadmap.md). The summary below is the v0 baseline.
+The full feature catalog (with the CEL each form lowers to) lives in [`docs/supported-features.md`](./docs/supported-features.md). For an ECMA-262-aligned analysis — every JS form against the celscript subset — see [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md). Rationale: [`docs/principles.md`](./docs/principles.md).
 
-Allowed inside a `cel()` zone:
+The compiler ships in three tiers:
 
-- Literals (number, string, bool, null, array, object)
-- Member / index access
-- `+ - * / %`, comparisons, `&& || !`
-- `===` / `!==` (compile to CEL `==` / `!=`)
-- Ternary `?:`
-- Array macros: `.some` → `exists`, `.every` → `all`, `.filter` → `filter`, `.map` → `map`
-- Whitelisted builtins: `size`, `matches`, `startsWith`, `endsWith`, `contains`
+**Tier 1 — syntactic.** No type checker needed. Each form maps directly from the TS AST to CEL.
 
-Disallowed (emits a structured diagnostic):
+| Category | Forms |
+| --- | --- |
+| Literals | number (decimal, hex `0xFF`, octal `0o17`, binary `0b101`, separators `1_000_000`, exponents), string, boolean, null, array `[…]`, object `{…}`, template literals |
+| Operators | `+ - * / %`, `< <= > >=`, `=== !==`, `&& \|\| !`, ternary `?:`, `in` over object |
+| Member access | `obj.field`, `obj["k"]`, `arr[i]`, `.length` → `size(x)` |
+| Array macros | `.some` → `exists`, `.every` → `all`, `.filter`, `.map`, `.includes` → `in`, `.concat` → `+`, `Array.isArray` → `type(x) == list` |
+| String methods | `.toLowerCase` → `lowerAscii`, `.toUpperCase` → `upperAscii`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring` |
+| `Math` namespace | `Math.min/max/abs/floor/ceil/round/trunc/sign/sqrt` → `math.…` (math extension) |
+| Type casts | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)` |
+| Bindings | `const NAME = …;` lowers to `cel.bind`; supports chains and use inside macro callbacks |
+| Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
+| Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
-- `if`, `for`, `while`, variable declarations, assignments
-- `==` / `!=` (use `===` / `!==`)
-- Template literals with `${}`, regex literals
-- Arbitrary function calls (only the whitelisted builtins + macro callbacks)
-- `.find`, `.reduce`, other array methods without a CEL equivalent
+**Tier 2 — type-aware.** Activated when the TypeChecker can resolve operand types (full power in Node and the TS server / ESLint plugins; degrades gracefully in the in-browser demo).
+
+| Feature | Behavior |
+| --- | --- |
+| `.includes()` dispatch | string receiver → `s.contains(sub)`; array receiver → `v in arr` |
+| Disjoint `===` rejection | `CEL010 STATIC_TYPE_MISMATCH` when operand types share no values (e.g. `ctx.n === "x"` with `n: number`) |
+| `has()` lift | `"field" in obj` with a typed receiver → `has(obj.field)` |
+| Template-literal cast pruning | drops `string(…)` around already-string operands |
+| Template-literal interpolation guard | `CEL005` when a list/map is interpolated into a template — `string(list)` errors in CEL |
+| `for-in` array guard | rejects `for-in` over typed `string[]` / `[A, B]` — JS gives index strings, CEL `.exists` gives values |
+
+**Tier 3 — semantic rewrites.** Recognize imperative-looking TS patterns and emit the equivalent CEL macro.
+
+| Form | CEL output |
+| --- | --- |
+| `a?.b`, `a?.[i]`, chains | `cel.bind(__t, a, __t == null ? null : __t.b)` (nested one bind per `?.`) |
+| `a ?? d` | `cel.bind(__t, a, __t == null ? d : __t)` |
+| `a?.b ?? d` (seam fused) | one bind per `?.` plus an inline final null check — one fewer bind than the naive composition |
+| `((x, y) => body)(a, b)` (IIFE) | `cel.bind(x, a, cel.bind(y, b, body))` |
+| `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` | `iter.exists(x, cond)` or `iter.all(x, !cond)` (`!` unwrapped for the natural `.all` idiom) |
+
+The replacement story for `x!` (non-null assertion, rejected because CEL has no `throw` to enforce the runtime claim) is `a?.b ?? fallback` — see Tier 3 above.
+
+## Selected rejections (with the conceptually-identical replacement)
+
+celscript refuses any form whose defining semantic property can't survive CEL. Full table with rationale lives in [`docs/principles.md`](./docs/principles.md#how-to-apply-these-principles). Highlights:
+
+| Form | Use instead |
+| --- | --- |
+| `let`, `var` | `const` |
+| `==`, `!=` (loose) | `===`, `!==` |
+| `x!` | `a?.b ?? fallback` |
+| `'k' in [array]` | `arr.includes(k)` |
+| `Object.assign({}, …)` | object spread `{ ...a, ...b }` (the ESLint plugin auto-fixes inside zones) |
+| Regex literal `/foo/` | `matches(s, "foo")` |
+| `instanceof`, `typeof`, `delete`, `void`, `new`, `++`/`--`, compound assignment | comparison / explicit construction / refactor to use the value |
+| `class`, `function*`, `async`, `await`, `try`/`catch`, tagged template, dynamic `import()` | — (refactor; CEL has no analogue) |
+
+## CEL runtime requirements
+
+The emitted CEL relies on three standard extension libraries being enabled on the host:
+
+- **strings** — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
+- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`
+- **bindings** — `cel.bind` (every `const` declaration, IIFE lift, optional-chain step, and `??` uses this)
+
+Example (cel-go):
+
+```go
+env, _ := cel.NewEnv(
+  cel.Variables(...),
+  ext.Strings(),
+  ext.Math(),
+  ext.Bindings(),
+)
+```
+
+## Diagnostic codes
+
+Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`packages/compiler/src/diagnostics.ts`](./packages/compiler/src/diagnostics.ts)):
+
+| Code | Meaning |
+| --- | --- |
+| `CEL001` | `DISALLOWED_SYNTAX` — any rejected form not covered by a more specific code |
+| `CEL002` | `LOOSE_EQUALITY` — `==` / `!=` |
+| `CEL003` | `NON_WHITELISTED_CALL` — unknown function or namespaced call |
+| `CEL004` | `UNSUPPORTED_ARRAY_METHOD` — method with no CEL equivalent (`.find`, `.reduce`, …) |
+| `CEL005` | `TEMPLATE_INTERPOLATION` — list/map operand in a template literal |
+| `CEL006` | `REGEX_LITERAL` |
+| `CEL007` | `UNBOUND_IDENTIFIER` |
+| `CEL008` | `INVALID_ZONE_SHAPE` — missing `export default expr(…)` or malformed block body |
+| `CEL009` | `IN_OVER_ARRAY` — `val in [array literal]` |
+| `CEL010` | `STATIC_TYPE_MISMATCH` — `===` between statically disjoint operand types |
 
 ## Development
 
@@ -82,9 +162,17 @@ Disallowed (emits a structured diagnostic):
 pnpm install
 pnpm build            # turbo build, all packages
 pnpm test             # vitest across all packages
+pnpm lint             # eslint across all packages
 pnpm --filter demo dev # start Next.js demo on :3000
 ```
 
 ## Status
 
-Pre-release (v0.0.0). The compiler covers the v0 subset above. Bytes/timestamps/durations, OIDC-style policy macros, and richer numeric-type handling are deferred.
+All three language tiers ship. Active follow-ups (see [`docs/tier-3-implementation-plan.md`](./docs/tier-3-implementation-plan.md#after-tier-3--known-follow-ups) and [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md#open-follow-ups)):
+
+- **In-browser Tier 2 defenses** — the demo's compile path runs without lib types loaded, so some type-aware features (array `for-in` rejection, `.includes()` dispatch, disjoint-types check) no-op in the playground but fire correctly in Node / editor / ESLint paths. A synthetic minimal `lib.d.ts` would close the gap.
+- **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix (deferred Tier 2 follow-up — needs `parserServices` integration).
+- **Numeric `int` / `double` discipline** at the seam between integer- and float-typed operands — open design question.
+- **Bytes / timestamps / durations** — out of scope for v0; future branded types in `@celscript/core` would lower to `bytes(x)` / `timestamp(x)` / `duration(x)` casts.
+
+Pre-release (v0.0.0). Issues, design questions, and feature requests welcome.
