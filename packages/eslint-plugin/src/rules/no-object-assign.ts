@@ -1,4 +1,9 @@
-import { ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESLint,
+  type TSESTree,
+} from "@typescript-eslint/utils";
 import { isInsideExprZone } from "../utils/is-cel-zone.js";
 
 const createRule = ESLintUtils.RuleCreator(
@@ -61,11 +66,11 @@ export const noObjectAssign = createRule({
 
 function isObjectAssignCall(node: TSESTree.CallExpression): boolean {
   return (
-    node.callee.type === "MemberExpression" &&
+    node.callee.type === AST_NODE_TYPES.MemberExpression &&
     !node.callee.computed &&
-    node.callee.object.type === "Identifier" &&
+    node.callee.object.type === AST_NODE_TYPES.Identifier &&
     node.callee.object.name === "Object" &&
-    node.callee.property.type === "Identifier" &&
+    node.callee.property.type === AST_NODE_TYPES.Identifier &&
     node.callee.property.name === "assign"
   );
 }
@@ -81,7 +86,7 @@ function buildSpread(node: TSESTree.CallExpression, context: Ctx): string {
   // mutation in the original idiom and adds nothing in the spread form.
   const meaningful = args.filter((arg, i) => {
     if (i !== 0) return true;
-    return !(arg.type === "ObjectExpression" && arg.properties.length === 0);
+    return !(arg.type === AST_NODE_TYPES.ObjectExpression && arg.properties.length === 0);
   });
   if (meaningful.length === 0) return "({})";
 

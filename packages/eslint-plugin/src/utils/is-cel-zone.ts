@@ -1,4 +1,4 @@
-import type { TSESTree } from "@typescript-eslint/utils";
+import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
 
 /**
  * Returns true when `node` is a default-export of a call to the marker
@@ -11,13 +11,13 @@ import type { TSESTree } from "@typescript-eslint/utils";
  */
 export function isCelEntryPoint(node: TSESTree.Node): node is TSESTree.CallExpression {
   if (
-    node.type !== "CallExpression" ||
-    node.callee.type !== "Identifier" ||
+    node.type !== AST_NODE_TYPES.CallExpression ||
+    node.callee.type !== AST_NODE_TYPES.Identifier ||
     node.callee.name !== "expr"
   ) {
     return false;
   }
-  return node.parent?.type === "ExportDefaultDeclaration";
+  return node.parent.type === AST_NODE_TYPES.ExportDefaultDeclaration;
 }
 
 /**
@@ -30,8 +30,8 @@ export function isInsideExprZone(node: TSESTree.Node): boolean {
   let current: TSESTree.Node | undefined = node.parent;
   while (current) {
     if (
-      current.type === "CallExpression" &&
-      current.callee.type === "Identifier" &&
+      current.type === AST_NODE_TYPES.CallExpression &&
+      current.callee.type === AST_NODE_TYPES.Identifier &&
       current.callee.name === "expr"
     ) {
       return true;
