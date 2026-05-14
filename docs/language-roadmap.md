@@ -109,26 +109,30 @@ Note: `x!` (non-null assertion) is **not** in this set — see "Won't support" f
 
 ---
 
-## Tier 2 — type-aware (⏳ planned)
+## Tier 2 — type-aware (✅ shipped)
 
-The compiler currently parses the source with `ts.createSourceFile` (syntactic only). To unlock the items below we need `ts.createProgram` + a `TypeChecker`. That's a foundational upgrade, not a quick add — likely a session of its own.
+The compiler builds a `ts.Program` with a `TypeChecker` (foundation in Batch G) and the emitter consults it for the features below. Detailed batch-by-batch plan in [`tier-2-implementation-plan.md`](./tier-2-implementation-plan.md).
 
-### What it unlocks
+### What's in
 
-| Feature | Why it needs types |
-|---|---|
-| `.includes()` disambiguation: array → `v in arr`, string → `str.contains(sub)` | Same JS method name, different CEL emission depending on receiver type |
-| Reject `===` between statically different types | JS returns `false`, CEL errors — divergence the principle should catch |
-| Numeric `int` / `double` discipline | TS `1/2 = 0.5`; CEL `int(1)/int(2) = 0` — need operand-type tracking to insert casts |
-| `.indexOf(x) !== -1` → autofix to `.includes(x)` | Match a specific pattern only if `indexOf` is on a list/string |
-| `Object.hasOwn(obj, k)` / `k in obj` → CEL `has(obj.k)` | Pattern lift only when `obj` is map-shaped |
-| Reject template-literal interpolation of list/map operands | Currently emits valid-CEL-for-primitives, runtime-error for lists. With types we can reject at compile time |
-| Strip redundant `string(…)` casts in template lowering | When the operand is already typed `string`, the cast is no-op churn |
+| Feature | What types enable | Batch |
+|---|---|---|
+| `.includes()` disambiguation: array → `v in arr`, string → `str.contains(sub)` | Same JS method name, different CEL emission depending on receiver type | H |
+| Reject `===` between statically disjoint types | JS returns `false`, CEL errors — both wrong; catch at compile time | I |
+| `has()` lift: `"field" in obj` → `has(obj.field)` for typed receivers | Only sound when the field is statically declared (CEL `has()` requires this) | J |
+| Strip redundant `string(…)` casts in template lowering | When the operand is already typed `string`, the cast is no-op churn | K |
+| Reject template-literal interpolation of list/map operands | CEL `string(list)` runtime-errors; surface at compile time | L |
 
-### Scope risks
+### What's deferred to Tier 2 follow-ups
 
-- Boot time / cold-start of the in-browser compiler grows once we load `lib.d.ts`. Need to lazy-load core libs.
-- Currently the demo runs the compiler on every keystroke (debounced 200ms). With a checker that's an order of magnitude more work; may need to cache the program and edit in place.
+- **`.indexOf(x) !== -1` → `.includes(x)` ESLint autofix** — needs `parserServices` integration to expose the TypeChecker inside ESLint rules. Independent of the compiler's Tier 2 work.
+- **Numeric `int` / `double` discipline** — open design question (do we strictly track operand subtypes and inject casts at the seams, or default to `double` everywhere?). Punted to a separate scoping doc.
+
+### Cross-environment notes
+
+- **Node** (compiler tests, ts-server-plugin, ESLint plugin): the host wraps `ts.createCompilerHost` so `lib.es*.d.ts` is loaded and the checker has full type info.
+- **Browser** (the demo): `ts.sys` is undefined, so the host is fully synthetic and lib types degrade to `any`. The syntactic emission still works; Tier 2 features no-op gracefully until type info is available.
+- The demo currently rebuilds the program on every keystroke (debounced ~200ms). Caching the program across compiles is a worthwhile follow-up.
 
 ---
 
