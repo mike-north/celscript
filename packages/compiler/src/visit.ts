@@ -580,9 +580,15 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       return parts.join(" + ");
     }
 
-    // `arr.includes(val)` — array value membership. CEL's `in` operator has
-    // exactly the same value-equality semantics as `Array.prototype.includes`
-    // for non-NaN values, so we emit `val in arr`.
+    // `.includes(val)` — JS overloads this method across `Array` and `String`,
+    // but CEL splits the operation into two distinct primitives:
+    //   - list membership: `val in arr`
+    //   - substring search: `s.contains(sub)` (strings extension)
+    //
+    // When the type checker knows the receiver is a `string`, emit the
+    // substring form. Otherwise (array, or untyped/`any`) fall through to the
+    // membership form — which is the syntactic default and what bare CEL
+    // would expect for arrays.
     if (method === "includes") {
       if (node.arguments.length !== 1) {
         ctx.diagnostics.push(
@@ -605,6 +611,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           )
         );
         return "";
+      }
+      const receiverType = ctx.checker.getTypeAtLocation(target);
+      if (isAssignableToString(receiverType)) {
+        return `${emit(target, ctx)}.contains(${emit(val, ctx)})`;
       }
       return `${emit(val, ctx)} in ${emit(target, ctx)}`;
     }
@@ -898,6 +908,21 @@ function emitWithBindings(
 
 function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {
   return createDiagnostic(code, message, { start: node.getStart(), end: node.getEnd() });
+}
+
+/**
+ * True iff `t` is `string`, a string literal type, or a union whose every
+ * branch is one of those — i.e. every value of `t` is a JS string.
+ *
+ * Used by Tier 2 disambiguation (e.g. `.includes()`) to route a JS-overloaded
+ * method to the matching CEL primitive. When the receiver type is `any`,
+ * `unknown`, or a union mixing strings with non-strings, this returns false
+ * and the caller falls back to its untyped default.
+ */
+function isAssignableToString(t: ts.Type): boolean {
+  if (t.flags & ts.TypeFlags.StringLike) return true;
+  if (t.isUnion()) return t.types.every(isAssignableToString);
+  return false;
 }
 
 /**

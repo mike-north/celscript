@@ -25,6 +25,29 @@ function celOf(expr: string): string {
   return r.zones[0].cel;
 }
 
+/**
+ * Compile with an explicit context type, so the TypeChecker has real type
+ * info for `ctx.*` accesses. Tier 2 features rely on this; Tier 1 tests use
+ * the untyped helper above to confirm the untyped fallback still works.
+ */
+function compileTyped(ctxType: string, body: string) {
+  const source =
+    `import { expr } from "@celscript/core";\n` +
+    `type Ctx = ${ctxType};\n` +
+    `export default expr<Ctx>((ctx) => ${body});`;
+  return compile(source);
+}
+
+function celOfTyped(ctxType: string, body: string): string {
+  const r = compileTyped(ctxType, body);
+  if (r.zones[0]?.cel == null) {
+    throw new Error(
+      `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
+    );
+  }
+  return r.zones[0].cel;
+}
+
 describe("compile — literals", () => {
   it("emits integer literal as CEL int", () => {
     expect(celOf("42")).toBe("42");
@@ -673,6 +696,49 @@ describe("compile — JS-only rejections with targeted messages", () => {
   });
   it("rejects `x!` non-null assertion (no runtime null check in CEL)", () => {
     expect(rejected("ctx.maybe!.length")).toBe(true);
+  });
+});
+
+describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
+  it("routes .includes() on a string receiver to CEL .contains()", () => {
+    // String receivers split off because CEL has no string `in`; the
+    // strings-extension `.contains()` is the matching primitive.
+    expect(celOfTyped("{ name: string }", 'ctx.name.includes("foo")')).toBe(
+      'name.contains("foo")'
+    );
+  });
+  it("routes .includes() on an array receiver to CEL `in` (unchanged)", () => {
+    expect(celOfTyped("{ tags: string[] }", 'ctx.tags.includes("admin")')).toBe(
+      '"admin" in tags'
+    );
+  });
+  it("routes .includes() on a readonly array the same as a plain array", () => {
+    expect(
+      celOfTyped("{ tags: readonly string[] }", 'ctx.tags.includes("admin")')
+    ).toBe('"admin" in tags');
+  });
+  it("preserves the syntactic `val in receiver` form when no Ctx type is in scope", () => {
+    // Untyped fallback (browser path / untyped tests): the receiver's
+    // apparent type is `any`, so the disambiguator declines and emits the
+    // original `in` form.
+    expect(celOf('ctx.tags.includes("admin")')).toBe('"admin" in tags');
+  });
+  it("handles string-literal receiver types", () => {
+    expect(celOfTyped('{ role: "admin" | "editor" }', 'ctx.role.includes("dm")')).toBe(
+      'role.contains("dm")'
+    );
+  });
+  it("falls back to the array form for a mixed string|array union", () => {
+    // Mixed union: the disambiguator can't pick one CEL primitive; we keep
+    // the array-membership default. Authors who hit this should narrow.
+    expect(
+      celOfTyped("{ x: string | string[] }", 'ctx.x.includes("foo")')
+    ).toBe('"foo" in x');
+  });
+  it("string .includes() composes with .toLowerCase()", () => {
+    expect(
+      celOfTyped("{ name: string; q: string }", "ctx.name.toLowerCase().includes(ctx.q)")
+    ).toBe("name.lowerAscii().contains(q)");
   });
 });
 

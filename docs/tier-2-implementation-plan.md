@@ -83,7 +83,7 @@ For Batch G we use Node-only resolution; the in-browser demo continues to use th
 
 ---
 
-## Batch H — `.includes()` disambiguation
+## Batch H — `.includes()` disambiguation ✅ shipped
 
 ### Scope
 

@@ -60,7 +60,7 @@ Symbols:
 | `arr.every(x => p)` | `arr.all(x, p)` | universal |
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
-| `arr.includes(v)` | `v in arr` | value membership |
+| `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead (CEL splits the JS-overloaded method into two distinct primitives) |
 | 🆕 `arr.concat(b, c)` | `arr + b + c` | variadic; works on strings too (CEL `+` concatenates both) |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
 | 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
@@ -234,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 2 / H | `.includes()` dispatch: when the receiver is typed `string`, emits `s.contains(v)` (CEL strings extension); array receiver continues to emit `v in arr`; untyped fallback keeps the array form for backwards compatibility. |
 | 2026-05-13 | Tier 2 / G | Foundation upgrade: compiler now builds a `ts.createProgram` with a `TypeChecker` and threads it through the emitter. No user-visible behavior change — all 135 conformance tests pass byte-identical. Unblocks every type-aware Tier 2 feature. |
 | 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
 | 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
