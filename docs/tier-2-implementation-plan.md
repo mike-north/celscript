@@ -212,7 +212,7 @@ if (
 
 ---
 
-## Batch K — Strip redundant `string(…)` in template lowering
+## Batch K — Strip redundant `string(…)` in template lowering ✅ shipped
 
 ### Scope
 

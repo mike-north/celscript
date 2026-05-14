@@ -775,12 +775,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
  * `` `head${a}mid${b}tail` `` becomes `"head" + string(a) + "mid" + string(b) + "tail"`.
  * Empty literal chunks are dropped so the output stays tight.
  *
- * Interpolations are always wrapped in `string(...)` because CEL's `+` is
- * strictly typed (`"x" + 1` is a type error). For primitive operands —
- * string, int, double, bool — CEL's `string()` and JS's `String()` produce
- * the same character sequence, so the principle holds. For list/map operands
- * CEL will error at runtime; that's a reasonable signal since interpolating a
+ * Interpolations are wrapped in `string(...)` because CEL's `+` is strictly
+ * typed (`"x" + 1` is a type error). For primitive operands — string, int,
+ * double, bool — CEL's `string()` and JS's `String()` produce the same
+ * character sequence, so the principle holds. For list/map operands CEL
+ * will error at runtime; that's a reasonable signal since interpolating a
  * complex value into a string is almost never intentional in policy code.
+ *
+ * Tier 2: when the TypeChecker proves the operand is already typed string,
+ * the `string(...)` wrap is dropped — `+` on two strings is unambiguous in
+ * CEL, and the cast adds noise. Untyped operands (`any`) keep the wrap.
  */
 function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
   const parts: string[] = [];
@@ -788,7 +792,9 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
     parts.push(JSON.stringify(node.head.text));
   }
   for (const span of node.templateSpans) {
-    parts.push(`string(${emit(span.expression, ctx)})`);
+    const operandType = ctx.checker.getTypeAtLocation(span.expression);
+    const inner = emit(span.expression, ctx);
+    parts.push(isAssignableToString(operandType) ? inner : `string(${inner})`);
     if (span.literal.text !== "") {
       parts.push(JSON.stringify(span.literal.text));
     }

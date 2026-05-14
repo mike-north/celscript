@@ -822,6 +822,36 @@ describe("compile — has() lift for `k in obj` (Tier 2 batch J)", () => {
   });
 });
 
+describe("compile — template literal cast pruning (Tier 2 batch K)", () => {
+  it("drops `string(...)` when the operand is already typed string", () => {
+    expect(celOfTyped("{ name: string }", "`hi ${ctx.name}`")).toBe('"hi " + name');
+  });
+  it("keeps `string(...)` for non-string operands", () => {
+    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  });
+  it("keeps `string(...)` when no Ctx type is in scope (untyped fallback)", () => {
+    expect(celOf("`hi ${ctx.name}`")).toBe('"hi " + string(name)');
+  });
+  it("mixes typed and untyped operands within the same template", () => {
+    expect(
+      celOfTyped(
+        "{ name: string; age: number }",
+        "`${ctx.name} is ${ctx.age}`"
+      )
+    ).toBe('name + " is " + string(age)');
+  });
+  it("recognizes string-literal unions as string-like", () => {
+    expect(
+      celOfTyped('{ role: "admin" | "editor" }', "`role=${ctx.role}`")
+    ).toBe('"role=" + role');
+  });
+  it("does not drop the cast for a string|number union", () => {
+    expect(
+      celOfTyped("{ id: string | number }", "`id=${ctx.id}`")
+    ).toBe('"id=" + string(id)');
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `
