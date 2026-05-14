@@ -234,7 +234,7 @@ Issued from [`packages/compiler/src/diagnostics.ts`](../packages/compiler/src/di
 | `CEL002` `LOOSE_EQUALITY` | `==`/`!=` used |
 | `CEL003` `NON_WHITELISTED_CALL` | Unknown function/namespaced call (e.g. unmapped `Math.X`) |
 | `CEL004` `UNSUPPORTED_ARRAY_METHOD` | Method call we can't lower (e.g. `.find`, `.reduce`) |
-| `CEL005` `TEMPLATE_INTERPOLATION` | Reserved — currently unused since interpolation lowers cleanly; will fire for Tier 2 non-primitive interpolations |
+| `CEL005` `TEMPLATE_INTERPOLATION` | Interpolating a list/map/object into a template literal — CEL's `string()` cast accepts primitives only |
 | `CEL006` `REGEX_LITERAL` | Regex literal |
 | `CEL007` `UNBOUND_IDENTIFIER` | Identifier not in scope (not context param, not `boundIdentifiers`, not a builtin) |
 | `CEL008` `INVALID_ZONE_SHAPE` | Missing `export default expr(...)`, or block body doesn't end with `return` |

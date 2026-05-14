@@ -793,6 +793,18 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
   }
   for (const span of node.templateSpans) {
     const operandType = ctx.checker.getTypeAtLocation(span.expression);
+    if (!isInterpolableType(operandType)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION,
+          `Cannot interpolate \`${ctx.checker.typeToString(
+            operandType
+          )}\` into a template literal — CEL's \`string()\` cast accepts primitives only, not lists or maps. Convert the operand to a string explicitly (e.g. join the list) or restructure the expression.`,
+          span.expression
+        )
+      );
+      continue;
+    }
     const inner = emit(span.expression, ctx);
     parts.push(isAssignableToString(operandType) ? inner : `string(${inner})`);
     if (span.literal.text !== "") {
@@ -964,6 +976,25 @@ function isAssignableToString(t: ts.Type): boolean {
   if (t.flags & ts.TypeFlags.StringLike) return true;
   if (t.isUnion()) return t.types.every(isAssignableToString);
   return false;
+}
+
+/**
+ * True iff every possible value of `t` is a primitive that CEL's `string()`
+ * cast can render — i.e. anything other than a list or map. Used to reject
+ * template interpolations whose operand is an aggregate (where the runtime
+ * `string(list)` / `string(map)` would error in CEL).
+ *
+ * `any`/`unknown`/`never` short-circuit to true so the syntactic emitter
+ * (untyped fallback) is unchanged. For unions, every branch must be
+ * interpolable — a single object branch poisons the whole template span.
+ */
+function isInterpolableType(t: ts.Type): boolean {
+  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
+  if (t.flags & opaque) return true;
+  if (t.isUnion()) return t.types.every(isInterpolableType);
+  // Object types include arrays, tuples, maps, class instances — anything
+  // CEL `string()` won't accept. Primitives are what's left.
+  return (t.flags & ts.TypeFlags.Object) === 0;
 }
 
 /**

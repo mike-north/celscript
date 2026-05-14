@@ -852,6 +852,44 @@ describe("compile — template literal cast pruning (Tier 2 batch K)", () => {
   });
 });
 
+describe("compile — template interpolation type guard (Tier 2 batch L)", () => {
+  it("rejects interpolating a typed array", () => {
+    const r = compileTyped("{ tags: string[] }", "`tags=${ctx.tags}`");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects interpolating a typed object", () => {
+    const r = compileTyped("{ user: { id: string } }", "`user=${ctx.user}`");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
+    ).toBe(true);
+  });
+  it("rejects interpolating a Record map", () => {
+    const r = compileTyped("{ env: Record<string, string> }", "`env=${ctx.env}`");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
+    ).toBe(true);
+  });
+  it("accepts interpolating a primitive (number)", () => {
+    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  });
+  it("rejects when one branch of a union is an object type", () => {
+    // string|string[] — interpolating the array branch would runtime-error
+    // in CEL, so the whole template span is rejected.
+    const r = compileTyped("{ x: string | string[] }", "`x=${ctx.x}`");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
+    ).toBe(true);
+  });
+  it("falls back to permissive emission when no Ctx type is in scope", () => {
+    // Untyped: operand is `any`, which we treat as interpolable. The runtime
+    // CEL behavior is the safety net.
+    expect(celOf("`tags=${ctx.tags}`")).toBe('"tags=" + string(tags)');
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `

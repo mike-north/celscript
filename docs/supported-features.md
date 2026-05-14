@@ -234,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 2 / L | `CEL005 TEMPLATE_INTERPOLATION` (previously reserved) now fires: rejects interpolating a list, map, or other object-typed operand into a template literal. Primitives (string/number/bool/etc.) and the untyped fallback are unchanged. |
 | 2026-05-13 | Tier 2 / K | Template literal cast pruning: `` `hi ${name}` `` with `name: string` now emits `"hi " + name` instead of `"hi " + string(name)`. Non-string operands and the untyped fallback continue to insert the cast. |
 | 2026-05-13 | Tier 2 / J | `has()` lift: `"field" in obj` where `obj` has `field` as a statically declared property → `has(obj.field)`. Skipped for inline object literals (their `in` check is membership in a hardcoded set, not field-presence on a value), for variable keys, and for receivers typed as `Record<string, T>` (index signatures don't yield static declarations). |
 | 2026-05-13 | Tier 2 / I | New diagnostic `CEL010 STATIC_TYPE_MISMATCH`: rejects `===` / `!==` between operands whose TS types share no values (e.g. `ctx.n === "x"` with `n: number`). Conservative — partial-overlap unions are accepted; untyped operands fall through to the syntactic emitter. |

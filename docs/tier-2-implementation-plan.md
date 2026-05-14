@@ -243,7 +243,7 @@ parts.push(inner);
 
 ---
 
-## Batch L — Reject template interpolation of list/map operands
+## Batch L — Reject template interpolation of list/map operands ✅ shipped
 
 ### Scope
 
