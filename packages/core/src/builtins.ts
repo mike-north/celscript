@@ -13,7 +13,7 @@ export function size(value: string | readonly unknown[] | Readonly<Record<string
   if (typeof value === "string" || Array.isArray(value)) {
     return value.length;
   }
-  return Object.keys(value as Record<string, unknown>).length;
+  return Object.keys(value).length;
 }
 
 export function matches(input: string, pattern: string): boolean {
