@@ -24,10 +24,14 @@ export interface AnalyzeResult {
 /**
  * Build a decision tree from the *first* `cel()` zone in `source`.
  *
- * "Outer branching" is collected from ternaries and short-circuit `&&` / `||`
- * at the expression top level. Macro callback bodies (`.some`, `.every`, etc.)
- * are treated as opaque leaves — they get the raw source text of the callback
- * body as their expression label.
+ * "Outer branching" is collected from ternaries, short-circuit `&&` / `||`,
+ * and `switch` statements (including the `switch (true) { case <cond>: … }`
+ * rule-chain idiom) at the expression top level. Macro callback bodies
+ * (`.some`, `.every`, etc.) are treated as opaque leaves — they get the raw
+ * source text of the callback body as their expression label.
+ *
+ * Leading `const` declarations before the final return/switch are skipped
+ * over for visualization — the bound names render as identifiers inline.
  */
 export function analyze(source: string): AnalyzeResult {
   const sf = ts.createSourceFile(
@@ -44,12 +48,24 @@ export function analyze(source: string): AnalyzeResult {
   }
 
   const counter = { n: 0 };
-  const tree = nodeFromExpression(zone.body, zone.contextParamName, counter);
+  const tree =
+    zone.body.kind === "expr"
+      ? nodeFromExpression(zone.body.expr, zone.contextParamName, counter)
+      : nodeFromSwitch(zone.body.switch, zone.contextParamName, counter);
   return { tree, zoneCount: 1 };
 }
 
+/**
+ * The visualizable shape of a zone's body. Either an expression (the
+ * canonical concise-arrow case, or a block ending in `return EXPR;`) or
+ * a switch statement (mapped to a left-leaning chain of branches).
+ */
+type ZoneBody =
+  | { readonly kind: "expr"; readonly expr: ts.Expression }
+  | { readonly kind: "switch"; readonly switch: ts.SwitchStatement };
+
 interface ZoneInfo {
-  readonly body: ts.Expression;
+  readonly body: ZoneBody;
   readonly contextParamName: string | undefined;
 }
 
@@ -63,7 +79,7 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
     if (!arg || !ts.isArrowFunction(arg)) continue;
     const [param] = arg.parameters;
     const paramName = param && ts.isIdentifier(param.name) ? param.name.text : undefined;
-    const body = ts.isBlock(arg.body) ? extractReturnExpression(arg.body) : arg.body;
+    const body = ts.isBlock(arg.body) ? zoneBodyFromBlock(arg.body) : { kind: "expr" as const, expr: arg.body };
     if (body) {
       return { body, contextParamName: paramName };
     }
@@ -71,14 +87,22 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
   return null;
 }
 
-function extractReturnExpression(block: ts.Block): ts.Expression | undefined {
-  if (block.statements.length === 1) {
-    const stmt = block.statements[0];
-    if (stmt && ts.isReturnStatement(stmt) && stmt.expression) {
-      return stmt.expression;
-    }
+/**
+ * Find the trailing visualizable form in a block — either the last
+ * `return EXPR;` or the last `switch` statement. Leading `const`
+ * declarations are skipped; the analyzer doesn't render them as
+ * separate nodes (their bound names appear inline in case/leaf labels).
+ */
+function zoneBodyFromBlock(block: ts.Block): ZoneBody | null {
+  const last = block.statements[block.statements.length - 1];
+  if (!last) return null;
+  if (ts.isReturnStatement(last) && last.expression) {
+    return { kind: "expr", expr: last.expression };
   }
-  return undefined;
+  if (ts.isSwitchStatement(last)) {
+    return { kind: "switch", switch: last };
+  }
+  return null;
 }
 
 function nodeFromExpression(
@@ -125,6 +149,81 @@ function nodeFromExpression(
     id: nextId(counter),
     expression: renderExpr(e, ctxName),
   };
+}
+
+/**
+ * Convert a SwitchStatement into a left-leaning chain of branches, mirroring
+ * the compiler's lift to nested ternaries. Each `case` becomes a branch on
+ * the case condition (or `discr === label` for value-discriminator switches);
+ * the `default` clause supplies the tail node.
+ *
+ * Anything outside the strict shape the compiler accepts (every case must
+ * `return EXPR;`, default required) becomes an opaque "<switch>" leaf so the
+ * visualization stays meaningful even when the snippet has compile errors.
+ */
+function nodeFromSwitch(
+  sw: ts.SwitchStatement,
+  ctxName: string | undefined,
+  counter: { n: number }
+): DecisionNode {
+  const isBoolDispatch = sw.expression.kind === ts.SyntaxKind.TrueKeyword;
+  const cases: { readonly label: ts.Expression; readonly body: ts.Expression }[] = [];
+  let defaultBody: ts.Expression | null = null;
+  for (const clause of sw.caseBlock.clauses) {
+    const body = caseReturnExpression(clause);
+    if (!body) {
+      return {
+        kind: "leaf",
+        id: nextId(counter),
+        expression: `<${ts.SyntaxKind[clause.kind].toLowerCase()} body too complex>`,
+      };
+    }
+    if (ts.isDefaultClause(clause)) {
+      defaultBody = body;
+    } else {
+      cases.push({ label: clause.expression, body });
+    }
+  }
+
+  const tailExpr = defaultBody;
+  let tail: DecisionNode = tailExpr
+    ? nodeFromExpression(tailExpr, ctxName, counter)
+    : { kind: "leaf", id: nextId(counter), expression: "false" };
+
+  for (let i = cases.length - 1; i >= 0; i--) {
+    const c = cases[i];
+    if (!c) continue;
+    const condition = isBoolDispatch
+      ? renderExpr(c.label, ctxName)
+      : `${renderExpr(sw.expression, ctxName)} === ${renderExpr(c.label, ctxName)}`;
+    tail = {
+      kind: "branch",
+      id: nextId(counter),
+      condition,
+      whenTrue: nodeFromExpression(c.body, ctxName, counter),
+      whenFalse: tail,
+    };
+  }
+  return tail;
+}
+
+/**
+ * Pull `return EXPR;` out of a case body — handling both the bare form and
+ * the `{ return EXPR; }` block wrapper that's syntactically equivalent.
+ * Returns null when the case has a different shape (multiple statements,
+ * fallthrough, bare `return;`); the caller renders an opaque leaf in that
+ * case.
+ */
+function caseReturnExpression(clause: ts.CaseOrDefaultClause): ts.Expression | null {
+  const stmts = clause.statements;
+  let stmt: ts.Statement | undefined = stmts[0];
+  if (stmts.length === 1 && stmt && ts.isBlock(stmt) && stmt.statements.length === 1) {
+    stmt = stmt.statements[0];
+  }
+  if (stmts.length !== 1 || !stmt || !ts.isReturnStatement(stmt) || !stmt.expression) {
+    return null;
+  }
+  return stmt.expression;
 }
 
 function unwrapParens(node: ts.Expression): ts.Expression {

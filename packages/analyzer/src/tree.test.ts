@@ -68,3 +68,76 @@ describe("analyze — macro callbacks are opaque leaves", () => {
     expect(t.condition).toContain("roles.some");
   });
 });
+
+function treeFromBlock(body: string): DecisionNode {
+  const result = analyze(
+    `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${body}\n});`
+  );
+  if (!result.tree) throw new Error("no zone found");
+  return result.tree;
+}
+
+describe("analyze — switch with literal labels", () => {
+  it("builds a left-leaning branch chain on `discr === label` checks", () => {
+    const t = treeFromBlock(
+      `switch (ctx.role) {\n` +
+        `  case "admin": return true;\n` +
+        `  case "guest": return false;\n` +
+        `  default: return ctx.fallback;\n` +
+        `}`
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe('role === "admin"');
+    expect(t.whenTrue.kind).toBe("leaf");
+    expect(t.whenFalse.kind).toBe("branch");
+    if (t.whenFalse.kind !== "branch") return;
+    expect(t.whenFalse.condition).toBe('role === "guest"');
+    expect(t.whenFalse.whenFalse.kind).toBe("leaf");
+    if (t.whenFalse.whenFalse.kind === "leaf") {
+      expect(t.whenFalse.whenFalse.expression).toBe("fallback");
+    }
+  });
+});
+
+describe("analyze — switch (true) rule chain", () => {
+  it("builds a branch per case predicate (no `discr === ...` wrap)", () => {
+    const t = treeFromBlock(
+      `switch (true) {\n` +
+        `  case ctx.user.role === "admin": return true;\n` +
+        `  case ctx.action.type === "read": return !ctx.action.sensitive;\n` +
+        `  default: return false;\n` +
+        `}`
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe('user.role === "admin"');
+    expect(t.whenFalse.kind).toBe("branch");
+    if (t.whenFalse.kind !== "branch") return;
+    expect(t.whenFalse.condition).toBe('action.type === "read"');
+  });
+});
+
+describe("analyze — leading const declarations don't block visualization", () => {
+  it("walks past const decls to find the trailing return", () => {
+    const t = treeFromBlock(
+      `const isAdmin = ctx.role === "admin";\n` +
+        `return isAdmin ? true : ctx.fallback;`
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe("isAdmin");
+  });
+  it("walks past const decls to find a trailing switch", () => {
+    const t = treeFromBlock(
+      `const target = "admin";\n` +
+        `switch (ctx.role) {\n` +
+        `  case "admin": return true;\n` +
+        `  default: return false;\n` +
+        `}`
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe('role === "admin"');
+  });
+});
