@@ -1068,6 +1068,54 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
       r.diagnostics.some((d) => d.message.includes("declared with `const`"))
     ).toBe(true);
   });
+  it("rejects `for-in` over a typed array (would iterate index strings, not values)", () => {
+    // JS `for-in` over an array yields "0", "1", … — CEL `.exists` on a
+    // list yields values. Type-aware rejection redirects authors at the
+    // `for-of` form that has matching semantics.
+    function compileTypedBlock(ctxType: string, body: string) {
+      const source =
+        `import { expr } from "@celscript/core";\n` +
+        `type Ctx = ${ctxType};\n` +
+        `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+      return compile(source);
+    }
+    const r = compileTypedBlock(
+      "{ roles: string[] }",
+      `for (const r in ctx.roles) { if (r === "admin") return true; }\nreturn false;`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("iterates index strings")
+      )
+    ).toBe(true);
+  });
+  it("rejects `for-in` over a typed tuple (same hazard as arrays)", () => {
+    function compileTypedBlock(ctxType: string, body: string) {
+      const source =
+        `import { expr } from "@celscript/core";\n` +
+        `type Ctx = ${ctxType};\n` +
+        `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+      return compile(source);
+    }
+    const r = compileTypedBlock(
+      "{ pair: [string, number] }",
+      `for (const k in ctx.pair) { if (k === "0") return true; }\nreturn false;`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("iterates index strings"))
+    ).toBe(true);
+  });
+  it("accepts `for-in` over an untyped iterable (no Ctx type) — fallback for the demo", () => {
+    // Without type info we can't tell array from map; the historical
+    // behavior is to lift, and we keep it for the in-browser fallback.
+    expect(
+      celOfBlock(
+        `for (const k in ctx.labels) { if (k === "env") return true; }\nreturn false;`
+      )
+    ).toBe('labels.exists(k, k == "env")');
+  });
 });
 
 describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {

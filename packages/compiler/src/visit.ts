@@ -1085,6 +1085,29 @@ function tryLiftLoop(
       ? " (or use `.some()` / `.every()` callback form directly)"
       : " (or use `.exists()` / `.all()` callback form directly)";
 
+  // P1 guard: `for-in` over a JS array iterates index *strings* ("0", "1",
+  // …), while CEL `.exists`/`.all` on a list iterates *values*. Lifting
+  // would silently produce different values for the loop variable. When the
+  // type checker can prove the iterable is array- or tuple-typed, reject
+  // and redirect to `for-of`. Untyped (`any`) receivers fall through so the
+  // existing for-in-over-a-map idiom keeps working without a Ctx type.
+  if (ts.isForInStatement(loop)) {
+    const iterableType = ctx.checker.getTypeAtLocation(loop.expression);
+    if (
+      ctx.checker.isArrayType(iterableType) ||
+      ctx.checker.isTupleType(iterableType)
+    ) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over an array iterates index strings (\"0\", \"1\", …) in JS, but CEL `.exists` / `.all` on a list iterates values — the TypeScript source and the compiled CEL would evaluate differently. Use `for (const x of …)` to iterate values, or `.some()` / `.every()` callback form directly.",
+          loop.expression
+        )
+      );
+      return null;
+    }
+  }
+
   const trailingBool = boolLiteralValue(trailingReturn.expression);
   if (trailingBool === undefined) {
     ctx.diagnostics.push(
