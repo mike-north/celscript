@@ -234,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 2 / G | Foundation upgrade: compiler now builds a `ts.createProgram` with a `TypeChecker` and threads it through the emitter. No user-visible behavior change — all 135 conformance tests pass byte-identical. Unblocks every type-aware Tier 2 feature. |
 | 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
 | 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
 | 2026-05-13 | Tier 1 / E (revised) | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |

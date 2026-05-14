@@ -73,6 +73,14 @@ interface EmitContext {
   readonly contextParamName: string | undefined;
   readonly boundIdentifiers: Set<string>;
   readonly diagnostics: Diagnostic[];
+  /**
+   * The TypeScript program's checker. Used by Tier 2 features to disambiguate
+   * JS overloads (e.g. `.includes()` on string vs. array) and to reject
+   * constructs the type system can prove nonsensical (e.g. `===` between
+   * disjoint types). Tier 1 emitters never consult it, so behavior is
+   * unchanged when no `Ctx` type is in scope.
+   */
+  readonly checker: ts.TypeChecker;
 }
 
 export interface EmitResult {
@@ -80,13 +88,14 @@ export interface EmitResult {
   readonly diagnostics: Diagnostic[];
 }
 
-export function emitCel(zone: CelZone, _sourceFile: ts.SourceFile): EmitResult {
+export function emitCel(zone: CelZone, checker: ts.TypeChecker): EmitResult {
   const ctx: EmitContext = {
     contextParamName: zone.contextParam?.name && ts.isIdentifier(zone.contextParam.name)
       ? zone.contextParam.name.text
       : undefined,
     boundIdentifiers: new Set(),
     diagnostics: [],
+    checker,
   };
 
   const body = zone.body;
@@ -586,7 +595,8 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         return "";
       }
       const [val] = node.arguments;
-      if (val && ts.isArrowFunction(val)) {
+      if (!val) return "";
+      if (ts.isArrowFunction(val)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -596,11 +606,11 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         );
         return "";
       }
-      return `${emit(val as ts.Expression, ctx)} in ${emit(target, ctx)}`;
+      return `${emit(val, ctx)} in ${emit(target, ctx)}`;
     }
 
-    const macro = ARRAY_MACRO_MAP[method as keyof typeof ARRAY_MACRO_MAP];
-    if (macro) {
+    const macro = (ARRAY_MACRO_MAP as Record<string, string | undefined>)[method];
+    if (macro !== undefined) {
       const [callback] = node.arguments;
       if (!callback || !ts.isArrowFunction(callback)) {
         ctx.diagnostics.push(
@@ -628,7 +638,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       try {
         const inner = ts.isBlock(callback.body)
           ? (lowerBlock(callback.body, ctx) ?? "")
-          : emit(callback.body as ts.Expression, ctx);
+          : emit(callback.body, ctx);
         const targetCel = emit(target, ctx);
         return `${targetCel}.${macro}(${boundName}, ${inner})`;
       } finally {
