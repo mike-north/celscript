@@ -25,7 +25,12 @@ import "@xyflow/react/dist/style.css";
  * but pins the macro header — e.g. "all r ∈ resources" — to the top of
  * the box so the relationship reads at a glance.
  */
-function QuantifierGroupNode({ data }: NodeProps) {
+function ScopeGroupNode({
+  data,
+  background,
+  border,
+  color,
+}: NodeProps & { background: string; border: string; color: string }) {
   const label = typeof data.label === "string" ? data.label : "";
   return (
     <div
@@ -33,8 +38,8 @@ function QuantifierGroupNode({ data }: NodeProps) {
         position: "absolute",
         inset: 0,
         borderRadius: 12,
-        background: "rgba(26, 24, 48, 0.55)",
-        border: "1.5px solid #5a4a8c",
+        background,
+        border,
         pointerEvents: "none",
       }}
     >
@@ -45,7 +50,7 @@ function QuantifierGroupNode({ data }: NodeProps) {
           left: 12,
           right: 12,
           textAlign: "center",
-          color: "#cba6f7",
+          color,
           fontFamily: "JetBrains Mono, ui-monospace, monospace",
           fontSize: 11,
           fontWeight: 600,
@@ -58,8 +63,36 @@ function QuantifierGroupNode({ data }: NodeProps) {
   );
 }
 
+function QuantifierGroupNode(props: NodeProps) {
+  return (
+    <ScopeGroupNode
+      {...props}
+      background="rgba(26, 24, 48, 0.55)"
+      border="1.5px solid #5a4a8c"
+      color="#cba6f7"
+    />
+  );
+}
+
+/**
+ * Binding scopes (IIFE param, `const NAME = …` in a block body) get a
+ * distinct teal palette so the "name is in scope here" hint reads
+ * separately from the violet "iterating over values" of a quantifier.
+ */
+function BindingGroupNode(props: NodeProps) {
+  return (
+    <ScopeGroupNode
+      {...props}
+      background="rgba(20, 36, 40, 0.55)"
+      border="1.5px solid #3f7e80"
+      color="#a4dde2"
+    />
+  );
+}
+
 const NODE_TYPES: NodeTypes = {
   quantifierGroup: QuantifierGroupNode,
+  bindingGroup: BindingGroupNode,
 };
 
 interface DecisionTreeProps {
@@ -181,6 +214,17 @@ function walk(
     walk(node.body, acc, node.id);
     return;
   }
+  if (node.kind === "binding") {
+    acc.nodes.push({
+      id: node.id,
+      type: "bindingGroup",
+      data: { label: `${node.name} = ${node.value}` },
+      position: { x: 0, y: 0 },
+      ...nestingProps(parentId),
+    });
+    walk(node.body, acc, node.id);
+    return;
+  }
   acc.nodes.push({
     id: node.id,
     data: { label: node.condition },
@@ -217,6 +261,10 @@ function walk(
 function nestingProps(parentId: string | undefined): Partial<Node> {
   if (!parentId) return {};
   return { parentId, extent: "parent" };
+}
+
+function isScopeGroup(node: { type?: string }): boolean {
+  return node.type === "quantifierGroup" || node.type === "bindingGroup";
 }
 
 /** Natural-language verb for the quantifier header — keeps the visual
@@ -281,11 +329,11 @@ function layout(nodes: Node[], edges: Edge[]): { nodes: Node[]; edges: Edge[] } 
     bucket.push(e);
   }
 
-  // Order quantifier groups by depth, deepest-first, so each quantifier's
-  // size is known before its parent scope is laid out.
+  // Order scope groups (quantifier + binding) by depth, deepest-first, so
+  // each group's size is known before its parent scope is laid out.
   const groupDepth = new Map<string, number>();
   for (const n of nodes) {
-    if (n.type === "quantifierGroup") {
+    if (isScopeGroup(n)) {
       let depth = 0;
       let cur: string | undefined =
         typeof n.parentId === "string" ? n.parentId : undefined;
@@ -393,7 +441,7 @@ function layout(nodes: Node[], edges: Edge[]): { nodes: Node[]; edges: Edge[] } 
             x: base.x + GROUP_PADDING,
             y: base.y + GROUP_PADDING + GROUP_HEADER_HEIGHT,
           };
-    const isGroup = node.type === "quantifierGroup";
+    const isGroup = isScopeGroup(node);
     return {
       ...node,
       position,
@@ -412,8 +460,8 @@ function layout(nodes: Node[], edges: Edge[]): { nodes: Node[]; edges: Edge[] } 
   // Ensure group containers render BEHIND their children — React Flow
   // honors source order for z-index when nodes have the same z value.
   positioned.sort((a, b) => {
-    const ag = a.type === "quantifierGroup" ? 0 : 1;
-    const bg = b.type === "quantifierGroup" ? 0 : 1;
+    const ag = isScopeGroup(a) ? 0 : 1;
+    const bg = isScopeGroup(b) ? 0 : 1;
     return ag - bg;
   });
 

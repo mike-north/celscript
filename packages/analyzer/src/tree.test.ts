@@ -158,17 +158,21 @@ describe("analyze — switch (true) rule chain", () => {
   });
 });
 
-describe("analyze — leading const declarations don't block visualization", () => {
-  it("walks past const decls to find the trailing return", () => {
+describe("analyze — leading const declarations expand into binding scopes", () => {
+  it("wraps a trailing return in a binding scope", () => {
     const t = treeFromBlock(
       `const isAdmin = ctx.role === "admin";\n` +
         `return isAdmin ? true : ctx.fallback;`
     );
-    expect(t.kind).toBe("branch");
-    if (t.kind !== "branch") return;
-    expect(t.condition).toBe("isAdmin");
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("isAdmin");
+    expect(t.value).toBe('role === "admin"');
+    expect(t.body.kind).toBe("branch");
+    if (t.body.kind !== "branch") return;
+    expect(t.body.condition).toBe("isAdmin");
   });
-  it("walks past const decls to find a trailing switch", () => {
+  it("wraps a trailing switch in a binding scope", () => {
     const t = treeFromBlock(
       `const target = "admin";\n` +
         `switch (ctx.role) {\n` +
@@ -176,8 +180,34 @@ describe("analyze — leading const declarations don't block visualization", () 
         `  default: return false;\n` +
         `}`
     );
-    expect(t.kind).toBe("branch");
-    if (t.kind !== "branch") return;
-    expect(t.condition).toBe('role === "admin"');
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("target");
+    expect(t.body.kind).toBe("branch");
+  });
+});
+
+describe("analyze — IIFE expands into a binding scope", () => {
+  it("single-param IIFE produces one binding wrapping the body", () => {
+    const t = tree("((avg) => avg >= ctx.threshold && avg < 100)(ctx.sum / ctx.count)");
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("avg");
+    expect(t.value).toBe("sum / count");
+    expect(t.body.kind).toBe("branch");
+    if (t.body.kind !== "branch") return;
+    // `&&` reads as a branch with the right side under the true edge.
+    expect(t.body.condition).toBe("avg >= threshold");
+  });
+  it("multi-param IIFE nests one binding per pair", () => {
+    const t = tree("((a, b) => a > b)(ctx.x, ctx.y)");
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("a");
+    expect(t.value).toBe("x");
+    expect(t.body.kind).toBe("binding");
+    if (t.body.kind !== "binding") return;
+    expect(t.body.name).toBe("b");
+    expect(t.body.body.kind).toBe("leaf");
   });
 });

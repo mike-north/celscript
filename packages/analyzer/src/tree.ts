@@ -35,7 +35,31 @@ export interface QuantifierNode {
   readonly body: DecisionNode;
 }
 
-export type DecisionNode = BranchNode | LeafNode | QuantifierNode;
+/**
+ * A `cel.bind`-style binding scope: a name bound to a value, with a body
+ * that can reference the name. Three TS shapes lower to this node kind:
+ *
+ *  - IIFE: `((avg) => body)(sum / count)`
+ *  - Block-body const decl: `(ctx) => { const avg = sum / count; return body; }`
+ *  - Tier 3 `??` and `?.` lowerings (left implicit — those are syntactic
+ *    sugar and we don't expose their internals in the tree)
+ *
+ * Like a quantifier, a binding visually encloses its body so the scope of
+ * the bound name is obvious. Multi-parameter IIFEs unfold into a chain of
+ * nested BindingNodes.
+ */
+export interface BindingNode {
+  readonly kind: "binding";
+  readonly id: string;
+  /** Bound name (e.g. `avg`). */
+  readonly name: string;
+  /** Source text of the value expression, with the ctx prefix stripped. */
+  readonly value: string;
+  /** Analyzed body. References to `name` render as-is. */
+  readonly body: DecisionNode;
+}
+
+export type DecisionNode = BranchNode | LeafNode | QuantifierNode | BindingNode;
 
 export interface AnalyzeResult {
   readonly tree: DecisionNode | null;
@@ -71,10 +95,25 @@ export function analyze(source: string): AnalyzeResult {
   }
 
   const counter = { n: 0 };
-  const tree =
+  let tree: DecisionNode =
     zone.body.kind === "expr"
       ? nodeFromExpression(zone.body.expr, zone.contextParamName, counter)
       : nodeFromSwitch(zone.body.switch, zone.contextParamName, counter);
+
+  // Wrap leading const decls as binding scopes (innermost-last so the body
+  // sees every name in lexical order).
+  for (let i = zone.body.leadingBindings.length - 1; i >= 0; i--) {
+    const b = zone.body.leadingBindings[i];
+    if (!b) continue;
+    tree = {
+      kind: "binding",
+      id: nextId(counter),
+      name: b.name,
+      value: renderExpr(b.value, zone.contextParamName),
+      body: tree,
+    };
+  }
+
   return { tree, zoneCount: 1 };
 }
 
@@ -82,10 +121,20 @@ export function analyze(source: string): AnalyzeResult {
  * The visualizable shape of a zone's body. Either an expression (the
  * canonical concise-arrow case, or a block ending in `return EXPR;`) or
  * a switch statement (mapped to a left-leaning chain of branches).
+ * Either form can carry leading `const` declarations from the block body
+ * — those wrap the result in a chain of binding scopes.
  */
 type ZoneBody =
-  | { readonly kind: "expr"; readonly expr: ts.Expression }
-  | { readonly kind: "switch"; readonly switch: ts.SwitchStatement };
+  | {
+      readonly kind: "expr";
+      readonly expr: ts.Expression;
+      readonly leadingBindings: readonly { name: string; value: ts.Expression }[];
+    }
+  | {
+      readonly kind: "switch";
+      readonly switch: ts.SwitchStatement;
+      readonly leadingBindings: readonly { name: string; value: ts.Expression }[];
+    };
 
 interface ZoneInfo {
   readonly body: ZoneBody;
@@ -102,7 +151,9 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
     if (!arg || !ts.isArrowFunction(arg)) continue;
     const [param] = arg.parameters;
     const paramName = param && ts.isIdentifier(param.name) ? param.name.text : undefined;
-    const body = ts.isBlock(arg.body) ? zoneBodyFromBlock(arg.body) : { kind: "expr" as const, expr: arg.body };
+    const body: ZoneBody | null = ts.isBlock(arg.body)
+      ? zoneBodyFromBlock(arg.body)
+      : { kind: "expr", expr: arg.body, leadingBindings: [] };
     if (body) {
       return { body, contextParamName: paramName };
     }
@@ -113,17 +164,31 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
 /**
  * Find the trailing visualizable form in a block — either the last
  * `return EXPR;` or the last `switch` statement. Leading `const`
- * declarations are skipped; the analyzer doesn't render them as
- * separate nodes (their bound names appear inline in case/leaf labels).
+ * declarations are surfaced as a chain of `BindingNode`s wrapping the
+ * trailing expression, so a block-bodied arrow with `const x = …; return
+ * …;` renders the binding scope explicitly instead of hiding it.
  */
 function zoneBodyFromBlock(block: ts.Block): ZoneBody | null {
-  const last = block.statements[block.statements.length - 1];
+  const stmts = block.statements;
+  const last = stmts[stmts.length - 1];
   if (!last) return null;
+
+  const bindings: { name: string; value: ts.Expression }[] = [];
+  for (let i = 0; i < stmts.length - 1; i++) {
+    const s = stmts[i];
+    if (!s || !ts.isVariableStatement(s)) return null;
+    if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
+    if (s.declarationList.declarations.length !== 1) return null;
+    const d = s.declarationList.declarations[0];
+    if (!d || !ts.isIdentifier(d.name) || !d.initializer) return null;
+    bindings.push({ name: d.name.text, value: d.initializer });
+  }
+
   if (ts.isReturnStatement(last) && last.expression) {
-    return { kind: "expr", expr: last.expression };
+    return { kind: "expr", expr: last.expression, leadingBindings: bindings };
   }
   if (ts.isSwitchStatement(last)) {
-    return { kind: "switch", switch: last };
+    return { kind: "switch", switch: last, leadingBindings: bindings };
   }
   return null;
 }
@@ -170,6 +235,8 @@ function nodeFromExpression(
   if (ts.isCallExpression(e)) {
     const quantifier = tryMacroQuantifier(e, ctxName, counter);
     if (quantifier) return quantifier;
+    const iife = tryIIFEBindings(e, ctxName, counter);
+    if (iife) return iife;
   }
 
   return {
@@ -230,6 +297,112 @@ function tryMacroQuantifier(
 
 function isMacroMethod(name: string): name is QuantifierNode["macro"] {
   return MACRO_METHODS.has(name as QuantifierNode["macro"]);
+}
+
+/**
+ * Detect `((p1, p2, …) => body)(a1, a2, …)` and turn it into a chain of
+ * `BindingNode`s wrapping the analyzed body. Multi-parameter IIFEs nest
+ * one binding per pair, matching the compiler's `cel.bind` chain.
+ *
+ * Returns null when the call isn't an IIFE, parameter / argument counts
+ * mismatch, or the arrow body has a shape the analyzer can't visualize
+ * cleanly. Zero-parameter IIFEs `(() => body)()` skip the binding chain
+ * and return the body's analysis directly.
+ */
+function tryIIFEBindings(
+  call: ts.CallExpression,
+  ctxName: string | undefined,
+  counter: { n: number }
+): DecisionNode | null {
+  const callee = unwrapParens(call.expression);
+  if (!ts.isArrowFunction(callee)) return null;
+  if (callee.parameters.length !== call.arguments.length) return null;
+
+  // Bail out on rest / default / destructuring parameters — the compiler
+  // rejects these forms too, so they don't have a meaningful CEL lowering.
+  const paramNames: string[] = [];
+  for (const param of callee.parameters) {
+    if (param.dotDotDotToken || param.initializer) return null;
+    if (!ts.isIdentifier(param.name)) return null;
+    paramNames.push(param.name.text);
+  }
+
+  // Body comes from either the concise-arrow expression or the trivial
+  // `{ return EXPR; }` block. Block bodies with leading const decls fall
+  // back to a leaf via the recursive `bodyFromArrow` helper if a richer
+  // shape isn't recognized.
+  const body = bodyFromArrow(callee, ctxName, counter, paramNames, call.arguments);
+  return body;
+}
+
+/**
+ * Build the body decision tree for an arrow function — handling both
+ * expression bodies and block bodies. Param bindings (from the surrounding
+ * IIFE call) are emitted as a chain of `BindingNode`s; leading `const`
+ * decls in a block body are likewise emitted as bindings before the final
+ * `return` expression is analyzed.
+ */
+function bodyFromArrow(
+  arrow: ts.ArrowFunction,
+  ctxName: string | undefined,
+  counter: { n: number },
+  paramNames: readonly string[],
+  args: readonly ts.Expression[]
+): DecisionNode | null {
+  let bodyExpr: ts.Expression | null = null;
+  const blockBindings: { name: string; value: ts.Expression }[] = [];
+  if (ts.isBlock(arrow.body)) {
+    // Walk leading const decls, then expect a final return.
+    const stmts = arrow.body.statements;
+    for (let i = 0; i < stmts.length - 1; i++) {
+      const s = stmts[i];
+      if (!s || !ts.isVariableStatement(s)) return null;
+      if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
+      if (s.declarationList.declarations.length !== 1) return null;
+      const d = s.declarationList.declarations[0];
+      if (!d || !ts.isIdentifier(d.name) || !d.initializer) return null;
+      blockBindings.push({ name: d.name.text, value: d.initializer });
+    }
+    const last = stmts[stmts.length - 1];
+    if (!last || !ts.isReturnStatement(last) || !last.expression) return null;
+    bodyExpr = last.expression;
+  } else {
+    bodyExpr = arrow.body;
+  }
+
+  // Recursively analyze the body once we've collected the binding chain.
+  let inner: DecisionNode = nodeFromExpression(bodyExpr, ctxName, counter);
+
+  // Wrap block-level const bindings (innermost-last semantics — the last
+  // declared name is visible inside the body, so it's the innermost wrap).
+  for (let i = blockBindings.length - 1; i >= 0; i--) {
+    const b = blockBindings[i];
+    if (!b) continue;
+    inner = {
+      kind: "binding",
+      id: nextId(counter),
+      name: b.name,
+      value: renderExpr(b.value, ctxName),
+      body: inner,
+    };
+  }
+
+  // Wrap the IIFE parameter bindings (last param is innermost — matches
+  // the compiler's `cel.bind(p1, a1, cel.bind(p2, a2, body))` shape).
+  for (let i = paramNames.length - 1; i >= 0; i--) {
+    const name = paramNames[i];
+    const arg = args[i];
+    if (!name || !arg) continue;
+    inner = {
+      kind: "binding",
+      id: nextId(counter),
+      name,
+      value: renderExpr(arg, ctxName),
+      body: inner,
+    };
+  }
+
+  return inner;
 }
 
 /**
