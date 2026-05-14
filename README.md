@@ -72,7 +72,7 @@ The compiler ships in three tiers:
 | Category | Forms |
 | --- | --- |
 | Literals | number (decimal, hex `0xFF`, octal `0o17`, binary `0b101`, separators `1_000_000`, exponents), string, boolean, null, array `[…]`, object `{…}`, template literals |
-| Operators | `+ - * / %`, `< <= > >=`, `=== !==`, `&& \|\| !`, ternary `?:`, `in` over object |
+| Operators | `+ - * / %`, `< <= > >=`, `=== !==`, `&& \|\| !`, ternary `?:`, `in` over object; bitwise `& \| ^ ~ << >>` (via `math.bit*`) |
 | Member access | `obj.field`, `obj["k"]`, `arr[i]`, `.length` → `size(x)` |
 | Array macros | `.some` → `exists`, `.every` → `all`, `.filter`, `.map`, `.includes` → `in`, `.concat` → `+`, `Array.isArray` → `type(x) == list` |
 | String methods | `.toLowerCase` → `lowerAscii`, `.toUpperCase` → `upperAscii`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring` |
@@ -102,6 +102,9 @@ The compiler ships in three tiers:
 | `a?.b ?? d` (seam fused) | one bind per `?.` plus an inline final null check — one fewer bind than the naive composition |
 | `((x, y) => body)(a, b)` (IIFE) | `cel.bind(x, a, cel.bind(y, b, body))` |
 | `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` | `iter.exists(x, cond)` or `iter.all(x, !cond)` (`!` unwrapped for the natural `.all` idiom) |
+| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | `DISCR == L1 ? E1 : … : ED` — chain of ternaries; `default` required, literal labels only |
+| `typeof x === "T"` (`"string"`, `"boolean"`, `"number"`) | `type(x) == <celtype>` (with int/double disjunction for `"number"`) |
+| `Object.keys(m).{length,some,every,filter,map,includes}` | `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side rewrite to map macros |
 
 The replacement story for `x!` (non-null assertion, rejected because CEL has no `throw` to enforce the runtime claim) is `a?.b ?? fallback` — see Tier 3 above.
 

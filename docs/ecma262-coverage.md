@@ -157,10 +157,10 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | `!x` | ✅ | T1 baseline | passes through |
 | Unary `+x` | ✅ | T1 baseline | passes through (numeric identity) |
 | Unary `-x` | ✅ | T1 baseline | passes through |
-| `typeof x` | ❌ | T1 baseline | JS runtime type tags don't map; compare against the expected value instead (P4) |
+| `typeof x` | 🟡 | — | standalone rejected; `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction); `object`/`undefined`/etc. rejected with redirects |
 | `delete x.y` | ❌ | T1 baseline | mutation (P4) |
 | `void x` | ❌ | T1 baseline | discards a side-effecting value; CEL has no side effects (P4) |
-| `~x` (bitwise NOT) | ❌ | T1 baseline | falls through "operator not supported" — could be added via `math.bitNot` (math extension) if a use case appears |
+| `~x` (bitwise NOT) | ✅ | — | `math.bitNot(x)` via the math extension |
 | `await x` | ❌ | — | no asynchrony (P4) |
 
 ### 13.6 Exponentiation `**`
@@ -178,9 +178,11 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 ### 13.9 Bitwise shift `<<`, `>>`, `>>>`
 
-| celscript | Batch | Notes |
+| Operator | celscript | Notes |
 |---|---|---|
-| ❌ | T1 baseline | falls through "operator not supported" — CEL math extension provides `math.bitShiftLeft` / `bitShiftRight` etc.; not yet wired up because policy code rarely needs them |
+| `<<` | ✅ | `math.bitShiftLeft(a, b)` |
+| `>>` | ✅ | `math.bitShiftRight(a, b)` (signed) |
+| `>>>` | ❌ | unsigned shift — CEL `bitShiftRight` is signed; reject with redirect to `int(uint(x) >> n)` if unsigned semantics are needed |
 
 ### 13.10 Relational
 
@@ -199,9 +201,11 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 ### 13.12 Binary bitwise `&`, `^`, `|`
 
-| celscript | Notes |
-|---|---|
-| ❌ | falls through "operator not supported" — analogous to shift operators, deferred until needed |
+| Operator | celscript | Notes |
+|---|---|---|
+| `&` | ✅ | `math.bitAnd(a, b)` |
+| `\|` | ✅ | `math.bitOr(a, b)` |
+| `^` | ✅ | `math.bitXor(a, b)` |
 
 ### 13.13 Logical & nullish
 
@@ -307,9 +311,12 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 
 ### 14.12 `switch`
 
-| celscript | Notes |
-|---|---|
-| ❌ | statement-level control flow; use chained ternaries or `.exists` over a literal list |
+| Form | celscript | Notes |
+|---|---|---|
+| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | ✅ | lifts to a chain of ternaries `DISCR == L1 ? E1 : … : ED`. Requires a `default`; each case is exactly `return EXPR;`; labels must be literals (string/number/bool/null/`-number`); no fallthrough |
+| `switch` without `default` | ❌ | rejected — the ternary chain needs a terminal fallback. Add an explicit `default: return …` |
+| `switch` with non-literal labels | ❌ | rejected — `case ctx.target:` can't be checked statically |
+| `switch` with fallthrough or multi-statement cases | ❌ | rejected — every case must end with `return` |
 
 ### 14.13 Labelled statements
 
@@ -471,7 +478,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 |---|---|---|---|
 | Spread `{...a, ...b}` | map `+` merge | T1/F | canonical |
 | `Object.assign(target, …)` | ❌ | T1/E | mutation (P4); ESLint autofix rewrites to spread inside `expr()` zones |
-| `Object.keys`, `Object.values`, `Object.entries` | ❌ | — | no general "iterate map keys to a list" in CEL core; use `for-in` lift over a typed map instead |
+| `Object.keys(m).length` / `.some` / `.every` / `.filter` / `.map` / `.includes` | ✅ | — | receiver-side rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` (CEL macros on maps iterate keys natively) |
+| `Object.keys(m)` standalone | ❌ | — | no "list of map keys" value in CEL core; standalone use rejected with redirect to the supported idioms |
+| `Object.values`, `Object.entries` | ❌ | — | no CEL primitive for iterating map values or entry-pairs into a list |
 | `Object.hasOwn`, `Object.fromEntries`, `Object.freeze`, `Object.defineProperty` | ❌ | — | reflective / mutating |
 
 ### `JSON` (ECMA § 25.5)
@@ -574,11 +583,11 @@ Forms where shipping is plausible but currently deferred:
 
 | Form | Reason for deferral |
 |---|---|
-| Bitwise `&`, `\|`, `^`, `<<`, `>>`, `>>>`, `~` | CEL math extension provides `bitAnd` / `bitOr` / `bitXor` / `bitShiftLeft` / `bitShiftRight` / `bitNot` — wiring them up is mechanical. Deferred because policy code rarely needs bitwise ops |
+| ~~Bitwise `&`, `\|`, `^`, `<<`, `>>`, `~`~~ | ✅ Shipped — all bitwise operators (except `>>>` unsigned right shift) lower to the corresponding `math.bit*` calls. |
 | `**` exponentiation | Would lower to `math.pow`. Deferred because `math.pow` availability varies across CEL implementations (cel-go has it; cel-cpp's surface is leaner) |
 | Comma operator | Currently falls through to the generic "operator not supported" message. A targeted message saying "use `const` to sequence intermediate values" would be a small UX improvement |
 | Bare `return;` (no expression) | Currently rejected by `INVALID_ZONE_SHAPE`. Could be rejected at the parse stage with a more targeted message |
-| `Object.keys`, `Object.values`, `Object.entries` | Useful for iterating maps. Could lower to `.exists`/`.all` over the receiver directly (CEL's macros on maps iterate keys) when paired with a `for-in` lift |
+| ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ `Object.keys(m).METHOD(...)` shipped (receiver-side rewrite); `.values` and `.entries` remain out of scope (no CEL primitive). |
 | `Date` / timestamp / duration | Would need branded types in `@celscript/core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
 | Reject `for-in` over a typed array | Tier 3/O currently lifts `for (const i in arr)` unconditionally, producing `.exists(i, …)` which iterates list *values* — but JS `for-in` over an array gives *index strings*. With Tier 2's type checker we can detect array receivers and reject with a redirect to `for-of`. Today's behavior is a latent P1 violation for that specific pattern |
 | Numeric `int` / `double` discipline | Tier 2 has the type info; the open question is whether to require explicit `int(x)` / `double(x)` at the seam where the operand types differ. Needs a scoping doc |

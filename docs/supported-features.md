@@ -26,6 +26,10 @@ Symbols:
 | `?:` ternary | identical | |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
 | unary `+`, `-`, `!` | identical | `++`/`--` rejected (mutation) |
+| 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension |
+| 🆕 `<<`, `>>` | `math.bitShiftLeft(a, b)`, `math.bitShiftRight(a, b)` | signed shifts; `>>>` (unsigned) rejected — CEL `bitShiftRight` is signed |
+| 🆕 unary `~` | `math.bitNot(x)` | bitwise NOT |
+| 🆕 `typeof x === "T"` | `type(x) == <celtype>` | runtime-type discriminator; `"string"`→`string`, `"boolean"`→`bool`, `"number"`→`(type(x) == int \|\| type(x) == double)`. `"object"` / `"undefined"` / `"function"` / `"symbol"` / `"bigint"` rejected with redirects |
 
 ## Literals
 
@@ -194,6 +198,43 @@ The arrow's body can be either an expression or a block (the same shapes that wo
 
 **Rejections:** rest parameters (`...args`), default values (`(x = …) => …`), destructuring (`({ a }) => …`), and arg-count mismatches. CEL has no variadic call form and no lazy-default semantics, so these don't lift cleanly.
 
+## `Object.keys(m)` idioms
+
+`Object.keys(m)` standalone has no CEL primitive — there's no "list of map keys" value type. But the four canonical use sites all have clean CEL forms via the map's own macros (which iterate keys natively):
+
+| TS | CEL output |
+|---|---|
+| 🆕 `Object.keys(m).length` | `size(m)` |
+| 🆕 `Object.keys(m).some(k => p)` | `m.exists(k, p)` |
+| 🆕 `Object.keys(m).every(k => p)` | `m.all(k, p)` |
+| 🆕 `Object.keys(m).filter(k => p)` | `m.filter(k, p)` |
+| 🆕 `Object.keys(m).map(k => p)` | `m.map(k, p)` |
+| 🆕 `Object.keys(m).includes(k)` | `k in m` |
+
+Other `Object.*` methods (`.values`, `.entries`, `.fromEntries`, `.assign`) are rejected — none have faithful CEL lowerings.
+
+## `switch` → ternary chain lift
+
+```ts
+export default expr<Context>((ctx) => {
+  switch (ctx.role) {
+    case "admin": return true;
+    case "guest": return false;
+    default: return ctx.fallback;
+  }
+});
+```
+
+→ `role == "admin" ? true : role == "guest" ? false : fallback`
+
+**Constraints:**
+
+- Each `case` / `default` body is exactly `return EXPR;` (a `{ return … }` block is fine).
+- A `default` clause is required — the chain of ternaries needs a terminal fallback.
+- Case labels must be literals (string / number / boolean / null / `-number`).
+- No fallthrough — every case ends with `return`.
+- `const` declarations *before* the switch are allowed and bind into scope of every case's expression.
+
 ## Constrained `for…of` / `for…in` lifts
 
 Imperative-looking loops that follow the *if-return-bool followed by trailing-return-bool* pattern lift to `.exists` or `.all` macros so authors get a clean CEL output without having to know about macro callbacks:
@@ -319,6 +360,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,filter,map,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side lift since CEL macros on maps iterate keys natively. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |
 | 2026-05-13 | Tier 3 / P | Optional-chain seam optimization: when `??` directly wraps an optional chain, the fallback is folded into each `?.` step's null branch and into a final inline null check on the chain's value, saving one `cel.bind` over the naive composition. Plain `??` (without an optional chain on the left) is unchanged. |
 | 2026-05-13 | Tier 3 / N | IIFE → `cel.bind` lift: `((x, y) => body)(a, b)` lowers to a nested `cel.bind` chain. Supports expression and block bodies (which can themselves contain const declarations or the Tier 3 macro-lift loop). Rejects rest params, default values, destructuring, and arg-count mismatches. |
 | 2026-05-13 | Tier 3 / O | Constrained `for-of` / `for-in` lift: `for (const x of/in iter) { if (cond) return <bool>; } return <opposite-bool>;` lowers to `.exists(x, cond)` or `.all(x, !cond)` (with `!` unwrapped when natural). Anything outside the strict shape rejects with a hint pointing at `.some()` / `.every()` callbacks. `const` declarations before the loop bind in scope of the predicate. |

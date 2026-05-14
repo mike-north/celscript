@@ -223,6 +223,107 @@ export default expr<Context>((ctx) =>
 `,
 };
 
+const switchOnRole: Template = {
+  id: "switch-on-role",
+  name: "switch → ternary chain",
+  complexity: 2,
+  description:
+    "Imperative `switch` with literal cases and a required `default` lifts to a chain of CEL ternaries.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  role: "admin" | "editor" | "guest";
+  fallback: boolean;
+};
+
+// Each case returns. The lift produces
+// \`role == "admin" ? true : role == "editor" ? true : role == "guest" ? false : fallback\`,
+// which CEL handles as a single chained ternary.
+export default expr<Context>((ctx) => {
+  switch (ctx.role) {
+    case "admin":
+      return true;
+    case "editor":
+      return true;
+    case "guest":
+      return false;
+    default:
+      return ctx.fallback;
+  }
+});
+`,
+};
+
+const bitwiseFlagsCheck: Template = {
+  id: "bitwise-flags",
+  name: "Bitwise flag check (math extension)",
+  complexity: 2,
+  description:
+    "`&`, `|`, `^`, `<<`, `>>`, `~` lower to `math.bit*` from the CEL math extension.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  permissions: number;
+};
+
+// READ is bit 4, WRITE is bit 2 — both must be set. Lowers to
+// math.bitAnd(permissions, math.bitOr(4, 2)) == math.bitOr(4, 2).
+// (Bind the mask once with a \`const\` inside the body if you want to
+// avoid the duplicated bitOr — celscript's const lowers to cel.bind.)
+export default expr<Context>((ctx) => {
+  const mask = 4 | 2;
+  return (ctx.permissions & mask) === mask;
+});
+`,
+};
+
+const typeofDiscriminator: Template = {
+  id: "typeof-discriminator",
+  name: "typeof discriminator",
+  complexity: 3,
+  description:
+    "`typeof x === \"T\"` lowers to `type(x) == <celtype>`; the `\"number\"` tag fans out to `(int || double)` because CEL distinguishes the two.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  payload: string | number | boolean;
+};
+
+// Discriminated union narrowing. TS narrows \`ctx.payload\` per branch;
+// celscript emits the corresponding CEL \`type()\` check.
+export default expr<Context>((ctx) =>
+  typeof ctx.payload === "string"
+    ? ctx.payload.startsWith("ok:")
+    : typeof ctx.payload === "number"
+      ? ctx.payload > 0
+      : ctx.payload === true
+);
+`,
+};
+
+const objectKeysSize: Template = {
+  id: "object-keys-size",
+  name: "Object.keys(m).length → size(m)",
+  complexity: 2,
+  description:
+    "Receiver-side rewrite: `Object.keys(m).<METHOD>(…)` flows through map macros (which iterate keys natively).",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  labels: Record<string, string>;
+};
+
+// \`Object.keys(m).length\` is the number of keys, which CEL spells as
+// \`size(m)\` on a map. Other Object.keys idioms (.some / .every /
+// .filter / .map / .includes) all lift the same way.
+export default expr<Context>((ctx) => Object.keys(ctx.labels).length > 0);
+`,
+};
+
 const universalQuantifier: Template = {
   id: "universal-quantifier",
   name: "Quantified resource check",
@@ -385,6 +486,10 @@ export const TEMPLATES: readonly Template[] = [
   forOfAll,
   forInMapKeys,
   iifeSharedSubexpression,
+  switchOnRole,
+  bitwiseFlagsCheck,
+  typeofDiscriminator,
+  objectKeysSize,
   rbac,
   universalQuantifier,
   abacTiered,
