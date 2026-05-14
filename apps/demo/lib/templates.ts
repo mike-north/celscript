@@ -255,6 +255,43 @@ export default expr<Context>((ctx) => {
 `,
 };
 
+const switchOnTrueRules: Template = {
+  id: "switch-on-true-rules",
+  name: "switch(true) → rule chain (per-operation auth)",
+  complexity: 3,
+  description:
+    "JS idiom where each `case` is a boolean predicate; lifts to `cond ? body : next` without an equality wrap.",
+  kind: "valid",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  user: { role: string; verified: boolean };
+  action: { type: "read" | "write" | "delete"; sensitive: boolean };
+};
+
+// switch(true) is the canonical JS "rule chain" pattern: each case is
+// an arbitrary boolean predicate, and the first match wins. celscript
+// lifts it to nested ternaries without the \`discr == label\` wrap, so
+// the case labels can be full predicates (TS-style type guards work too).
+export default expr<Context>((ctx) => {
+  switch (true) {
+    case ctx.action.type === "read":
+      return !ctx.action.sensitive || ctx.user.role === "admin";
+    case ctx.action.type === "write":
+      return ctx.user.role === "admin" && ctx.user.verified;
+    case ctx.action.type === "delete":
+      return (
+        ctx.user.role === "admin" &&
+        ctx.user.verified &&
+        !ctx.action.sensitive
+      );
+    default:
+      return false;
+  }
+});
+`,
+};
+
 const bitwiseFlagsCheck: Template = {
   id: "bitwise-flags",
   name: "Bitwise flag check (math extension)",
@@ -487,6 +524,7 @@ export const TEMPLATES: readonly Template[] = [
   forInMapKeys,
   iifeSharedSubexpression,
   switchOnRole,
+  switchOnTrueRules,
   bitwiseFlagsCheck,
   typeofDiscriminator,
   objectKeysSize,

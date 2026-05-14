@@ -235,6 +235,18 @@ export default expr<Context>((ctx) => {
 - No fallthrough — every case ends with `return`.
 - `const` declarations *before* the switch are allowed and bind into scope of every case's expression.
 
+🆕 **`switch (true) { case <cond>: … }`** is the JS rule-chain idiom — each `case` is an arbitrary boolean predicate (the first match wins). celscript lifts it to nested ternaries without the `discr == label` wrap, so the case labels can be full predicates rather than literal values:
+
+```ts
+switch (true) {
+  case ctx.action.type === "read":  return !ctx.action.sensitive;
+  case ctx.action.type === "write": return ctx.user.role === "admin";
+  default: return false;
+}
+// → action.type == "read" ? !action.sensitive :
+//   action.type == "write" ? user.role == "admin" : false
+```
+
 ## Constrained `for…of` / `for…in` lifts
 
 Imperative-looking loops that follow the *if-return-bool followed by trailing-return-bool* pattern lift to `.exists` or `.all` macros so authors get a clean CEL output without having to know about macro callbacks:

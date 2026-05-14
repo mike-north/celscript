@@ -1419,6 +1419,45 @@ describe("compile — switch lift", () => {
       r.diagnostics.some((d) => d.message.includes("literal values"))
     ).toBe(true);
   });
+  it("lifts `switch (true)` with arbitrary boolean case labels", () => {
+    // The JS "rule chain" idiom. Each case label is a predicate; the lift
+    // emits `cond ? body : next` instead of `discr == label`.
+    expect(
+      celOfBlock(
+        `switch (true) {\n` +
+          `  case ctx.user.role === "admin": return true;\n` +
+          `  case ctx.user.age >= 18 && ctx.req.method === "GET": return true;\n` +
+          `  default: return false;\n` +
+          `}`
+      )
+    ).toBe(
+      'user.role == "admin" ? true : ' +
+        'user.age >= 18 && req.method == "GET" ? true : false'
+    );
+  });
+  it("`switch (true)` still requires a default", () => {
+    const r = compileBlock(
+      `switch (true) { case ctx.x: return true; }`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("must include a `default`"))
+    ).toBe(true);
+  });
+  it("`switch (true)` composes with leading const bindings", () => {
+    expect(
+      celOfBlock(
+        `const isAdmin = ctx.role === "admin";\n` +
+          `switch (true) {\n` +
+          `  case isAdmin: return true;\n` +
+          `  case ctx.public: return true;\n` +
+          `  default: return false;\n` +
+          `}`
+      )
+    ).toBe(
+      'cel.bind(isAdmin, role == "admin", ' +
+        'isAdmin ? true : public ? true : false)'
+    );
+  });
 });
 
 describe("compile — entry-point detection", () => {

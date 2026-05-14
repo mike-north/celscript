@@ -1316,6 +1316,13 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
     return null;
   }
 
+  // `switch (true) { case <bool-expr>: … }` is the JS "rule chain" idiom —
+  // each case is an arbitrary boolean condition rather than a value to
+  // match. Detect it and emit `cond ? body : next` (no `discr == label`
+  // equality wrap), which lets the case labels be predicates instead of
+  // literal values.
+  const boolDispatch = sw.expression.kind === ts.SyntaxKind.TrueKeyword;
+
   const cases: { readonly labelCel: string; readonly bodyCel: string }[] = [];
   let defaultCel: string | null = null;
   for (const clause of clauses) {
@@ -1335,7 +1342,13 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
       }
       defaultCel = bodyCel;
     } else {
-      const label = caseLabelCel(clause.expression, ctx);
+      // `switch (true)`: any boolean-typed expression is fine; we'll wrap
+      // it in `cond ? body : next` rather than `discr == label`.
+      // Otherwise we require a literal label so the equality check is
+      // statically meaningful.
+      const label = boolDispatch
+        ? emit(clause.expression, ctx)
+        : caseLabelCel(clause.expression, ctx);
       if (label === null) return null;
       cases.push({ labelCel: label, bodyCel });
     }
@@ -1351,8 +1364,16 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
     return null;
   }
 
-  const discrCel = emit(sw.expression, ctx);
   let out = defaultCel;
+  if (boolDispatch) {
+    for (let i = cases.length - 1; i >= 0; i--) {
+      const c = cases[i];
+      if (!c) continue;
+      out = `${c.labelCel} ? ${c.bodyCel} : ${out}`;
+    }
+    return out;
+  }
+  const discrCel = emit(sw.expression, ctx);
   for (let i = cases.length - 1; i >= 0; i--) {
     const c = cases[i];
     if (!c) continue;
