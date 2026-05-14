@@ -98,7 +98,7 @@ export default expr<Context>((ctx) =>
 const optionalChainFallback: Template = {
   id: "optional-chain-fallback",
   name: "Optional chaining + nullish fallback",
-  complexity: 2,
+  complexity: 3,
   description:
     "Null-safe access with a default. Tier 3 fuses `?.` and `??` into one guarded chain.",
   kind: "valid",
@@ -122,7 +122,7 @@ export default expr<Context>((ctx) =>
 const forOfExists: Template = {
   id: "for-of-exists",
   name: "for-of → .exists (existence quantifier)",
-  complexity: 2,
+  complexity: 3,
   description:
     "Imperative loop with `if (cond) return true; return false;` lifts to the existential macro.",
   kind: "valid",
@@ -226,7 +226,7 @@ export default expr<Context>((ctx) =>
 const switchOnRole: Template = {
   id: "switch-on-role",
   name: "switch → ternary chain",
-  complexity: 2,
+  complexity: 3,
   description:
     "Imperative `switch` with literal cases and a required `default` lifts to a chain of CEL ternaries.",
   kind: "valid",
@@ -258,7 +258,7 @@ export default expr<Context>((ctx) => {
 const switchOnTrueRules: Template = {
   id: "switch-on-true-rules",
   name: "switch(true) → rule chain (per-operation auth)",
-  complexity: 3,
+  complexity: 4,
   description:
     "JS idiom where each `case` is a boolean predicate; lifts to `cond ? body : next` without an equality wrap.",
   kind: "valid",
@@ -295,7 +295,7 @@ export default expr<Context>((ctx) => {
 const bitwiseFlagsCheck: Template = {
   id: "bitwise-flags",
   name: "Bitwise flag check (math extension)",
-  complexity: 2,
+  complexity: 3,
   description:
     "`&`, `|`, `^`, `<<`, `>>`, `~` lower to `math.bit*` from the CEL math extension.",
   kind: "valid",
@@ -364,7 +364,7 @@ export default expr<Context>((ctx) => Object.keys(ctx.labels).length > 0);
 const universalQuantifier: Template = {
   id: "universal-quantifier",
   name: "Quantified resource check",
-  complexity: 3,
+  complexity: 2,
   description: "Every resource in the request must be public, or owned by the caller.",
   kind: "valid",
   source: `import { expr } from "@celscript/core";
@@ -454,7 +454,7 @@ export default expr<Context>((ctx) =>
 const forInArrayMistake: Template = {
   id: "diag-for-in-array",
   name: "Mistake: `for-in` over an array",
-  complexity: 2,
+  complexity: 3,
   description:
     "JS `for-in` over an array yields index strings, but CEL `.exists` on a list yields values — celscript defends the P1 boundary.",
   kind: "diagnostic",
@@ -481,7 +481,7 @@ export default expr<Context>((ctx) => {
 const unknownContextField: Template = {
   id: "diag-unknown-field",
   name: "Mistake: field not in Context",
-  complexity: 2,
+  complexity: 1,
   description:
     "Monaco's TS service flags the property access before celscript ever runs.",
   kind: "diagnostic",
@@ -515,27 +515,30 @@ export default (ctx: { count: number }) => ctx.count > 0;
 };
 
 export const TEMPLATES: readonly Template[] = [
-  adminCheck,
-  adultGet,
-  pathAllowlist,
-  optionalChainFallback,
-  forOfExists,
-  forOfAll,
-  forInMapKeys,
-  iifeSharedSubexpression,
-  switchOnRole,
-  switchOnTrueRules,
-  bitwiseFlagsCheck,
-  typeofDiscriminator,
-  objectKeysSize,
-  rbac,
-  universalQuantifier,
-  abacTiered,
-  looseEquality,
-  findNotSupported,
-  forInArrayMistake,
-  unknownContextField,
-  missingExprWrapper,
+  // Working snippets — ordered by ascending complexity (1 → 4), then by the
+  // celscript concept each template foregrounds.
+  adminCheck, //                       1 — bare member access + ===
+  adultGet, //                         2 — multi-clause Tier 1
+  pathAllowlist, //                    2 — ternary + ||
+  universalQuantifier, //              2 — single .every macro callback
+  objectKeysSize, //                   2 — Object.keys receiver-rewrite
+  optionalChainFallback, //            3 — Tier 3 ?. + ?? seam fusion
+  forOfExists, //                      3 — Tier 3 for-of → .exists lift
+  forOfAll, //                         3 — Tier 3 for-of → .all (!-unwrap)
+  forInMapKeys, //                     3 — Tier 3 for-in → .exists on keys
+  switchOnRole, //                     3 — Tier 3 switch → ternary chain
+  bitwiseFlagsCheck, //                3 — CEL math-extension dispatch
+  iifeSharedSubexpression, //          3 — Tier 3 IIFE → cel.bind
+  typeofDiscriminator, //              3 — Tier 2 typeof narrowing
+  rbac, //                             3 — multi-clause policy with macro
+  switchOnTrueRules, //                4 — Tier 3 switch(true) + narrowing
+  abacTiered, //                       4 — multi-branch ABAC composition
+  // Authoring feedback (intentional mistakes) — also ordered by complexity.
+  missingExprWrapper, //               1 — structural zone-shape error
+  looseEquality, //                    1 — single Tier 1 rejection (==)
+  unknownContextField, //              1 — TS type error, surfaces pre-compile
+  findNotSupported, //                 2 — Tier 1 unsupported array method
+  forInArrayMistake, //                3 — Tier 2 type-aware P1 defense
 ];
 
 /** The template loaded on first paint. */
