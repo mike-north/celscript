@@ -313,6 +313,33 @@ export default expr<Context>((ctx) =>
 `,
 };
 
+const forInArrayMistake: Template = {
+  id: "diag-for-in-array",
+  name: "Mistake: `for-in` over an array",
+  complexity: 2,
+  description:
+    "JS `for-in` over an array yields index strings, but CEL `.exists` on a list yields values — celscript defends the P1 boundary.",
+  kind: "diagnostic",
+  source: `import { expr } from "@celscript/core";
+
+export type Context = {
+  roles: string[];
+  required: string;
+};
+
+// In JS, \`for (const k in roles)\` yields the index strings "0", "1", …
+// In CEL, \`.exists\` on a list yields the values. The two would compute
+// different things. Tier 2 catches the array case via type info and
+// points at \`for-of\`, which has matching semantics on both sides.
+export default expr<Context>((ctx) => {
+  for (const k in ctx.roles) {
+    if (k === ctx.required) return true;
+  }
+  return false;
+});
+`,
+};
+
 const unknownContextField: Template = {
   id: "diag-unknown-field",
   name: "Mistake: field not in Context",
@@ -363,6 +390,7 @@ export const TEMPLATES: readonly Template[] = [
   abacTiered,
   looseEquality,
   findNotSupported,
+  forInArrayMistake,
   unknownContextField,
   missingExprWrapper,
 ];

@@ -170,7 +170,6 @@ pnpm --filter demo dev # start Next.js demo on :3000
 
 All three language tiers ship. Active follow-ups (see [`docs/tier-3-implementation-plan.md`](./docs/tier-3-implementation-plan.md#after-tier-3--known-follow-ups) and [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md#open-follow-ups)):
 
-- **In-browser Tier 2 defenses** — the demo's compile path runs without lib types loaded, so some type-aware features (array `for-in` rejection, `.includes()` dispatch, disjoint-types check) no-op in the playground but fire correctly in Node / editor / ESLint paths. A synthetic minimal `lib.d.ts` would close the gap.
 - **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix (deferred Tier 2 follow-up — needs `parserServices` integration).
 - **Numeric `int` / `double` discipline** at the seam between integer- and float-typed operands — open design question.
 - **Bytes / timestamps / durations** — out of scope for v0; future branded types in `@celscript/core` would lower to `bytes(x)` / `timestamp(x)` / `duration(x)` casts.
