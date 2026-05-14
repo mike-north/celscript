@@ -59,13 +59,53 @@ describe("analyze — short-circuit operators", () => {
   });
 });
 
-describe("analyze — macro callbacks are opaque leaves", () => {
-  it("does not descend into .some() callback", () => {
-    const t = tree("ctx.roles.some(r => r === 'admin') ? 1 : 2");
+describe("analyze — macro callbacks expand into quantifier nodes", () => {
+  it("`.some(r => r === 'admin')` becomes a quantifier with a leaf body", () => {
+    const t = tree("ctx.roles.some(r => r === 'admin')");
+    expect(t.kind).toBe("quantifier");
+    if (t.kind !== "quantifier") return;
+    expect(t.macro).toBe("some");
+    expect(t.iterable).toBe("roles");
+    expect(t.param).toBe("r");
+    expect(t.body.kind).toBe("leaf");
+    if (t.body.kind !== "leaf") return;
+    expect(t.body.expression).toBe("r === 'admin'");
+  });
+  it("`.every(r => r.x === \"a\" || r.y === \"b\")` exposes the inner `||` branching", () => {
+    const t = tree(
+      `ctx.resources.every(r => r.visibility === "public" || r.owner === ctx.user.id)`
+    );
+    expect(t.kind).toBe("quantifier");
+    if (t.kind !== "quantifier") return;
+    expect(t.macro).toBe("every");
+    expect(t.iterable).toBe("resources");
+    expect(t.body.kind).toBe("branch");
+    if (t.body.kind !== "branch") return;
+    expect(t.body.condition).toBe('r.visibility === "public"');
+    // The right-hand side of `||` becomes a leaf with ctx-stripped form.
+    expect(t.body.whenFalse.kind).toBe("leaf");
+    if (t.body.whenFalse.kind !== "leaf") return;
+    expect(t.body.whenFalse.expression).toBe("r.owner === user.id");
+  });
+  it("nests quantifiers with branches that contain them", () => {
+    // Outer ternary, then a `.some` macro on the true side.
+    const t = tree(
+      `ctx.admin ? ctx.roles.some(r => r === "admin") : false`
+    );
     expect(t.kind).toBe("branch");
     if (t.kind !== "branch") return;
-    // The callback body is collapsed into the condition label as raw source.
-    expect(t.condition).toContain("roles.some");
+    expect(t.whenTrue.kind).toBe("quantifier");
+  });
+  it("strips ctx prefix from outer references inside the callback body", () => {
+    // `ctx.user.id` inside the callback should render as `user.id`, not `ctx.user.id`.
+    const t = tree(
+      `ctx.resources.some(r => r.owner === ctx.user.id)`
+    );
+    expect(t.kind).toBe("quantifier");
+    if (t.kind !== "quantifier") return;
+    expect(t.body.kind).toBe("leaf");
+    if (t.body.kind !== "leaf") return;
+    expect(t.body.expression).toBe("r.owner === user.id");
   });
 });
 

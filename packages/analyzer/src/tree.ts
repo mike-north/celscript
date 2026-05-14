@@ -14,7 +14,28 @@ export interface LeafNode {
   readonly expression: string;
 }
 
-export type DecisionNode = BranchNode | LeafNode;
+/**
+ * A `.some` / `.every` / `.filter` / `.map` macro call expanded so its
+ * callback body's branching is visible in the tree. The macro is rendered
+ * as a wrapping node that scopes a single bound parameter, and the body
+ * is a regular `DecisionNode` recursively analyzed — so a `.every(r => r.x
+ * === "a" || r.y === "b")` becomes a quantifier above a logical-`||`
+ * branch above two leaves, not an opaque "<macro call>" leaf.
+ */
+export interface QuantifierNode {
+  readonly kind: "quantifier";
+  readonly id: string;
+  /** The JS macro name as it appears in source: `some`, `every`, `filter`, `map`. */
+  readonly macro: "some" | "every" | "filter" | "map";
+  /** Source text of the iterable expression, with the ctx prefix stripped. */
+  readonly iterable: string;
+  /** Bound parameter name (e.g. `r` for `.every(r => …)`). */
+  readonly param: string;
+  /** Analyzed callback body. References to `param` render as-is. */
+  readonly body: DecisionNode;
+}
+
+export type DecisionNode = BranchNode | LeafNode | QuantifierNode;
 
 export interface AnalyzeResult {
   readonly tree: DecisionNode | null;
@@ -26,9 +47,11 @@ export interface AnalyzeResult {
  *
  * "Outer branching" is collected from ternaries, short-circuit `&&` / `||`,
  * and `switch` statements (including the `switch (true) { case <cond>: … }`
- * rule-chain idiom) at the expression top level. Macro callback bodies
- * (`.some`, `.every`, etc.) are treated as opaque leaves — they get the raw
- * source text of the callback body as their expression label.
+ * rule-chain idiom) at the expression top level. Macro callbacks
+ * (`.some`, `.every`, `.filter`, `.map`) expand into a `QuantifierNode`
+ * that scopes the bound parameter over the recursively-analyzed body,
+ * so a callback with an internal `||` or ternary shows its branching
+ * inside the macro instead of collapsing to one opaque leaf.
  *
  * Leading `const` declarations before the final return/switch are skipped
  * over for visualization — the bound names render as identifiers inline.
@@ -144,11 +167,69 @@ function nodeFromExpression(
     };
   }
 
+  if (ts.isCallExpression(e)) {
+    const quantifier = tryMacroQuantifier(e, ctxName, counter);
+    if (quantifier) return quantifier;
+  }
+
   return {
     kind: "leaf",
     id: nextId(counter),
     expression: renderExpr(e, ctxName),
   };
+}
+
+const MACRO_METHODS: ReadonlySet<QuantifierNode["macro"]> = new Set([
+  "some",
+  "every",
+  "filter",
+  "map",
+]);
+
+/**
+ * Detect `<iter>.{some,every,filter,map}(<param> => <body>)` and turn it
+ * into a `QuantifierNode` whose body is the recursively-analyzed callback.
+ * Returns null when the call isn't a recognised macro, the callback isn't
+ * a single-param arrow, or the arrow's block body has a shape the analyzer
+ * doesn't yet visualize (more than one statement / non-`return` statement).
+ */
+function tryMacroQuantifier(
+  call: ts.CallExpression,
+  ctxName: string | undefined,
+  counter: { n: number }
+): QuantifierNode | null {
+  if (!ts.isPropertyAccessExpression(call.expression)) return null;
+  const method = call.expression.name.text;
+  if (!isMacroMethod(method)) return null;
+  const [callback] = call.arguments;
+  if (!callback || !ts.isArrowFunction(callback)) return null;
+  const [param] = callback.parameters;
+  if (!param || !ts.isIdentifier(param.name)) return null;
+
+  let bodyExpr: ts.Expression;
+  if (ts.isBlock(callback.body)) {
+    // Only the trivial `{ return EXPR; }` block — anything richer (const
+    // decls inside the callback) falls back to an opaque leaf for now.
+    const stmts = callback.body.statements;
+    const only = stmts.length === 1 ? stmts[0] : undefined;
+    if (!only || !ts.isReturnStatement(only) || !only.expression) return null;
+    bodyExpr = only.expression;
+  } else {
+    bodyExpr = callback.body;
+  }
+
+  return {
+    kind: "quantifier",
+    id: nextId(counter),
+    macro: method,
+    iterable: renderExpr(call.expression.expression, ctxName),
+    param: param.name.text,
+    body: nodeFromExpression(bodyExpr, ctxName, counter),
+  };
+}
+
+function isMacroMethod(name: string): name is QuantifierNode["macro"] {
+  return MACRO_METHODS.has(name as QuantifierNode["macro"]);
 }
 
 /**

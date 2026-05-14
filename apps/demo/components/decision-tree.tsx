@@ -107,6 +107,27 @@ function walk(node: DecisionNode, acc: { nodes: Node[]; edges: Edge[] }): void {
     });
     return;
   }
+  if (node.kind === "quantifier") {
+    acc.nodes.push({
+      id: node.id,
+      data: { label: `${macroVerb(node.macro)} ${node.param} ∈ ${node.iterable}` },
+      position: { x: 0, y: 0 },
+      style: quantifierStyle,
+    });
+    walk(node.body, acc);
+    acc.edges.push({
+      id: `${node.id}->${node.body.id}-each`,
+      source: node.id,
+      target: node.body.id,
+      label: `for each ${node.param}`,
+      labelStyle: { fill: "#cba6f7", fontWeight: 600, fontSize: 11 },
+      labelBgStyle: { fill: "#1e1e1e", stroke: "#3d2d5a", strokeWidth: 1 },
+      labelBgPadding: [4, 6],
+      labelBgBorderRadius: 4,
+      style: { stroke: "#cba6f7" },
+    });
+    return;
+  }
   acc.nodes.push({
     id: node.id,
     data: { label: node.condition },
@@ -137,6 +158,21 @@ function walk(node: DecisionNode, acc: { nodes: Node[]; edges: Edge[] }): void {
     labelBgBorderRadius: 4,
     style: { stroke: "#f38ba8" },
   });
+}
+
+/** Natural-language verb for the quantifier header — keeps the visual
+ *  hint about *what* the macro asks of each element. */
+function macroVerb(macro: "some" | "every" | "filter" | "map"): string {
+  switch (macro) {
+    case "some":
+      return "any";
+    case "every":
+      return "all";
+    case "filter":
+      return "filter";
+    case "map":
+      return "map";
+  }
 }
 
 function layout(nodes: Node[], edges: Edge[]): { nodes: Node[]; edges: Edge[] } {
@@ -178,4 +214,13 @@ const leafStyle = {
   ...branchStyle,
   background: "#0f1a18",
   border: "1px solid #2d5a4a",
+} as const;
+
+// Quantifier nodes get a distinct violet palette so the "this is a macro
+// scope" hint reads at a glance, separately from the green/red true/false
+// edges and the green leaf borders.
+const quantifierStyle = {
+  ...branchStyle,
+  background: "#1a1830",
+  border: "1.5px solid #5a4a8c",
 } as const;
