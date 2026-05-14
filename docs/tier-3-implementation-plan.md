@@ -119,3 +119,12 @@ When a `??` directly wraps an optional chain, avoid re-binding by lowering the w
 | `a?.b ?? d` | `cel.bind(__t2, cel.bind(__t1, a, __t1 == null ? null : __t1.b), __t2 == null ? d : __t2)` | `cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))` |
 
 Saves one `cel.bind` and one null comparison per seam. Pattern detection: `BinaryExpression` with `QuestionQuestionToken` whose `left` is an optional chain whose final step's value (and only that step's value) is being compared to null.
+
+---
+
+## After Tier 3 — known follow-ups
+
+These aren't full batches but are worth tracking so they don't drift:
+
+- **Demo templates for Tier 3 features.** [`apps/demo/lib/templates.ts`](../apps/demo/lib/templates.ts) currently demos Tier 1 and Tier 2 patterns (admin checks, RBAC, path allowlists, quantified resource checks, intentional teaching mistakes). It doesn't yet exercise optional chaining (`?.`), nullish coalescing (`??`), the `for-of` / `for-in` macro-lift, IIFEs, or the `?.b ?? d` seam optimization. Add ≥1 template per Tier 3 feature so the playground's CEL-output pane shows the lowering live and the dropdown becomes a fair survey of what celscript accepts.
+- **Reject `for-in` over a typed array.** Currently lifts unconditionally (see [ecma262-coverage.md → Open follow-ups](./ecma262-coverage.md#open-follow-ups)) — a latent P1 violation for that specific pattern.
