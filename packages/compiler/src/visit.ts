@@ -596,11 +596,11 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         );
         return "";
       }
-      return `${emit(val as ts.Expression, ctx)} in ${emit(target, ctx)}`;
+      return `${emit(val!, ctx)} in ${emit(target, ctx)}`;
     }
 
-    const macro = ARRAY_MACRO_MAP[method as keyof typeof ARRAY_MACRO_MAP];
-    if (macro) {
+    if (method in ARRAY_MACRO_MAP) {
+      const macro = ARRAY_MACRO_MAP[method as keyof typeof ARRAY_MACRO_MAP];
       const [callback] = node.arguments;
       if (!callback || !ts.isArrowFunction(callback)) {
         ctx.diagnostics.push(
@@ -628,7 +628,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       try {
         const inner = ts.isBlock(callback.body)
           ? (lowerBlock(callback.body, ctx) ?? "")
-          : emit(callback.body as ts.Expression, ctx);
+          : emit(callback.body, ctx);
         const targetCel = emit(target, ctx);
         return `${targetCel}.${macro}(${boundName}, ${inner})`;
       } finally {
