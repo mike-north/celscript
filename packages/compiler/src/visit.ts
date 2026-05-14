@@ -450,6 +450,23 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
         );
         return "";
       }
+      // Tier 2 lift: `"field" in obj` where the type checker knows `obj` has
+      // `field` as a declared (non-index-signature) property → CEL
+      // `has(obj.field)`. `has()` is CEL's idiomatic field-presence check
+      // and reads better than `"field" in obj` for the "is this optional
+      // field set" idiom.
+      //
+      // Skip when the receiver is an inline object literal — the lift would
+      // produce `has({…}.foo)` which is uglier than `"foo" in {…}` and
+      // doesn't match the intent (testing membership in a hardcoded set,
+      // not field presence on a value).
+      if (
+        ts.isStringLiteral(node.left) &&
+        !ts.isObjectLiteralExpression(node.right) &&
+        hasStaticField(ctx.checker, node.right, node.left.text)
+      ) {
+        return `has(${emit(node.right, ctx)}.${node.left.text})`;
+      }
       return `${emit(node.left, ctx)} in ${emit(node.right, ctx)}`;
     default:
       ctx.diagnostics.push(
@@ -955,6 +972,29 @@ function isAssignableToString(t: ts.Type): boolean {
  * `string`). Only when every pair fails both directions of assignability
  * do we conclude there can be no value in common.
  */
+/**
+ * True iff the type at `expr` has a directly-declared property named `name` —
+ * i.e. a member visible in the source rather than synthesized by an index
+ * signature. Used by the `has()` lift: emitting `has(obj.field)` is only
+ * sound when the field is statically declared (CEL `has` requires this).
+ *
+ * Index signatures (e.g. `Record<string, T>`) yield a property symbol with
+ * no `declarations`, which is how we distinguish them from real fields.
+ * Union types where `name` isn't present on every branch also short-circuit
+ * because `getPropertyOfType` returns undefined there.
+ */
+function hasStaticField(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+  name: string
+): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
+  const prop = checker.getPropertyOfType(t, name);
+  if (!prop) return false;
+  return (prop.declarations?.length ?? 0) > 0;
+}
+
 function typesAreDisjoint(
   checker: ts.TypeChecker,
   left: ts.Expression,

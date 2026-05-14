@@ -24,7 +24,7 @@ Symbols:
 | `+`, `-`, `*`, `/`, `%` | identical | works on numbers; `+` also concatenates strings and lists/maps |
 | `<`, `<=`, `>`, `>=` | identical | |
 | `?:` ternary | identical | |
-| `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead |
+| `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
 | unary `+`, `-`, `!` | identical | `++`/`--` rejected (mutation) |
 
 ## Literals
@@ -234,6 +234,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 2 / J | `has()` lift: `"field" in obj` where `obj` has `field` as a statically declared property → `has(obj.field)`. Skipped for inline object literals (their `in` check is membership in a hardcoded set, not field-presence on a value), for variable keys, and for receivers typed as `Record<string, T>` (index signatures don't yield static declarations). |
 | 2026-05-13 | Tier 2 / I | New diagnostic `CEL010 STATIC_TYPE_MISMATCH`: rejects `===` / `!==` between operands whose TS types share no values (e.g. `ctx.n === "x"` with `n: number`). Conservative — partial-overlap unions are accepted; untyped operands fall through to the syntactic emitter. |
 | 2026-05-13 | Tier 2 / H | `.includes()` dispatch: when the receiver is typed `string`, emits `s.contains(v)` (CEL strings extension); array receiver continues to emit `v in arr`; untyped fallback keeps the array form for backwards compatibility. |
 | 2026-05-13 | Tier 2 / G | Foundation upgrade: compiler now builds a `ts.createProgram` with a `TypeChecker` and threads it through the emitter. No user-visible behavior change — all 135 conformance tests pass byte-identical. Unblocks every type-aware Tier 2 feature. |

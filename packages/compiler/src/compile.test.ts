@@ -776,6 +776,52 @@ describe("compile — strict equality between disjoint types (Tier 2 batch I)", 
   });
 });
 
+describe("compile — has() lift for `k in obj` (Tier 2 batch J)", () => {
+  it("lifts `\"field\" in obj` to `has(obj.field)` when the field is declared", () => {
+    expect(
+      celOfTyped("{ user: { role: string; age: number } }", '"role" in ctx.user')
+    ).toBe("has(user.role)");
+  });
+  it("lifts when the field is optional too — that's exactly what has() is for", () => {
+    expect(
+      celOfTyped("{ user: { role?: string } }", '"role" in ctx.user')
+    ).toBe("has(user.role)");
+  });
+  it("does not lift when the receiver is an inline object literal", () => {
+    // The lift would produce `has({…}.foo)`, which is uglier than the
+    // syntactic form and doesn't match the user's intent (membership in a
+    // hardcoded set, not field-presence on a value).
+    expect(celOf('"foo" in { foo: 1, bar: 2 }')).toBe('"foo" in {"foo": 1, "bar": 2}');
+  });
+  it("does not lift when the key is a variable", () => {
+    // Variable key — can't statically resolve the field, so keep `in`.
+    expect(
+      celOfTyped("{ key: string; user: { role: string } }", "ctx.key in ctx.user")
+    ).toBe("key in user");
+  });
+  it("does not lift when the receiver is a Record (index signature)", () => {
+    // Record<string, T> synthesizes property symbols with no declarations,
+    // so the lift declines and the syntactic form is preserved.
+    expect(
+      celOfTyped(
+        "{ env: Record<string, string> }",
+        '"HOME" in ctx.env'
+      )
+    ).toBe('"HOME" in env');
+  });
+  it("falls back to `in` when no Ctx type is in scope", () => {
+    expect(celOf('"role" in ctx.user')).toBe('"role" in user');
+  });
+  it("composes inside larger expressions", () => {
+    expect(
+      celOfTyped(
+        "{ user: { role?: string }; n: number }",
+        '"role" in ctx.user && ctx.n > 0'
+      )
+    ).toBe("has(user.role) && n > 0");
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `

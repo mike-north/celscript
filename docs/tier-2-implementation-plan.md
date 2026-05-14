@@ -169,7 +169,7 @@ if (typesAreDisjoint(ctx.checker, lt, rt)) {
 
 ---
 
-## Batch J — `has()` lift for `k in obj`
+## Batch J — `has()` lift for `k in obj` ✅ shipped
 
 ### Scope
 
