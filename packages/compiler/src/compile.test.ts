@@ -688,9 +688,6 @@ describe("compile — JS-only rejections with targeted messages", () => {
   it("rejects compound assignment", () => {
     expect(rejected("ctx.n += 1")).toBe(true);
   });
-  it("rejects ??", () => {
-    expect(rejected('ctx.name ?? "anon"')).toBe(true);
-  });
   it("rejects **", () => {
     expect(rejected("ctx.x ** 2")).toBe(true);
   });
@@ -887,6 +884,83 @@ describe("compile — template interpolation type guard (Tier 2 batch L)", () =>
     // Untyped: operand is `any`, which we treat as interpolable. The runtime
     // CEL behavior is the safety net.
     expect(celOf("`tags=${ctx.tags}`")).toBe('"tags=" + string(tags)');
+  });
+});
+
+describe("compile — optional chaining (Tier 3 batch M)", () => {
+  it("lowers a single property `?.` to a cel.bind null-guard", () => {
+    expect(celOf("ctx.a?.b")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? null : __t1.b)"
+    );
+  });
+  it("lowers `?.[i]` element access", () => {
+    expect(celOf("ctx.arr?.[0]")).toBe(
+      "cel.bind(__t1, arr, __t1 == null ? null : __t1[0])"
+    );
+  });
+  it("continues the chain after `?.` without further short-circuiting", () => {
+    // `a?.b.c` short-circuits only on `a` being null; if a is non-null, the
+    // `.c` access happens normally. So the chain after `?.` folds into the
+    // bound expression without a second null guard.
+    expect(celOf("ctx.a?.b.c")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)"
+    );
+  });
+  it("emits nested cel.bind for `?.b?.c`", () => {
+    expect(celOf("ctx.a?.b?.c")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))"
+    );
+  });
+  it("handles mixed `?.b?.[0]`", () => {
+    expect(celOf("ctx.a?.b?.[0]")).toBe(
+      "cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2[0]))"
+    );
+  });
+  it("composes inside a larger expression", () => {
+    expect(celOf('ctx.user?.role === "admin"')).toBe(
+      'cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"'
+    );
+  });
+  it("works when the receiver isn't a simple identifier", () => {
+    // `ctx.lookup(k)?.field` — receiver is a call expression.
+    // The compiler currently rejects non-whitelisted calls so this can't be
+    // exercised cleanly; cover the case where the receiver is a deeper
+    // member chain instead.
+    expect(celOf("ctx.user.profile?.name")).toBe(
+      "cel.bind(__t1, user.profile, __t1 == null ? null : __t1.name)"
+    );
+  });
+});
+
+describe("compile — nullish coalescing (Tier 3 batch M)", () => {
+  it("lowers `a ?? d` to cel.bind with a null check", () => {
+    expect(celOf('ctx.name ?? "anon"')).toBe(
+      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+    );
+  });
+  it("composes with optional chaining (verbose, pre-Batch-P)", () => {
+    // The two lowerings stack. The outer `??` allocates its bind name first
+    // (__t1), then descends into the optional chain which allocates __t2.
+    // Batch P will tighten the seam.
+    expect(celOf('ctx.user?.role ?? "guest"')).toBe(
+      'cel.bind(__t1, cel.bind(__t2, user, __t2 == null ? null : __t2.role), __t1 == null ? "guest" : __t1)'
+    );
+  });
+  it("works with a chain of `??` (left-associative per JS spec)", () => {
+    // `a ?? b ?? c` parses as `(a ?? b) ?? c`. The outer `??` allocates
+    // __t1 first, then the inner `??` allocates __t2.
+    expect(celOf('ctx.name ?? ctx.fallback ?? "default"')).toBe(
+      'cel.bind(__t1, cel.bind(__t2, name, __t2 == null ? fallback : __t2), __t1 == null ? "default" : __t1)'
+    );
+  });
+});
+
+describe("compile — x! still rejects, with updated message (Tier 3 batch M)", () => {
+  it("rejects `x!` and points at optional chaining as the replacement", () => {
+    const r = compileExpr("ctx.maybe!.length");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d).toBeDefined();
+    expect(d?.message).toContain("a?.b");
   });
 });
 

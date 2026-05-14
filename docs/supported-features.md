@@ -142,6 +142,20 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 Unknown identifier calls (anything not in the whitelist or a recognised method) emit `CEL003 NON_WHITELISTED_CALL`.
 
+## Optional chaining & nullish coalescing
+
+| TS | CEL output | Notes |
+|---|---|---|
+| 🆕 `a?.b` | `cel.bind(__t1, a, __t1 == null ? null : __t1.b)` | binds the receiver once; returns `null` when nullish, else accesses |
+| 🆕 `a?.[i]` | `cel.bind(__t1, a, __t1 == null ? null : __t1[i])` | optional element access |
+| 🆕 `a?.b.c` | `cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)` | chain after `?.` continues normally (matches JS — only one null guard per `?.`) |
+| 🆕 `a?.b?.c` | `cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` | nested binds, one per `?.` |
+| 🆕 `a ?? d` | `cel.bind(__t1, a, __t1 == null ? d : __t1)` | nullish coalescing — `d` when `a` is null/missing, else `a` |
+
+Requires the **bindings** extension on the host (same one used by `const`). Each `?.` introduces one `cel.bind` so the receiver is evaluated exactly once even when it appears in both the null check and the success branch.
+
+The verbose composition `(a?.b) ?? d` produces two nested `cel.bind` calls; a future Tier 3 batch P will tighten this seam into a single guarded expression.
+
 ## Type-only annotations (stripped)
 
 | TS | CEL output | Notes |
@@ -150,7 +164,7 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 | `<T>x` | `x` | legacy assertion syntax |
 | `x satisfies T` | `x` | TS structural check |
 
-Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use optional chaining `a?.b` (when it lands in Tier 3) or explicit handling: `a == null ? fallback : a.b`.
+Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or explicit handling: `a == null ? fallback : a.b`.
 
 ## Const bindings
 
@@ -234,6 +248,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-13 | Tier 3 / M | Optional chaining (`a?.b`, `a?.[i]`, multi-step chains) and nullish coalescing (`a ?? d`) lower to `cel.bind`-guarded expressions. Updates the `x!` rejection message to point at the new feature. |
 | 2026-05-13 | Tier 2 / L | `CEL005 TEMPLATE_INTERPOLATION` (previously reserved) now fires: rejects interpolating a list, map, or other object-typed operand into a template literal. Primitives (string/number/bool/etc.) and the untyped fallback are unchanged. |
 | 2026-05-13 | Tier 2 / K | Template literal cast pruning: `` `hi ${name}` `` with `name: string` now emits `"hi " + name` instead of `"hi " + string(name)`. Non-string operands and the untyped fallback continue to insert the cast. |
 | 2026-05-13 | Tier 2 / J | `has()` lift: `"field" in obj` where `obj` has `field` as a statically declared property → `has(obj.field)`. Skipped for inline object literals (their `in` check is membership in a hardcoded set, not field-presence on a value), for variable keys, and for receivers typed as `Record<string, T>` (index signatures don't yield static declarations). |

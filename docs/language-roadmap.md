@@ -206,7 +206,7 @@ Every rejection below is grounded in principle 4: a defining semantic property o
 | `let` | Reassignability | `const` |
 | `var` | Reassignability + hoisting | `const` |
 | `==`, `!=` | Type coercion | `===`, `!==` |
-| `x!` (non-null assertion) | Author's runtime claim "this isn't null" — CEL has no `throw` to enforce it, and stripping silently turns the claim into a lie | Optional chaining `a?.b` (Tier 3) or explicit handling: `a == null ? fallback : a.b` |
+| `x!` (non-null assertion) | Author's runtime claim "this isn't null" — CEL has no `throw` to enforce it, and stripping silently turns the claim into a lie | Optional chaining `a?.b` with `?? fallback`, or explicit handling: `a == null ? fallback : a.b` |
 | `/foo/g` (regex literal) | RegExp object (stateful `lastIndex`, `.test()`, etc.) | `matches(s, "foo")` |
 | `obj instanceof X` | Prototype chain lookup | Compare against the value directly |
 | `typeof x` | JS runtime type tags | Compare against the value directly |
@@ -224,7 +224,6 @@ Every rejection below is grounded in principle 4: a defining semantic property o
 | Destructuring (`const {a, b} = obj`) | Pattern-based multi-binding | Multiple `const` declarations |
 | `if`/`for`/`while`/`switch` as statements (outside the Tier-3 patterns) | Statement-level control flow | Ternary, macros, or the constrained loop forms in Tier 3 |
 | `**` exponentiation | Not a core CEL operator | Tier 3 will lower to `math.pow` if the math extension is available |
-| `??` nullish coalescing | JS `null`/`undefined` semantics | Tier 3 lowers to `has(x) ? x : fallback` |
 | `JSON.parse`, `JSON.stringify` | Runtime serialization | (no replacement — do this in the harness) |
 | `Date`, `Map`, `Set`, `Promise`, `RegExp` constructors | Runtime types not modeled in CEL | (no replacement) |
 

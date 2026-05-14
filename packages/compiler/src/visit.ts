@@ -81,6 +81,14 @@ interface EmitContext {
    * unchanged when no `Ctx` type is in scope.
    */
   readonly checker: ts.TypeChecker;
+  /**
+   * Counter for fresh `cel.bind` names emitted by Tier 3 lowerings (optional
+   * chaining, nullish coalescing, IIFE lifts). The `__t` prefix is reserved —
+   * Tier 1 `const` bindings can't shadow it because TS identifier rules forbid
+   * `$`-only-prefixed identifiers from matching, and authors don't reach for
+   * `__t` in policy code.
+   */
+  bindCounter: { value: number };
 }
 
 export interface EmitResult {
@@ -96,6 +104,7 @@ export function emitCel(zone: CelZone, checker: ts.TypeChecker): EmitResult {
     boundIdentifiers: new Set(),
     diagnostics: [],
     checker,
+    bindCounter: { value: 0 },
   };
 
   const body = zone.body;
@@ -174,6 +183,9 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isPropertyAccessExpression(node)) {
+    if (isOutermostOptionalChain(node)) {
+      return emitOptionalChain(node, ctx);
+    }
     const member = node.name.text;
     // `x.length` (string/array) → CEL `size(x)`. Same value for both kinds.
     if (member === "length") {
@@ -185,6 +197,9 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isElementAccessExpression(node)) {
+    if (isOutermostOptionalChain(node)) {
+      return emitOptionalChain(node, ctx);
+    }
     const target = emit(node.expression, ctx);
     const idx = emit(node.argumentExpression, ctx);
     return target === "" ? `[${idx}]` : `${target}[${idx}]`;
@@ -260,7 +275,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) when it lands, or write the null check explicitly: `a == null ? fallback : a.b`.",
+        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) with nullish coalescing (`?? fallback`) for a null-safe access, or write the null check explicitly: `a == null ? fallback : a.b`.",
         node
       )
     );
@@ -421,15 +436,13 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
         )
       );
       return "";
-    case ts.SyntaxKind.QuestionQuestionToken:
-      ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Nullish coalescing `??` isn't supported yet — it relies on JS `null`/`undefined` semantics that don't carry over cleanly. Use a ternary like `has(x) ? x : fallback` once optional chaining lands.",
-          node.operatorToken
-        )
-      );
-      return "";
+    case ts.SyntaxKind.QuestionQuestionToken: {
+      const name = freshBindName(ctx);
+      return `cel.bind(${name}, ${emit(node.left, ctx)}, ${name} == null ? ${emit(
+        node.right,
+        ctx
+      )} : ${name})`;
+    }
     case ts.SyntaxKind.AsteriskAsteriskToken:
       ctx.diagnostics.push(
         diag(
@@ -961,6 +974,89 @@ function emitWithBindings(
 
 function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {
   return createDiagnostic(code, message, { start: node.getStart(), end: node.getEnd() });
+}
+
+/**
+ * True iff `node` is the outermost element of an optional chain — i.e. it
+ * carries the `OptionalChain` node flag and its parent does not. The
+ * outermost is the only place where we emit the guarded expression; inner
+ * chain nodes are folded into the outermost's lowering via direct AST walk.
+ */
+function isOutermostOptionalChain(node: ts.Node): boolean {
+  if (!(node.flags & ts.NodeFlags.OptionalChain)) return false;
+  return !(node.parent.flags & ts.NodeFlags.OptionalChain);
+}
+
+type ChainStep =
+  | { readonly kind: "prop"; readonly name: string; readonly optional: boolean }
+  | { readonly kind: "index"; readonly index: string; readonly optional: boolean };
+
+/**
+ * Lower an optional chain (one or more `?.` accesses) into a `cel.bind`-
+ * guarded expression. Walks down from the outermost chain node, collecting
+ * each access step with its optionality, until it reaches the receiver (the
+ * first node without the `OptionalChain` flag). The output binds each
+ * receiver-of-an-optional-step to a fresh name and returns `null` when that
+ * name is null, threading the bound name through subsequent steps.
+ *
+ * Example: `a?.b?.c` lowers to
+ *   `cel.bind(__t1, a, __t1 == null ? null :
+ *     cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))`
+ *
+ * Example: `a?.b.c` (chain continues without further `?.`) lowers to
+ *   `cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)`
+ *
+ * Steps after a non-optional access fold into the previous step's expression
+ * — they don't introduce a new `cel.bind`.
+ */
+function emitOptionalChain(
+  top: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  ctx: EmitContext
+): string {
+  const steps: ChainStep[] = [];
+  let cursor: ts.Node = top;
+  while (
+    (ts.isPropertyAccessExpression(cursor) || ts.isElementAccessExpression(cursor)) &&
+    cursor.flags & ts.NodeFlags.OptionalChain
+  ) {
+    const optional = cursor.questionDotToken !== undefined;
+    if (ts.isPropertyAccessExpression(cursor)) {
+      steps.unshift({ kind: "prop", name: cursor.name.text, optional });
+    } else {
+      steps.unshift({
+        kind: "index",
+        index: emit(cursor.argumentExpression, ctx),
+        optional,
+      });
+    }
+    cursor = cursor.expression;
+  }
+  const receiver = emit(cursor as ts.Expression, ctx);
+  return buildChain(receiver, steps, ctx);
+}
+
+function buildChain(receiver: string, steps: readonly ChainStep[], ctx: EmitContext): string {
+  if (steps.length === 0) return receiver;
+  const [step, ...rest] = steps;
+  if (!step) return receiver;
+  if (step.optional) {
+    const name = freshBindName(ctx);
+    const inner = buildChain(applyStep(name, step), rest, ctx);
+    return `cel.bind(${name}, ${receiver}, ${name} == null ? null : ${inner})`;
+  }
+  return buildChain(applyStep(receiver, step), rest, ctx);
+}
+
+function applyStep(receiver: string, step: ChainStep): string {
+  if (step.kind === "prop") {
+    return receiver === "" ? step.name : `${receiver}.${step.name}`;
+  }
+  return receiver === "" ? `[${step.index}]` : `${receiver}[${step.index}]`;
+}
+
+function freshBindName(ctx: EmitContext): string {
+  ctx.bindCounter.value += 1;
+  return `__t${String(ctx.bindCounter.value)}`;
 }
 
 /**
