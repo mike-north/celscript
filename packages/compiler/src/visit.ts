@@ -188,8 +188,10 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     }
     const member = node.name.text;
     // `x.length` (string/array) → CEL `size(x)`. Same value for both kinds.
+    // `Object.keys(m).length` → `size(m)` (number of keys == size of map).
     if (member === "length") {
-      const target = emit(node.expression, ctx);
+      const objKeysArg = objectKeysArgument(node.expression);
+      const target = emit(objKeysArg ?? node.expression, ctx);
       return `size(${target})`;
     }
     const target = emit(node.expression, ctx);
@@ -215,24 +217,17 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     if (node.operator === ts.SyntaxKind.PlusToken) {
       return `+${emit(node.operand, ctx)}`;
     }
-    if (
-      node.operator === ts.SyntaxKind.PlusPlusToken ||
-      node.operator === ts.SyntaxKind.MinusMinusToken
-    ) {
-      const op = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--";
-      ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          `\`${op}\` mutates state; CEL expressions are side-effect free.`,
-          node
-        )
-      );
-      return "";
+    if (node.operator === ts.SyntaxKind.TildeToken) {
+      // Bitwise NOT via the CEL math extension.
+      return `math.bitNot(${emit(node.operand, ctx)})`;
     }
+    // Remaining prefix unary operators in PrefixUnaryOperator are `++` and `--`;
+    // both mutate the operand and have no CEL analogue.
+    const op = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--";
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Only `!`, unary `+`, and unary `-` are allowed.",
+        `\`${op}\` mutates state; CEL expressions are side-effect free.`,
         node
       )
     );
@@ -376,6 +371,17 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
       return "";
     case ts.SyntaxKind.EqualsEqualsEqualsToken:
     case ts.SyntaxKind.ExclamationEqualsEqualsToken: {
+      // `typeof X === "string"` → CEL `type(X) == string`. The TS source uses
+      // JS's runtime-type tags as discriminators; CEL's `type()` builtin
+      // returns the matching CEL type value. Pattern detection runs before
+      // the standalone `typeof` rejection in emit() so the typeof operand
+      // never gets rejected as a "JS-runtime operator".
+      const tof = matchTypeOfEquality(node);
+      if (tof) {
+        const result = emitTypeOfCheck(tof, op === ts.SyntaxKind.EqualsEqualsEqualsToken, ctx);
+        if (result !== null) return result;
+      }
+
       if (typesAreDisjoint(ctx.checker, node.left, node.right)) {
         const opText = node.operatorToken.getText();
         ctx.diagnostics.push(
@@ -410,6 +416,32 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
     case ts.SyntaxKind.GreaterThanToken:
     case ts.SyntaxKind.GreaterThanEqualsToken:
       return `${emit(node.left, ctx)} ${node.operatorToken.getText()} ${emit(node.right, ctx)}`;
+    // Bitwise operators — JS-syntactic shorthand for the CEL math extension's
+    // bit primitives. The math extension is enabled alongside `strings` and
+    // `bindings` on every supported runtime (cel-go, cel-cpp, cel-java).
+    case ts.SyntaxKind.AmpersandToken:
+      return `math.bitAnd(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+    case ts.SyntaxKind.BarToken:
+      return `math.bitOr(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+    case ts.SyntaxKind.CaretToken:
+      return `math.bitXor(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+    case ts.SyntaxKind.LessThanLessThanToken:
+      return `math.bitShiftLeft(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+    case ts.SyntaxKind.GreaterThanGreaterThanToken:
+      return `math.bitShiftRight(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+    case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken:
+      // JS `>>>` is unsigned right shift, treating the operand as a uint32.
+      // CEL's `math.bitShiftRight` is signed. Reject to avoid silent
+      // divergence — authors can write `int(uint(x) >> n)` if they
+      // genuinely want unsigned semantics.
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Unsigned right shift `>>>` isn't supported — JS treats the operand as a uint32, but CEL's `math.bitShiftRight` is signed. Use `>>` for signed shift or convert explicitly via `int(uint(x) >> n)`.",
+          node.operatorToken
+        )
+      );
+      return "";
     case ts.SyntaxKind.EqualsToken:
     case ts.SyntaxKind.PlusEqualsToken:
     case ts.SyntaxKind.MinusEqualsToken:
@@ -517,7 +549,13 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
 
   if (ts.isPropertyAccessExpression(node.expression)) {
     const method = node.expression.name.text;
-    const target = node.expression.expression;
+    // `Object.keys(m).<method>(…)` — rewrite the receiver from
+    // `Object.keys(m)` to `m`. CEL macros on a map (.exists/.all/.filter/
+    // .map) iterate keys natively, and `v in m` checks key membership, so
+    // every supported Object.keys idiom routes through the existing
+    // method dispatchers below without further special handling.
+    const target =
+      objectKeysArgument(node.expression.expression) ?? node.expression.expression;
 
     // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
     if (ts.isIdentifier(target) && target.text === "Math") {
@@ -590,6 +628,23 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
             "`Object.assign()` mutates its first argument — that property has no equivalent in CEL. Use object spread instead: `{ ...a, ...b }` creates a new merged map without mutation.",
+            node
+          )
+        );
+        return "";
+      }
+      if (method === "keys") {
+        // `Object.keys(m)` in isolation returns a list of map keys; CEL
+        // doesn't have a primitive for "keys of a map as a list," so the
+        // bare call has no faithful lowering. The supported idioms
+        // (`.length`, `.some`/`.every`/`.filter`/`.map`, `.includes`) get
+        // rewritten ahead of this point in emit() / emitCall() by treating
+        // the receiver as the map itself, since CEL's macros on maps
+        // iterate keys natively.
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+            "`Object.keys(m)` standalone has no CEL primitive — CEL doesn't model a list-of-keys value separately from the map. Use it through one of the supported idioms: `Object.keys(m).length` → `size(m)`, `.some(p)` → `m.exists(k, p)`, `.every(p)` → `m.all(k, p)`, `.filter(p)` → `m.filter(k, p)`, `.map(p)` → `m.map(k, p)`, `.includes(k)` → `k in m`.",
             node
           )
         );
@@ -867,8 +922,13 @@ interface ConstBinding {
  *        return BOOL_B; }` — the Tier 3 macro-lift form. When the inner
  *      `if-return-bool` and the trailing `return bool` are opposite
  *      literals, the loop lifts to `.exists` or `.all` on the iterable.
- *      Any other shape is rejected with a hint pointing at the macro
- *      callback form.
+ *
+ *   3. `{ const A = …; switch (DISCR) { case L1: return E1; default: return ED; } }`
+ *      — the Tier 3 switch lift. Each case (and the default) returns; the
+ *      whole switch lowers to a chain of ternaries.
+ *
+ *   Any other shape is rejected with a hint pointing at the macro
+ *   callback form or the supported case shape.
  *
  * Returns null when the block's shape isn't supported (a diagnostic has
  * been emitted in that case).
@@ -886,23 +946,8 @@ function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
     return null;
   }
 
-  const last = statements[statements.length - 1];
-  if (!last || !ts.isReturnStatement(last) || !last.expression) {
-    ctx.diagnostics.push(
-      diag(
-        DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
-        "Block body must end with `return <expression>;`.",
-        last ?? block
-      )
-    );
-    return null;
-  }
-
   // Collect leading const declarations until we hit something else (the
-  // for-loop in the macro-lift shape, or the trailing return in the canonical
-  // shape). Anything that isn't a const declaration and isn't the recognised
-  // for-loop or final return produces a diagnostic via `parseConstDecl` /
-  // the for-loop validator.
+  // for-loop, the switch, or the trailing return).
   const bindings: ConstBinding[] = [];
   let i = 0;
   while (i < statements.length - 1) {
@@ -921,15 +966,40 @@ function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
     break;
   }
 
-  // After the const-decl prefix, two possibilities for the remainder:
-  //   (a) just the trailing return — canonical shape
-  //   (b) a for-of / for-in followed by the trailing return — macro lift
+  const last = statements[statements.length - 1];
+
+  // After the const-decl prefix, supported remainders:
+  //   (a) a `return <expression>;` — canonical shape
+  //   (b) a switch whose every case/default returns — Tier 3 switch lift
+  //   (c) a for-of / for-in followed by trailing return — Tier 3 macro lift
   if (i === statements.length - 1) {
-    return emitWithBindings(bindings, last.expression, ctx);
+    if (last && ts.isReturnStatement(last) && last.expression) {
+      return emitWithBindings(bindings, last.expression, ctx);
+    }
+    if (last && ts.isSwitchStatement(last)) {
+      return emitWithBindingsAround(
+        bindings,
+        () => tryLiftSwitch(last, ctx),
+        ctx
+      );
+    }
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.INVALID_ZONE_SHAPE,
+        "Block body must end with `return <expression>;` or a `switch` whose every case/default returns.",
+        last ?? block
+      )
+    );
+    return null;
   }
   if (i === statements.length - 2) {
     const loopStmt = statements[i];
-    if (loopStmt && (ts.isForOfStatement(loopStmt) || ts.isForInStatement(loopStmt))) {
+    if (
+      loopStmt &&
+      (ts.isForOfStatement(loopStmt) || ts.isForInStatement(loopStmt)) &&
+      last &&
+      ts.isReturnStatement(last)
+    ) {
       // The const-binding chain must register its names *before* the loop's
       // iterable and predicate are emitted — they may reference them.
       return emitWithBindingsAround(
@@ -1216,6 +1286,140 @@ function tryLiftLoop(
   }
 }
 
+/**
+ * Lower a `switch (DISCR) { case L1: return E1; …; default: return ED; }`
+ * statement to a chain of ternaries on the discriminator:
+ *
+ *   DISCR == L1 ? E1 :
+ *   DISCR == L2 ? E2 :
+ *   ED
+ *
+ * Constraints (anything else → diagnostic with a redirect):
+ *  - Each case clause has exactly one statement: `return EXPR;` (a block
+ *    `{ return EXPR; }` is accepted as equivalent).
+ *  - A `default` clause is required and also returns.
+ *  - Case labels are literals (string / number / boolean / null).
+ *  - No fallthrough — every case must end with `return` (the constraint
+ *    above already enforces this).
+ *  - No leading const decls *inside* a case body — kept simple for v0.
+ */
+function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null {
+  const clauses = sw.caseBlock.clauses;
+  if (clauses.length === 0) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`switch` must have at least one case (and a `default`).",
+        sw
+      )
+    );
+    return null;
+  }
+
+  const cases: { readonly labelCel: string; readonly bodyCel: string }[] = [];
+  let defaultCel: string | null = null;
+  for (const clause of clauses) {
+    const body = extractCaseReturn(clause, ctx);
+    if (body === null) return null;
+    const bodyCel = emit(body, ctx);
+    if (ts.isDefaultClause(clause)) {
+      if (defaultCel !== null) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`switch` can have at most one `default` clause.",
+            clause
+          )
+        );
+        return null;
+      }
+      defaultCel = bodyCel;
+    } else {
+      const label = caseLabelCel(clause.expression, ctx);
+      if (label === null) return null;
+      cases.push({ labelCel: label, bodyCel });
+    }
+  }
+  if (defaultCel === null) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "`switch` must include a `default` clause — the chain of ternaries needs a terminal fallback.",
+        sw
+      )
+    );
+    return null;
+  }
+
+  const discrCel = emit(sw.expression, ctx);
+  let out = defaultCel;
+  for (let i = cases.length - 1; i >= 0; i--) {
+    const c = cases[i];
+    if (!c) continue;
+    out = `${discrCel} == ${c.labelCel} ? ${c.bodyCel} : ${out}`;
+  }
+  return out;
+}
+
+/**
+ * Pull the return-expression out of a `case` / `default` clause. The clause
+ * may have either `return EXPR;` directly or `{ return EXPR; }` as a block.
+ * Anything else (multiple statements, a non-return statement, a bare
+ * `return;`) gets a diagnostic.
+ */
+function extractCaseReturn(
+  clause: ts.CaseOrDefaultClause,
+  ctx: EmitContext
+): ts.Expression | null {
+  const stmts = clause.statements;
+  let stmt: ts.Statement | undefined = stmts[0];
+  if (stmts.length === 1 && stmt && ts.isBlock(stmt) && stmt.statements.length === 1) {
+    stmt = stmt.statements[0];
+  }
+  if (stmts.length !== 1 || !stmt || !ts.isReturnStatement(stmt) || !stmt.expression) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Each `case` / `default` must be exactly `return <expression>;` (a `{ return … }` block is fine). Fallthrough, multiple statements, and bare `return;` aren't supported.",
+        clause
+      )
+    );
+    return null;
+  }
+  return stmt.expression;
+}
+
+/**
+ * Validate a case label is a literal whose CEL emission is well-defined,
+ * then return its CEL source. Supported labels: string / number / boolean /
+ * null literals. Identifier references and non-literal expressions are
+ * rejected — the lift needs `discr == LABEL` to be statically checkable.
+ */
+function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
+  if (ts.isStringLiteralLike(label)) return JSON.stringify(label.text);
+  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label.text);
+  if (label.kind === ts.SyntaxKind.TrueKeyword) return "true";
+  if (label.kind === ts.SyntaxKind.FalseKeyword) return "false";
+  if (label.kind === ts.SyntaxKind.NullKeyword) return "null";
+  // Unary `-NumericLiteral` (e.g. `case -1:`) is also a literal in spirit
+  // but TS parses it as a PrefixUnaryExpression; recurse one level.
+  if (
+    ts.isPrefixUnaryExpression(label) &&
+    label.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(label.operand)
+  ) {
+    return `-${normalizeNumericLiteral(label.operand.text)}`;
+  }
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "`case` labels must be literal values (string / number / boolean / null). Computed labels can't be checked at compile time.",
+      label
+    )
+  );
+  return null;
+}
+
 function parseLoopVariable(
   loop: ts.ForOfStatement | ts.ForInStatement,
   ctx: EmitContext
@@ -1339,6 +1543,109 @@ function emitIIFE(
     ctx
   );
   return result ?? "";
+}
+
+/**
+ * If `expr` is a call of the form `Object.keys(<map>)` with exactly one
+ * argument, return that argument. Otherwise return `null`.
+ *
+ * Used to rewrite the receiver of method calls / property accesses so
+ * `Object.keys(m).METHOD(...)` flows through the existing map-method
+ * dispatchers (CEL macros on maps iterate keys natively).
+ */
+function objectKeysArgument(expr: ts.Expression): ts.Expression | null {
+  if (!ts.isCallExpression(expr)) return null;
+  if (!ts.isPropertyAccessExpression(expr.expression)) return null;
+  const callee = expr.expression;
+  if (!ts.isIdentifier(callee.expression)) return null;
+  if (callee.expression.text !== "Object" || callee.name.text !== "keys") return null;
+  if (expr.arguments.length !== 1) return null;
+  return expr.arguments[0] ?? null;
+}
+
+/**
+ * Detect `typeof X === "T"` / `typeof X !== "T"` and the reversed forms
+ * `"T" === typeof X`. Returns the operand and the tag string when the
+ * pattern matches, else null.
+ */
+function matchTypeOfEquality(
+  node: ts.BinaryExpression
+): { readonly operand: ts.Expression; readonly tag: string } | null {
+  const left = unwrapParens(node.left);
+  const right = unwrapParens(node.right);
+  if (ts.isTypeOfExpression(left) && ts.isStringLiteralLike(right)) {
+    return { operand: left.expression, tag: right.text };
+  }
+  if (ts.isTypeOfExpression(right) && ts.isStringLiteralLike(left)) {
+    return { operand: right.expression, tag: left.text };
+  }
+  return null;
+}
+
+/**
+ * JS `typeof` tag → CEL type-check expression. Returns the CEL source for
+ * the comparison (including `==` / `!=`), or `null` when the tag has no
+ * faithful CEL equivalent (caller falls through to the disjoint-types
+ * check or the default emission).
+ *
+ * Special case for `"number"`: CEL distinguishes `int` and `double` while
+ * JS lumps both under `typeof === "number"`. We emit a disjunction so
+ * either CEL numeric type counts as "number" for the JS reader.
+ */
+function emitTypeOfCheck(
+  m: { readonly operand: ts.Expression; readonly tag: string },
+  isStrictEq: boolean,
+  ctx: EmitContext
+): string | null {
+  const operandCel = emit(m.operand, ctx);
+  const op = isStrictEq ? "==" : "!=";
+  switch (m.tag) {
+    case "string":
+      return `type(${operandCel}) ${op} string`;
+    case "boolean":
+      return `type(${operandCel}) ${op} bool`;
+    case "number":
+      // JS `typeof === "number"` matches both ints and doubles; CEL's
+      // `type()` returns the specific subtype. Union check preserves
+      // both semantics.
+      return isStrictEq
+        ? `(type(${operandCel}) == int || type(${operandCel}) == double)`
+        : `(type(${operandCel}) != int && type(${operandCel}) != double)`;
+    case "object":
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`typeof x === \"object\"` is ambiguous in CEL (matches list, map, *and* null). Test against the value directly (e.g. `x == null`, `type(x) == list`) instead.",
+          m.operand
+        )
+      );
+      return "";
+    case "undefined":
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`typeof x === \"undefined\"` has no CEL analogue — CEL only models `null`. Use `x == null` instead.",
+          m.operand
+        )
+      );
+      return "";
+    case "function":
+    case "symbol":
+    case "bigint":
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`typeof x === "${m.tag}"\` has no CEL analogue — values of this kind don't exist in CEL.`,
+          m.operand
+        )
+      );
+      return "";
+    default:
+      // Unknown tag — fall through to the default equality path. TS's own
+      // type checker already narrows `typeof x` to the union of the seven
+      // primitive tags, so an unknown string is itself a type error.
+      return null;
+  }
 }
 
 function unwrapParens(expr: ts.Expression): ts.Expression {

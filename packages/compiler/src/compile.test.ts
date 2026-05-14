@@ -664,8 +664,10 @@ describe("compile — JS-only rejections with targeted messages", () => {
     const r = compileExpr(src);
     return r.diagnostics.some((d) => d.code === code);
   }
-  it("rejects typeof", () => {
-    expect(rejected('typeof ctx.role === "string"')).toBe(true);
+  it("rejects standalone `typeof` (no equality context to narrow with)", () => {
+    // The lift only fires for `typeof X === "T"` against a recognised tag.
+    // Used as a bare expression it has no CEL analogue.
+    expect(rejected("typeof ctx.role")).toBe(true);
   });
   it("rejects instanceof", () => {
     expect(rejected("ctx.value instanceof Date")).toBe(true);
@@ -1219,6 +1221,203 @@ describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => 
     expect(celOf('(ctx.user?.role ?? "guest") === "admin"')).toBe(
       '(cel.bind(__t1, user, __t1 == null ? "guest" : (__t1.role == null ? "guest" : __t1.role))) == "admin"'
     );
+  });
+});
+
+describe("compile — bitwise operators (math extension)", () => {
+  it("lowers `&` to math.bitAnd", () => {
+    expect(celOf("ctx.flags & 4")).toBe("math.bitAnd(flags, 4)");
+  });
+  it("lowers `|` to math.bitOr", () => {
+    expect(celOf("ctx.a | ctx.b")).toBe("math.bitOr(a, b)");
+  });
+  it("lowers `^` to math.bitXor", () => {
+    expect(celOf("ctx.a ^ ctx.b")).toBe("math.bitXor(a, b)");
+  });
+  it("lowers `<<` to math.bitShiftLeft", () => {
+    expect(celOf("ctx.x << 2")).toBe("math.bitShiftLeft(x, 2)");
+  });
+  it("lowers `>>` to math.bitShiftRight", () => {
+    expect(celOf("ctx.x >> 1")).toBe("math.bitShiftRight(x, 1)");
+  });
+  it("lowers `~` to math.bitNot", () => {
+    expect(celOf("~ctx.x")).toBe("math.bitNot(x)");
+  });
+  it("composes inside a larger expression (author parens preserved)", () => {
+    expect(celOf("(ctx.flags & 4) === 4")).toBe("(math.bitAnd(flags, 4)) == 4");
+  });
+  it("rejects `>>>` (unsigned right shift has no CEL equivalent)", () => {
+    const r = compileExpr("ctx.x >>> 1");
+    expect(
+      r.diagnostics.some((d) => d.message.includes("Unsigned right shift"))
+    ).toBe(true);
+  });
+});
+
+describe("compile — Object.keys patterns", () => {
+  it("lifts Object.keys(m).length to size(m)", () => {
+    expect(celOf("Object.keys(ctx.labels).length")).toBe("size(labels)");
+  });
+  it("lifts Object.keys(m).some(p) to m.exists(k, p)", () => {
+    expect(celOf('Object.keys(ctx.labels).some((k) => k === "env")')).toBe(
+      'labels.exists(k, k == "env")'
+    );
+  });
+  it("lifts Object.keys(m).every(p) to m.all(k, p)", () => {
+    expect(
+      celOf("Object.keys(ctx.labels).every((k) => k.startsWith(ctx.prefix))")
+    ).toBe("labels.all(k, k.startsWith(prefix))");
+  });
+  it("lifts Object.keys(m).filter(p) to m.filter(k, p)", () => {
+    expect(
+      celOf('Object.keys(ctx.labels).filter((k) => k.startsWith("env"))')
+    ).toBe('labels.filter(k, k.startsWith("env"))');
+  });
+  it("lifts Object.keys(m).map(p) to m.map(k, p)", () => {
+    expect(
+      celOf("Object.keys(ctx.labels).map((k) => k.toLowerCase())")
+    ).toBe("labels.map(k, k.lowerAscii())");
+  });
+  it("lifts Object.keys(m).includes(k) to k in m", () => {
+    expect(celOf('Object.keys(ctx.labels).includes("env")')).toBe(
+      '"env" in labels'
+    );
+  });
+  it("rejects standalone Object.keys(m) with a helpful redirect", () => {
+    const r = compileExpr("Object.keys(ctx.labels)");
+    const d = r.diagnostics.find(
+      (x) => x.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL
+    );
+    expect(d?.message).toContain("supported idioms");
+  });
+  it("rejects other Object.X methods", () => {
+    const r = compileExpr("Object.values(ctx.labels)");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL)
+    ).toBe(true);
+  });
+});
+
+describe("compile — typeof narrowing", () => {
+  it("lowers typeof x === \"string\" to type(x) == string", () => {
+    expect(celOf('typeof ctx.role === "string"')).toBe("type(role) == string");
+  });
+  it("lowers typeof x === \"boolean\" to type(x) == bool", () => {
+    expect(celOf('typeof ctx.flag === "boolean"')).toBe("type(flag) == bool");
+  });
+  it("lowers typeof x === \"number\" to a union of int and double", () => {
+    // CEL distinguishes int and double; JS doesn't. The union check
+    // preserves the JS semantics ("either CEL numeric subtype").
+    expect(celOf('typeof ctx.n === "number"')).toBe(
+      "(type(n) == int || type(n) == double)"
+    );
+  });
+  it("handles !== too", () => {
+    expect(celOf('typeof ctx.role !== "string"')).toBe("type(role) != string");
+  });
+  it("accepts the reversed form `\"T\" === typeof X`", () => {
+    expect(celOf('"string" === typeof ctx.role')).toBe("type(role) == string");
+  });
+  it("rejects typeof x === \"object\" (ambiguous in CEL)", () => {
+    const r = compileExpr('typeof ctx.x === "object"');
+    expect(
+      r.diagnostics.some((d) => d.message.includes("ambiguous in CEL"))
+    ).toBe(true);
+  });
+  it("redirects typeof x === \"undefined\" to `x == null`", () => {
+    const r = compileExpr('typeof ctx.x === "undefined"');
+    expect(
+      r.diagnostics.some((d) => d.message.includes("x == null"))
+    ).toBe(true);
+  });
+  it("composes with other operators", () => {
+    expect(
+      celOf('typeof ctx.role === "string" && ctx.role === "admin"')
+    ).toBe('type(role) == string && role == "admin"');
+  });
+});
+
+describe("compile — switch lift", () => {
+  function compileBlock(body: string) {
+    const source =
+      `import { expr } from "@celscript/core";\n` +
+      `export default expr((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
+  function celOfBlock(body: string): string {
+    const r = compileBlock(body);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  it("lifts a switch with string-literal cases to a ternary chain", () => {
+    expect(
+      celOfBlock(
+        `switch (ctx.role) {\n` +
+          `  case "admin": return true;\n` +
+          `  case "guest": return false;\n` +
+          `  default: return ctx.fallback;\n` +
+          `}`
+      )
+    ).toBe('role == "admin" ? true : role == "guest" ? false : fallback');
+  });
+  it("lifts a switch with number-literal cases", () => {
+    expect(
+      celOfBlock(
+        `switch (ctx.tier) { case 1: return "low"; case 2: return "mid"; default: return "high"; }`
+      )
+    ).toBe('tier == 1 ? "low" : tier == 2 ? "mid" : "high"');
+  });
+  it("accepts `case -1:` (unary-minus literal)", () => {
+    expect(
+      celOfBlock(
+        `switch (ctx.n) { case -1: return "neg"; default: return "pos"; }`
+      )
+    ).toBe('n == -1 ? "neg" : "pos"');
+  });
+  it("accepts a `{ return … }` block as the case body", () => {
+    expect(
+      celOfBlock(
+        `switch (ctx.role) { case "admin": { return true; } default: { return false; } }`
+      )
+    ).toBe('role == "admin" ? true : false');
+  });
+  it("composes with leading const declarations", () => {
+    expect(
+      celOfBlock(
+        `const target = "admin";\nswitch (ctx.role) { case "admin": return true; default: return false; }`
+      )
+    ).toBe('cel.bind(target, "admin", role == "admin" ? true : false)');
+  });
+  it("rejects a switch without a default clause", () => {
+    const r = compileBlock(
+      `switch (ctx.role) { case "admin": return true; case "guest": return false; }`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("must include a `default`"))
+    ).toBe(true);
+  });
+  it("rejects a case body with multiple statements", () => {
+    const r = compileBlock(
+      `switch (ctx.role) { case "admin": const x = 1; return x; default: return 0; }`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) => d.message.includes("exactly `return <expression>;`")
+      )
+    ).toBe(true);
+  });
+  it("rejects a non-literal case label", () => {
+    const r = compileBlock(
+      `switch (ctx.role) { case ctx.target: return true; default: return false; }`
+    );
+    expect(
+      r.diagnostics.some((d) => d.message.includes("literal values"))
+    ).toBe(true);
   });
 });
 
