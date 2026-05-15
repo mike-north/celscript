@@ -1,0 +1,154 @@
+# celscript spec § 30 — Authoring surfaces
+
+celscript's determinism guarantee (P1) is delivered to authors through **three cooperating surfaces** that all share a single source of truth: the compiler. Each surface adds a different latency / context envelope around the same diagnostic catalog.
+
+| Surface | Activation | Latency | What it adds beyond the compiler |
+|---|---|---|---|
+| **`@celscript/compiler`** | Programmatic, build-time, CI | One-shot per source | The ground truth — emits CEL, computes diagnostics |
+| **`@celscript/ts-plugin`** (TypeScript Language Service plugin) | The user's editor (VS Code, etc.) when configured in `tsconfig.json` | As the user types | Diagnostics inline; CEL output on hover |
+| **`@celscript/eslint-plugin`** | `eslint` runs (editor, pre-commit, CI) | Per file save / lint invocation | Same diagnostics as `lint`-level errors; autofixes for the cases that have a faithful one |
+
+This document specifies the contract each surface MUST honor for the determinism guarantee to hold end-to-end. The catalog of diagnostic codes is normative across all three surfaces.
+
+## The "three-surface" model
+
+The compiler is the **only** surface that knows how to lower TypeScript to CEL. Both the ESLint plugin and the TS-server plugin are thin adapters that:
+
+1. Locate every celscript zone in the file (`export default expr(…)`).
+2. Invoke the compiler on each zone's source.
+3. Map the compiler's `Diagnostic[]` output into the surface's native diagnostic format.
+4. (Optionally) provide surface-specific extras — autofixes (ESLint), CEL-on-hover (ts-plugin).
+
+A conforming implementation MUST NOT duplicate the compiler's reject/accept decisions in either adapter. If a snippet compiles cleanly in the compiler but the ESLint plugin reports an error on it, that's a divergence bug, not a feature.
+
+```
+                    ┌─────────────────────────────┐
+                    │     @celscript/compiler     │
+                    │                             │
+                    │  compile(source) → {        │
+                    │    cel: string | null,      │
+                    │    diagnostics: [{ code,    │
+                    │      message, range }, …]   │
+                    │  }                          │
+                    └────────────┬────────────────┘
+                                 │
+            ┌────────────────────┼────────────────────┐
+            ▼                    ▼                    ▼
+   ┌────────────────┐   ┌────────────────┐   ┌────────────────┐
+   │   CLI / CI /   │   │   ts-plugin    │   │ eslint-plugin  │
+   │   build step   │   │ (in editor TS  │   │ (lint runner)  │
+   │                │   │   service)     │   │                │
+   └────────────────┘   └────────────────┘   └────────────────┘
+```
+
+## Parity
+
+The three surfaces MUST agree on:
+
+| Property | Required parity |
+|---|---|
+| **Diagnostic code** | All three emit the same `CEL00X` code for the same source. The catalog below is the source of truth. |
+| **Source range** | All three locate the diagnostic at a source range that overlaps the offending construct. Exact start/end byte positions MAY differ where the host's diagnostic model demands wider/narrower ranges (e.g. some hosts highlight whole expressions; others highlight just an operator token). |
+| **Accept/reject decision** | The set of programs each surface flags as ERROR-level is identical to the set the compiler flags. Surfaces MAY add WARNING-level diagnostics not present in the compiler (e.g. style preferences); they MUST NOT downgrade compiler errors below ERROR level. |
+| **Diagnostic message text** | SHOULD match across surfaces. Implementations MAY adapt the text slightly to the host's idioms (an ESLint message saying "Replace this with …" vs the compiler saying "Use … instead") as long as the substantive guidance and the named replacement form are identical. |
+
+If a snippet compiles cleanly with the celscript compiler but ESLint reports an error code in the `CEL` family on it, that's a divergence bug. The conformance corpus includes "parity tests" that compile the same fixture through all three surfaces and assert equal sets of diagnostic codes.
+
+## Diagnostic codes
+
+The diagnostic catalog is normative. Adding a new code is a minor-version bump; changing what an existing code means is a major-version bump. The implementation source of truth is [`packages/compiler/src/diagnostics.ts`](../packages/compiler/src/diagnostics.ts).
+
+| Code | Name | Severity | Triggered by | Principle |
+|---|---|---|---|---|
+| `CEL001` | `DISALLOWED_SYNTAX` | error | Any rejected form not covered by a more specific code. Carries a targeted message naming the surviving form when one exists. | P4 mostly; some P2 |
+| `CEL002` | `LOOSE_EQUALITY` | error | `==` or `!=` in a celscript zone. | P1 |
+| `CEL003` | `NON_WHITELISTED_CALL` | error | A function or namespaced call whose callee isn't a whitelisted builtin, a recognized macro receiver, a JS-style cast, or an IIFE. | P2 |
+| `CEL004` | `UNSUPPORTED_ARRAY_METHOD` | error | A method call on an array (or string) receiver whose name isn't supported (`.find`, `.reduce`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, …). | P2 |
+| `CEL005` | `TEMPLATE_INTERPOLATION` | error | A template literal whose interpolated operand is statically a list or map type — CEL `string()` rejects those at runtime. | P5 + P1 |
+| `CEL006` | `REGEX_LITERAL` | error | A `/foo/` regex literal in source. | P4 |
+| `CEL007` | `UNBOUND_IDENTIFIER` | error | An identifier reference that isn't the context parameter, a macro/IIFE-bound name, a const declaration in scope, or a whitelisted builtin. | P2 |
+| `CEL008` | `INVALID_ZONE_SHAPE` | error | Missing `export default expr(…)`, or a block body that doesn't end with a recognized trailing form. Surfaces also emit `DEMO001` for some zone-shape issues — that's a demo-only convenience and not part of the spec. | P4 |
+| `CEL009` | `IN_OVER_ARRAY` | error | `val in [array literal]` — JS index-property semantics diverge from CEL value-membership. | P1 |
+| `CEL010` | `STATIC_TYPE_MISMATCH` | error | `===` / `!==` between two operands whose TS types share no common values (e.g. `ctx.n === "x"` with `n: number`). | P5 |
+| `CEL999` | `INTERNAL_UNHANDLED` | error | An AST node kind the emitter didn't recognize. Indicates a compiler bug — never an author error. | — |
+
+### Diagnostic delivery
+
+Each surface MUST surface diagnostics in its native idiom:
+
+| Surface | Delivery |
+|---|---|
+| Compiler | `Diagnostic[]` in the `compile()` return value. Each diagnostic has `{ code, message, severity, range: { start, end } }` (byte offsets into the source). |
+| TS-server plugin | `ts.DiagnosticWithLocation` reported via the language service. Code mapped to `CEL_CODE_BASE + parseInt(code.replace(/^CEL/, ''))` — e.g. `CEL010` becomes `9010` in TS's diagnostic-code namespace. Source = `"celscript"`. The plugin also augments `getQuickInfoAtPosition` for any source position inside a zone to show the compiled CEL on hover. |
+| ESLint plugin | `RuleContext.report({ messageId, node })` from a rule named `celscript/valid-cel-expression` (compiler diagnostics passthrough) or a domain-specific rule name like `celscript/no-object-assign` (where autofix is appropriate). The rule's `messageId` MUST correspond 1:1 to the compiler diagnostic code. |
+
+## Autofixes
+
+The ESLint plugin MAY ship autofixes for any rejected form whose replacement form is unambiguous and structure-preserving. An autofix MUST:
+
+1. **Preserve P1.** The post-fix CEL produces the same value as the pre-fix TypeScript for every input the pre-fix TypeScript would have accepted.
+2. **Compile cleanly.** Running the fixed source through the compiler MUST produce no diagnostics for the fixed construct (other diagnostics in the file are unaffected).
+3. **Be deterministic.** The fix output is a pure function of the source range — no environmental inputs.
+4. **Be opt-out-able at the rule level.** ESLint's standard rule-disable comments are honored.
+
+v0.1 includes one autofix:
+
+| Rule | Diagnostic | Fix |
+|---|---|---|
+| `celscript/no-object-assign` | `CEL001 DISALLOWED_SYNTAX` (with message naming `Object.assign`) | Rewrites `Object.assign(...)` inside `expr()` zones to the equivalent object spread `{ ...a, ...b }`. The output is always parenthesized as `({ ...a, ...b })` because an arrow concise body `(ctx) => { ...x }` parses as a block with an illegal spread statement. |
+
+Future autofixes are tracked in [`90-future-work.md`](./90-future-work.md) (notably `.indexOf(x) !== -1 → .includes(x)`).
+
+## Type-checker integration
+
+celscript's Tier 2 features rely on the TypeScript checker for type information about operands. The implementation MUST handle the *availability* of type info gracefully — features that require types degrade to their syntactic forms when types aren't available, never to a wrong-value lowering.
+
+### Type-info availability matrix
+
+| Surface | Type-info availability |
+|---|---|
+| Compiler running in Node (`ts.sys` defined) | Full — wraps `ts.createCompilerHost` so the standard `lib.es*.d.ts` files are loaded, the user's Context type is resolvable, and primitive generics like `Array<T>` / `Record<K, V>` resolve correctly. |
+| Compiler running in the browser (`ts.sys` undefined) | Minimal synthetic lib — `Array<T>`, `ReadonlyArray<T>`, `Record<K, V>` declared; primitive types (`string`, `number`, `boolean`) recognized by the parser. Features that depend on these resolve correctly. |
+| Compiler explicitly invoked with `{ host: "browser" }` | Same as above. Used for testing the browser path from Node. |
+| ESLint plugin via `@typescript-eslint/utils` parserServices | Full when `parserOptions.project` is configured. Currently the plugin uses the compiler's bundled host rather than parserServices, so type info parity is via the same path as the compiler. |
+| ts-server plugin | The host's TypeScript Language Service — full type info, including IDE-time refactors. |
+
+### Graceful degradation contract
+
+The implementation MUST satisfy these rules for type-aware features:
+
+| Type-aware feature | When type info is present | When type info is absent |
+|---|---|---|
+| `.includes()` string-vs-array dispatch | Route to `.contains()` for string receivers, `in` for array. | Emit `in` (the syntactic default — safe for arrays, fails at runtime for strings). |
+| `===` / `!==` between statically disjoint types | Emit `CEL010 STATIC_TYPE_MISMATCH`. | No diagnostic; emit the plain `==` / `!=` lowering. |
+| `has()` lift for `'k' in obj` | Lift when `obj` has `k` as a statically declared property. | No lift; emit `"k" in obj`. |
+| Template literal cast pruning | Drop `string(…)` around already-string operands. | Keep the cast. |
+| Template literal list/map rejection (`CEL005`) | Emit when operand is a typed list/map. | No diagnostic. |
+| `for-in` over a typed array (P1 guard) | Emit `DISALLOWED_SYNTAX` with redirect to `for-of`. | No diagnostic; lift to `.exists`/`.all` (the lift is correct for non-array iterables; misuse on an array surfaces as a CEL runtime error). |
+
+The degradation strategy follows P5's "preserve or strengthen TS's compile-time guarantees" — full type info means stricter diagnostics; missing type info means falling back to *safe* lowerings, never *wrong* ones.
+
+## Determinism delivery, end-to-end
+
+Pulling the threads together: the determinism guarantee in [`00-principles.md` § P1](./00-principles.md#p1--value-equivalence) is delivered to authors through these mechanisms, in roughly the order they fire:
+
+1. **The TypeScript checker** (in the editor, via the TS-server plugin) catches type-level problems first: wrong field names, type-incompatible operands, missing arguments. Most of these are TS errors with no celscript involvement.
+
+2. **The celscript ts-plugin** (in the editor) adds celscript-specific diagnostics: `CEL002` if you wrote `==`, `CEL006` for a regex literal, `CEL010` for a disjoint `===`. Hover any zone to see the CEL it'll compile to.
+
+3. **The ESLint plugin** (on save / pre-commit / CI) catches the same diagnostics again with autofix offers where applicable. ESLint's standard "fix on save" flow surfaces them.
+
+4. **The compiler** (at build time or in a test runner) is the final gate. The build MUST fail if the compiler emits any error diagnostic.
+
+5. **At runtime**, the CEL host evaluates the compiled output. By P1, the value matches what the same TypeScript would have computed. Authors can also call `policy.eval(ctx)` against the JS evaluator embedded in `@celscript/core` to sanity-check during development.
+
+Steps 2–4 are all consuming the same compiler. The diagnostic an author sees in their editor matches the one CI emits matches the one ESLint surfaces. There is no separate "celscript runtime" disagreement to chase.
+
+## Cross-references
+
+- [`00-principles.md` § P1](./00-principles.md#p1--value-equivalence) — the determinism contract this document's parity rules deliver.
+- [`10-subset.md`](./10-subset.md) — what each diagnostic code rejects.
+- [`20-lowering.md`](./20-lowering.md) — what passes the diagnostic gate and what it compiles to.
+- [`packages/compiler/src/diagnostics.ts`](../packages/compiler/src/diagnostics.ts) — the implementation source of truth for the catalog.
+- [`packages/eslint-plugin/src/rules/`](../packages/eslint-plugin/src) — the autofix-bearing rules.
+- [`packages/ts-plugin/src/index.ts`](../packages/ts-plugin/src/index.ts) — the language-service adapter.

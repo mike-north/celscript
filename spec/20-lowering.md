@@ -1,0 +1,259 @@
+# celscript spec § 20 — Lowering rules
+
+This document defines, for every supported TypeScript form, the CEL it MUST lower to. The lowering is normative — a conforming implementation MUST produce CEL whose evaluation satisfies P1 (value equivalence) against the same input. The *exact text* of the emitted CEL need not match character-for-character across implementations, but the structure MUST satisfy the constraints listed per row (operator precedence, name binding, short-circuit shape, etc.).
+
+The subset that's accepted is defined in [`10-subset.md`](./10-subset.md). The principles every lowering traces to are in [`00-principles.md`](./00-principles.md).
+
+## Notation
+
+In the lowering tables:
+
+- `X`, `Y`, `Z` are arbitrary supported TypeScript expressions; `<X>` is their compiled CEL.
+- `LIT` is a literal.
+- `NAME` is an identifier.
+- `__t1`, `__t2`, `…` are fresh `cel.bind` names. The implementation MUST allocate them with a per-emit-pass counter so any single zone uses each name exactly once. Authors cannot collide because no celscript-allowed identifier starts with `__t`.
+- The bound context parameter's name is stripped from member chains: `ctx.user.role` produces `user.role`, not `ctx.user.role`. The strip applies only to the outer arrow's parameter — macro-bound, IIFE-bound, and `const`-bound names emit unchanged.
+- "P-marker" links each lowering to the principle(s) that justify it.
+
+The reference implementation lives in [`packages/compiler/src/visit.ts`](../packages/compiler/src/visit.ts) and [`packages/compiler/src/compile.test.ts`](../packages/compiler/src/compile.test.ts) provides hand-written conformance assertions for every entry below.
+
+## 20.1 Literals
+
+| TS | CEL | P-marker |
+|---|---|---|
+| `42`, `3.14` | `42`, `3.14` | P1 |
+| `0xFF`, `0o17`, `0b101`, `1_000_000`, `1e6`, `0.5e-2` | Normalized to decimal: `255`, `15`, `5`, `1000000`, `1000000`, `0.005` | P2 (portability across CEL parsers) |
+| `'hi'` or `"hi"` | `"hi"` (re-quoted to double) | P1 |
+| `true`, `false`, `null` | `true`, `false`, `null` | P1 |
+| `` `plain` `` | `"plain"` | P1 |
+| `` `head${X}mid${Y}tail` `` where every `<X>` is statically `string`-typed | `"head" + <X> + "mid" + <Y> + "tail"` (no cast) | P1 + P5 |
+| `` `head${X}` `` where `<X>` is not statically string | `"head" + string(<X>)` | P1 |
+| `[X, Y, Z]` (no spreads) | `[<X>, <Y>, <Z>]` | P1 |
+| `[X, ...[Y, Z], W]` (all spreads are literals) | `[<X>, <Y>, <Z>, <W>]` (statically flattened) | P3 |
+| `[X, ...arr, Y]` (mixed literal + variable spread) | `([<X>] + <arr> + [<Y>])` — multi-segment outputs are wrapped in parens for safe composition | P1 + P3 |
+| `[...arr]` (sole variable spread) | `<arr>` | P3 |
+| `{ a: X, b: Y }` | `{"a": <X>, "b": <Y>}` (keys always quoted) | P1 |
+| `{ ...obj, a: X }` (single literal segment + variable spread) | `(<obj> + {"a": <X>})` | P1 |
+| `{ ...a, ...b }` | `(<a> + <b>)` (canonical Object.assign replacement) | P4 |
+| `{ a: X, ...{ b: Y }, c: Z }` | `{"a": <X>, "b": <Y>, "c": <Z>}` (statically flattened) | P3 |
+
+## 20.2 Operators
+
+| TS | CEL | P-marker |
+|---|---|---|
+| `X === Y` | `<X> == <Y>` | P1 |
+| `X !== Y` | `<X> != <Y>` | P1 |
+| `X && Y` | `<X> && <Y>` | P1 |
+| `X \|\| Y` | `<X> \|\| <Y>` | P1 |
+| `!X` | `!<X>` | P1 |
+| `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
+| `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
+| `X ? Y : Z` | `<X> ? <Y> : <Z>` | P1 |
+| `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (Tier 2 lift, P5) | P5 |
+| `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
+| Unary `+X`, `-X` | `+<X>`, `-<X>` | P1 |
+| `X & Y` | `math.bitAnd(<X>, <Y>)` | P2 |
+| `X \| Y` | `math.bitOr(<X>, <Y>)` | P2 |
+| `X ^ Y` | `math.bitXor(<X>, <Y>)` | P2 |
+| `X << Y` | `math.bitShiftLeft(<X>, <Y>)` | P2 |
+| `X >> Y` | `math.bitShiftRight(<X>, <Y>)` | P2 |
+| `~X` | `math.bitNot(<X>)` | P2 |
+
+## 20.3 Member access and structures
+
+| TS | CEL | P-marker |
+|---|---|---|
+| `OBJ.field` | `<OBJ>.field` (passthrough; context-param strip per [`10-subset.md` § Identifiers](./10-subset.md#107-identifiers-and-bindings)) | P1 |
+| `OBJ[i]` | `<OBJ>[<i>]` | P1 |
+| `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
+| `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
+| `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)` | P3 |
+| `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)` | P3 |
+| `Object.keys(M).filter(K => <COND>)` | `<M>.filter(K, <COND>)` | P3 |
+| `Object.keys(M).map(K => <EXPR>)` | `<M>.map(K, <EXPR>)` | P3 |
+| `Object.keys(M).includes(K)` | `<K> in <M>` | P3 |
+| `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
+| `Array.isArray(X)` | `type(<X>) == list` | P3 |
+
+## 20.4 Method calls — string and array
+
+### Array macros
+
+| TS | CEL |
+|---|---|
+| `ARR.some(X => <P>)` | `<ARR>.exists(X, <P>)` |
+| `ARR.every(X => <P>)` | `<ARR>.all(X, <P>)` |
+| `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)` |
+| `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
+| `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (Tier 2 dispatch, P5) |
+| `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
+| `ARR.concat(X, Y, …)` | `<ARR> + <X> + <Y> + …` |
+| `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
+
+### String methods
+
+The strings extension on every reference CEL runtime exposes these names. Identity passthroughs use the same name in CEL; renames map JS spellings to the CEL strings-ext names.
+
+| TS | CEL | Notes |
+|---|---|---|
+| `S.toLowerCase()` | `<S>.lowerAscii()` | rename |
+| `S.toUpperCase()` | `<S>.upperAscii()` | rename |
+| `S.trim()` | `<S>.trim()` | identity |
+| `S.split(P)`, `S.replace(A, B)` | identical | identity |
+| `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | both method and function forms accepted (P3) |
+| `S.substring(start, end?)` | identical | strings ext |
+| `S.charAt(I)`, `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | strings ext |
+| `S.slice(start, end?)` | `<S>.substring(<start>, <end>?)` | literal negative indices rejected |
+
+### Math, casts
+
+| TS | CEL | Notes |
+|---|---|---|
+| `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext |
+| `Math.max(…)` | `math.greatest(…)` | |
+| `Math.abs(X)`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | |
+| `String(X)` | `string(<X>)` | JS-style cast |
+| `Number(X)` | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
+| `Boolean(X)` | `bool(<X>)` | |
+| `int(X)`, `double(X)`, `uint(X)` (whitelisted) | identical | explicit CEL casts |
+
+## 20.5 Tier 3 lifts (semantic rewrites)
+
+### Optional chaining
+
+Each `?.` step gets exactly one `cel.bind`. The bind name receives the receiver; the body checks it against `null` and either short-circuits or accesses the next step. Chains nest right-associatively.
+
+| TS | CEL |
+|---|---|
+| `a?.b` | `cel.bind(__t1, <a>, __t1 == null ? null : __t1.b)` |
+| `a?.[I]` | `cel.bind(__t1, <a>, __t1 == null ? null : __t1[<I>])` |
+| `a?.b.c` (chain continues after `?.` without another `?.`) | `cel.bind(__t1, <a>, __t1 == null ? null : __t1.b.c)` |
+| `a?.b?.c` | `cel.bind(__t1, <a>, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` |
+
+### Nullish coalescing
+
+| TS | CEL |
+|---|---|
+| `a ?? d` (LHS is not an outermost optional chain) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
+
+### Optional chain seam fusion
+
+When `??` directly wraps an outermost optional chain, the implementation MUST emit the fused single-bind form. The fallback is inlined at each `?.` step's null branch and at a final inline null check.
+
+| TS | CEL |
+|---|---|
+| `a?.b ?? d` | `cel.bind(__t1, <a>, __t1 == null ? <d> : (__t1.b == null ? <d> : __t1.b))` |
+| `a?.b?.c ?? d` | `cel.bind(__t1, <a>, __t1 == null ? <d> : cel.bind(__t2, __t1.b, __t2 == null ? <d> : (__t2.c == null ? <d> : __t2.c)))` |
+| `a?.b.c ?? d` (chain continues after `?.`) | `cel.bind(__t1, <a>, __t1 == null ? <d> : (__t1.b.c == null ? <d> : __t1.b.c))` |
+
+The fusion saves one `cel.bind` over the naive composition (`cel.bind(__t, <chain>, __t == null ? <d> : __t)` wrapping `<chain>`). The final access expression is inlined twice — celscript is side-effect-free so this is purely a code-size cost, not a correctness one.
+
+### IIFE → `cel.bind` lift
+
+| TS | CEL |
+|---|---|
+| `((X) => <BODY>)(<A>)` | `cel.bind(X, <A>, <BODY>)` |
+| `((X, Y) => <BODY>)(<A>, <B>)` | `cel.bind(X, <A>, cel.bind(Y, <B>, <BODY>))` |
+| `(() => <BODY>)()` | `<BODY>` (zero-arg form drops the bind chain entirely) |
+
+When the arrow body is a block, the block MUST itself match a recognized [body shape](./10-subset.md#body-shapes); the block's contents emit normally inside the bind chain.
+
+### Block-body const-decl chain
+
+A block-bodied arrow with leading `const` declarations followed by a `return EXPR;` lowers identically to an IIFE: each declaration becomes one `cel.bind` wrapping the body.
+
+| TS | CEL |
+|---|---|
+| `(ctx) => { const X = <A>; return <BODY>; }` | `cel.bind(X, <A>, <BODY>)` |
+| `(ctx) => { const X = <A>; const Y = <B>; return <BODY>; }` | `cel.bind(X, <A>, cel.bind(Y, <B>, <BODY>))` |
+
+Later initializers MAY reference earlier names (matches JS top-to-bottom `const` scoping).
+
+### `for-of` / `for-in` macro lift
+
+The lift only fires when the block shape matches the constraints in [`10-subset.md` § Loop macro lift](./10-subset.md#loop-macro-lift). Inside the predicate, the loop variable is in scope (added to `boundIdentifiers` during emit).
+
+| TS | CEL |
+|---|---|
+| `for (const X of <ITER>) { if (<COND>) return true; } return false;` | `<ITER>.exists(X, <COND>)` |
+| `for (const X of <ITER>) { if (<COND>) return false; } return true;` | `<ITER>.all(X, !<COND>)` |
+| Same with `<COND>` of form `!<P>`, lift unwraps | `<ITER>.all(X, <P>)` |
+| `for (const K in <MAP>) { … }` (when `<MAP>` is not array-typed) | Same patterns; CEL macros on maps iterate keys natively |
+| `for (const K in <ARR>)` where `<ARR>` is `Array<T>` / `ReadonlyArray<T>` / tuple | **reject** with `DISALLOWED_SYNTAX` (P1 — JS gives index strings, CEL would give values) |
+
+When leading `const` declarations precede the loop, they wrap the lifted expression: `cel.bind(NAME, INIT, <ITER>.exists(X, <COND>))`. Names declared in the block ARE visible inside `<COND>`.
+
+### Switch lift — literal discriminator
+
+| TS | CEL |
+|---|---|
+| `switch (<D>) { case L1: return <E1>; case L2: return <E2>; default: return <ED>; }` | `<D> == <L1> ? <E1> : <D> == <L2> ? <E2> : <ED>` |
+
+Case labels MUST be literals per [`10-subset.md` § Switch lift](./10-subset.md#switch-lift). A `case -N:` (unary-minus on a numeric literal) is supported and emits `-<N>`.
+
+### Switch lift — `switch(true)` rule chain
+
+| TS | CEL |
+|---|---|
+| `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>` |
+
+In this mode case labels are arbitrary boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap.
+
+### `typeof` narrowing in equality context
+
+When `typeof X` appears as one operand of `===` / `!==` against a string-literal tag, the implementation MUST emit the type-aware CEL form. `typeof X` in any other position MUST emit `DISALLOWED_SYNTAX`.
+
+| TS | CEL |
+|---|---|
+| `typeof X === "string"` | `type(<X>) == string` |
+| `typeof X === "boolean"` | `type(<X>) == bool` |
+| `typeof X === "number"` | `(type(<X>) == int \|\| type(<X>) == double)` (CEL distinguishes int and double; JS does not) |
+| `typeof X !== "T"` | Same with `!=` instead of `==` (and the disjunction inverted for `"number"`) |
+| `"T" === typeof X` (reversed) | Identical to the non-reversed form |
+| `typeof X === "object"` / `"undefined"` / `"function"` / `"symbol"` / `"bigint"` | **reject** with `DISALLOWED_SYNTAX` (P4 — see [`10-subset.md` § Inherently rejected forms](./10-subset.md#inherently-rejected-forms)) |
+
+### `has()` lift for `'k' in obj`
+
+When the left side of `in` is a string literal AND the right side has the named property statically declared (NOT via an index signature, NOT on an inline object literal), the implementation MUST emit the `has()` lift instead of bare `in`.
+
+| TS | CEL |
+|---|---|
+| `'role' in ctx.user` where `Context.user` has a `role` property | `has(user.role)` |
+| `'role' in ctx.user` where `ctx.user` is `Record<string, T>` (index signature) | `"role" in user` (no lift — the property isn't statically declared) |
+| `'role' in obj` where `obj` is an inline object literal `{ role: … }` | `"role" in {…}` (no lift — the user wrote a literal membership check, not a field-presence check) |
+| `'role' in ctx.user` with no Context type (browser fallback) | `"role" in user` (no type info to drive the lift) |
+
+## 20.6 Type-only annotations (erasure)
+
+| TS | CEL |
+|---|---|
+| `X as T` | `<X>` |
+| `<T>X` (legacy assertion) | `<X>` |
+| `X satisfies T` | `<X>` |
+
+All other TS-only constructs (type alias declarations, interface declarations, generic type parameters on the entry-point `expr<Ctx>`) MUST be erased before emit — they appear in the source for the TypeScript checker but contribute nothing to the CEL output.
+
+## 20.7 Determinism contract
+
+For any zone S and any well-typed context value `v`:
+
+```
+TS-eval(S, v)  ≡  CEL-eval(compile(S), v)
+```
+
+…where `≡` is "produces the same value" per P1. The contract is *output-equivalence*, not *path-equivalence*:
+
+- CEL is free to evaluate argument lists in a different order than JS.
+- CEL may short-circuit at a different boundary than the TS source suggests, as long as the final value is unchanged.
+- `cel.bind` may evaluate an initializer eagerly that JS-`const` would not, as long as no observable effect depends on the timing. Since neither language has effects in this subset, this is safe.
+
+When the contract cannot be honored (the TS form has no equivalent CEL value), the implementation MUST reject at compile time per the relevant principle, not emit a "close enough" lowering.
+
+The contract is testable: see [`packages/compiler/src/compile.test.ts`](../packages/compiler/src/compile.test.ts) for the hand-written conformance pattern (every expected CEL string is derived from the spec, not captured from the compiler's current output — a failing test indicates a compiler bug, not a snapshot to regenerate).
+
+## Cross-references
+
+- [`10-subset.md`](./10-subset.md) for what is/isn't accepted in the first place.
+- [`30-authoring-surfaces.md`](./30-authoring-surfaces.md) for the diagnostic catalog that backs the "reject with …" entries above.
+- [`00-principles.md`](./00-principles.md) for the principle each P-marker references.
+- [`docs/supported-features.md`](../docs/supported-features.md) for user-facing examples of each lowering in context.

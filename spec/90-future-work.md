@@ -1,0 +1,302 @@
+# celscript spec § 90 — Future work
+
+This document lists items that are *direction-agreed but not yet normative*. Each entry has:
+
+- A description of the feature
+- The motivating use case
+- A sketch of how it would fit into the existing spec (which sections would change)
+- Open design questions blocking it
+- Whether shipping it is a minor or major version bump
+
+Implementations MAY anticipate any of these. Conformance is judged against the v0.1 surface; future-work entries are informational here and become normative when they ship.
+
+The tier implementation plans in [`docs/tier-1-implementation-plan.md`](../docs/tier-1-implementation-plan.md), [`tier-2-implementation-plan.md`](../docs/tier-2-implementation-plan.md), and [`tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md) carry their own follow-up sections; this document is the canonical spec-level view.
+
+---
+
+## 90.1 Sourcemap support
+
+### Goal
+
+Every error a CEL host raises against compiled output should be traceable back to a position in the user's TypeScript source. Today the compiler emits CEL strings with no positional metadata, so a runtime "no such field 'roel'" lands the host in the CEL source with no path back to the offending TypeScript.
+
+### Use cases
+
+| Where the mapping matters | Today | With sourcemaps |
+|---|---|---|
+| CEL runtime errors during policy evaluation in production | Host gets a CEL source position; the offending `.ts` is opaque | Host can surface a stack-trace-like pointer back into the `.ts` |
+| Diagnostics in tooling that compares CEL output to TS source (e.g. a "what's in this policy" inspector) | Hand alignment | Inverse mapping (CEL position → TS position) |
+| The decision-tree visualizer in [`apps/demo`](../apps/demo) | Re-walks the AST | Could highlight the contributing TS span when hovering a node |
+
+### Spec impact
+
+A new top-level key on `CompileResult`:
+
+```ts
+export interface CompileResult {
+  readonly zones: readonly CompiledZone[];
+  readonly diagnostics: readonly Diagnostic[];
+  // NEW
+  readonly sourceMap: SourceMap;
+}
+
+export interface SourceMap {
+  /** For each character offset in the compiled CEL string, the
+   *  corresponding offset range in the original TypeScript source. */
+  readonly celToTs: ReadonlyMap<number, SourceRange>;
+  /** Inverse — for each TS source range we lowered, the CEL substring
+   *  it produced. Useful for "show me the CEL for this expression"
+   *  hover affordances. */
+  readonly tsToCel: ReadonlyMap<SourceRange, { celStart: number; celEnd: number }>;
+}
+```
+
+Wire format follows the Source Map v3 spec where possible so existing tools can read it.
+
+### Open questions
+
+- Do we emit a single sourcemap covering all zones in a file, or one per zone? Per-zone is closer to the celscript model (each zone is independent) but multi-zone files would need to combine for IDE consumption.
+- For lifted forms (e.g. `for-of` → `.exists`), what's the "source position" of the synthesized macro callback? The whole loop block, the loop variable identifier, or none?
+- Lossy mapping in the const-bind chain — the `cel.bind` name's "position" is the `const NAME = …` declaration in the source. Is one source range per bind enough?
+
+### Version impact
+
+Minor — adds a field; existing implementations that don't yet emit sourcemaps just leave it empty.
+
+---
+
+## 90.2 User-defined utility functions
+
+### Goal
+
+Authors should be able to define small named helpers in a celscript zone (or in a shared module imported by one) and use them in expressions, *as long as the function body stays within the celscript expression subset.* This avoids forcing every shared predicate to be inlined.
+
+### Use cases
+
+```ts
+// in policy-helpers.ts
+import { celFn } from "@celscript/core";
+
+export const isAdminOrEditor = celFn(
+  (user: { role: string }) => user.role === "admin" || user.role === "editor"
+);
+
+// in policy.ts
+import { expr } from "@celscript/core";
+import { isAdminOrEditor } from "./policy-helpers";
+
+export default expr<Context>((ctx) =>
+  isAdminOrEditor(ctx.user) && ctx.req.method === "GET"
+);
+```
+
+### Constraints
+
+To preserve P1 and P2, a user-defined helper MUST:
+
+| Constraint | Rationale |
+|---|---|
+| Be wrapped in a marker (e.g. `celFn`) so the compiler recognizes it as an expression-level helper, not a runtime function. | Without a marker, every external function call would have to be analyzed; with a marker, the boundary is explicit. |
+| Have a single arrow expression body (or a block matching one of the [body shapes](./10-subset.md#body-shapes)). | Same expression-subset constraints as a zone body. |
+| Take primitive / list / map / record parameters only. | Function-typed parameters can't be lowered (no first-class functions in CEL). |
+| Return a value typed by the celscript subset (no `void`, no class instances, no Promises). | Return type must lower. |
+| Not invoke `eval`, `Function`, or any non-helper external function. | All transitively-called functions must themselves be `celFn` helpers. |
+
+The compiler enforces these as compile-time errors when it inlines a helper.
+
+### Lowering strategy
+
+Helpers MUST be *inlined* into the calling zone at compile time. The compiler:
+
+1. Resolves the helper's module via TypeScript's module resolution.
+2. Compiles the helper's body as a celscript sub-expression, with the helper's parameters in scope.
+3. Replaces the call site `isAdminOrEditor(ctx.user)` with the helper's body expression, substituting parameters for arguments.
+4. Wraps with `cel.bind` if any argument is a non-trivial expression that would be evaluated multiple times by the inlined body.
+
+Alternative: lower to a CEL named expression registered with the host environment. This would require P2 widening to allow custom function registration, and is therefore explicitly rejected — inlining keeps the capability envelope clean.
+
+### Spec impact
+
+- New section in [`10-subset.md`](./10-subset.md): `celFn` markers and the helper-import path.
+- New section in [`20-lowering.md`](./20-lowering.md): inline-and-bind lowering rule.
+- New diagnostic codes:
+  - `CEL011 NON_CELFN_HELPER` — a function call to an external function that isn't a `celFn`-marked helper.
+  - `CEL012 HELPER_BODY_INVALID` — a helper whose body uses forms outside the celscript subset (reports the inner-most violation).
+  - `CEL013 HELPER_PARAMETER_INVALID` — a helper with disallowed parameter shapes (rest, default, destructured, function-typed).
+- ESLint plugin: a rule to lint helper modules independently (since they're "celscript sub-expressions" not zones, they don't naturally fall under the current `valid-cel-expression` rule).
+
+### Open questions
+
+- **Module boundary handling.** If the helper is in a different package, do we follow npm dependencies? Best-case: only helpers in the same workspace, identified by their `celFn` marker, are eligible. External packages would need to opt in.
+- **Caching.** Repeated calls to the same helper with different arguments produce the same inlined body N times. CEL doesn't dedupe at parse time. A future optimization could lift the inlined body once via `cel.bind`, but only when there are zero references to the bound name elsewhere.
+- **Recursion.** Direct recursion is rejected. Mutual recursion is rejected. See [§ 90.3](#903-tail-call-recursion-iteration-fold) for the next-tier story.
+
+### Version impact
+
+Minor — purely additive. Existing zones continue to work.
+
+---
+
+## 90.3 Tail-call recursion → iteration fold
+
+### Goal
+
+A small set of recursive helpers can be transformed into CEL iteration (`.exists` / `.all` / `.filter` / `.map` / explicit `cel.bind` chain) by the compiler. This makes "recursive predicate" code natural to write in TypeScript without forcing authors into the imperative loop shapes of [§ 10.5](./10-subset.md#105-tier-3-lifts-semantic-rewrites).
+
+### Use cases
+
+```ts
+import { celFn } from "@celscript/core";
+
+// A flatten-and-find helper expressed recursively
+export const anyNodeMatching = celFn(
+  (nodes: readonly Node[], predicate: (n: Node) => boolean): boolean => {
+    if (nodes.length === 0) return false;
+    const [head, ...tail] = nodes;
+    if (predicate(head)) return true;
+    return anyNodeMatching(tail, predicate);
+  }
+);
+```
+
+The intent here is clearly "is there any node satisfying the predicate?" — equivalent to `nodes.some(predicate)`. The compiler should recognize the tail-recursive shape and lower to `nodes.exists(n, predicate(n))`.
+
+### Restricted to tail-call shapes
+
+Only the *tail-call-on-a-shrinking-list* shape is supported in v0.2:
+
+| Pattern recognized | Lowers to |
+|---|---|
+| `if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P(h)) return EARLY; return F(t, …);` where `EARLY` and `BASE` are opposite bool literals | `xs.exists(h, P(h))` or `xs.all(h, !P(h))` depending on which bool fires early |
+| `if (xs.length === 0) return ACC; const [h, ...t] = xs; return F(t, REDUCE(ACC, h));` | (deferred — needs CEL `reduce` semantics; no portable primitive in v0.2) |
+
+Anything else (multiple recursion calls, recursion on subtree structure, ackermann-like patterns) is rejected — TypeScript-level mutual recursion or tree recursion has no CEL form.
+
+### Spec impact
+
+- Inherits the `celFn` machinery from § 90.2.
+- New section in [`20-lowering.md`](./20-lowering.md): tail-call recognition rules.
+- New diagnostic codes:
+  - `CEL020 RECURSION_NOT_TAIL_CALL` — a `celFn` helper that recurses but not in tail position.
+  - `CEL021 RECURSION_SHAPE_UNSUPPORTED` — a `celFn` helper with a recursion shape the compiler can't fold to iteration.
+
+### Open questions
+
+- Destructuring (`const [h, ...t] = xs`) is currently rejected by [§ 10.7](./10-subset.md#107-identifiers-and-bindings). The tail-call pattern shown above requires it. Either:
+  - We carve out an exception for "destructuring inside a `celFn` whose tail-call shape is being lifted," or
+  - The shape requires explicit `.length`, `.slice(1)`, `.[0]` — uglier but consistent with the rest of the subset.
+- Mutual recursion between two `celFn`s — defer indefinitely; the analysis cost vs. value isn't favorable for policy code.
+
+### Version impact
+
+Minor.
+
+---
+
+## 90.4 Numeric `int` / `double` discipline
+
+### Goal
+
+CEL distinguishes `int` and `double`; TypeScript doesn't. Today the compiler is permissive (uses `double` everywhere by default and accepts JS-numeric operations without inserting casts at the seam). This is correct for value equivalence in the common cases but can hide P1-divergent edge cases — `1 / 2` is `0.5` in TS and `int(1) / int(2)` is `0` in CEL.
+
+### Two paths forward
+
+| Path | Pros | Cons |
+|---|---|---|
+| **Default to `double` everywhere.** Insert `double(x)` at the seam where an operand is statically `int`-typed. | Matches TS's "all numbers are floats" mental model. Authors writing typical policy code don't think about int. | Loses CEL's integer arithmetic mode entirely; subtle precision differences on large integers. |
+| **Require explicit `int(x)` / `double(x)` at seams.** Emit `CEL014 NUMERIC_TYPE_AMBIGUOUS` when an operator has one `int`-typed and one `double`-typed operand. | Matches CEL's actual semantics. Catches the `1 / 2` class of bugs at compile time. | Heavier syntactic load on authors; many JS-feeling expressions become harder to write. |
+
+The current implementation is the first path implicitly (no int/double distinction at the emitter). The design question is whether to lock that in or move to the explicit path.
+
+### Spec impact (whichever path is chosen)
+
+- New section in [`20-lowering.md`](./20-lowering.md) documenting how each arithmetic operator handles mixed-type operands.
+- Possibly new diagnostic `CEL014`.
+- Potentially affects `Number(x)` → `double(x)` mapping; the explicit-path would route a numeric-string `Number(x)` to `int(x)` when context narrows it.
+
+### Open questions
+
+- Should the choice be per-zone (via a comment directive)? Per-project (via a config file)? Spec-wide?
+- How do we handle `BigInt` literals? Currently rejected; the explicit path could lift them to `int(N)` for `N ∈ [-2^63, 2^63)`.
+
+### Version impact
+
+If the implementation matches the "default to double" path, minor (spec documents existing behavior). If we move to the explicit path, major (existing snippets may need int casts inserted).
+
+---
+
+## 90.5 `Timestamp` / `Duration` / `Bytes` branded types
+
+### Goal
+
+Real-world policy code is time-aware. Today celscript has no story for CEL's `timestamp` / `duration` / `bytes` value families.
+
+### Sketch
+
+Add three branded types to `@celscript/core`:
+
+```ts
+declare const __timestampBrand: unique symbol;
+declare const __durationBrand: unique symbol;
+declare const __bytesBrand: unique symbol;
+
+export type Timestamp = string & { readonly [__timestampBrand]: "Timestamp" };
+export type Duration = string & { readonly [__durationBrand]: "Duration" };
+export type Bytes = string & { readonly [__bytesBrand]: "Bytes" };
+
+export function timestamp(iso: string): Timestamp;
+export function duration(d: string): Duration;
+export function bytes(b: string): Bytes;
+```
+
+A snippet uses them as:
+
+```ts
+import { expr, timestamp, duration } from "@celscript/core";
+
+export type Context = { event: { at: Timestamp } };
+
+export default expr<Context>((ctx) =>
+  ctx.event.at >= timestamp("2026-01-01T00:00:00Z") &&
+  ctx.event.at <= timestamp("2026-12-31T23:59:59Z")
+);
+```
+
+→ `event.at >= timestamp("2026-01-01T00:00:00Z") && event.at <= timestamp("2026-12-31T23:59:59Z")`
+
+### Spec impact
+
+- New section in [`10-subset.md`](./10-subset.md): branded-type literals as accepted forms.
+- New entries in [`20-lowering.md`](./20-lowering.md): the three constructors map to their CEL casts.
+- New supported operations: timestamp/duration arithmetic, `getFullYear`/etc.-style accessors that CEL exposes on timestamps.
+- The Context type author imports the branded types from `@celscript/core` for fields they want to be time-typed.
+
+### Open questions
+
+- Do we expose CEL's full timestamp accessor library (`.getDate()`, `.getFullYear()`, …)? Probably yes — they're portable across runtimes via the CEL spec core.
+- Conversions: `Date` ↔ `Timestamp`. JS `Date` has no celscript form; converting requires `.toISOString()` at the host boundary. The branded type avoids the in-zone `Date` problem entirely.
+
+### Version impact
+
+Minor (purely additive).
+
+---
+
+## 90.6 Other tracked items
+
+These are smaller and don't warrant their own section.
+
+| Item | Status |
+|---|---|
+| **`.indexOf(x) !== -1 → .includes(x)` ESLint autofix** | Deferred Tier 2 follow-up — needs `parserServices` integration so the rule can ask the TypeChecker whether the receiver is a string or array. |
+| **`**` exponentiation** | Deferred Tier 1 follow-up — would lower to `math.pow(x, y)` when the math extension supports it. cel-go does; cel-cpp is less consistent. Reject for now (P2). |
+| **Comma operator** | Falls through to the generic "operator not supported" message today. A targeted message saying "use `const` to sequence values" would be UX polish; no semantic change. |
+| **In-browser sourcemaps via the playground** | Once § 90.1 lands, the demo's CEL output pane should highlight the source range when hovering compiled CEL. |
+| **Beef up the `for-of → .exists` demo template** | The current snippet has a one-clause predicate that doesn't really sell the macro lift; a multi-clause predicate would show real branching inside the violet quantifier scope. Tracked in [`docs/tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md#after-tier-3--known-follow-ups). |
+| **Native CEL `optionals` extension** | Optional emission mode: when the host enables `optionals`, the compiler could emit `a.?b` / `a.?b.orValue(d)` instead of the `cel.bind`-based lowering. Shorter output; needs a per-emit "enabled extensions" flag. Out of scope for v0.1 because the bindings-based form is the portable default. |
+
+## Cross-references
+
+- [`docs/tier-1-implementation-plan.md`](../docs/tier-1-implementation-plan.md), [`tier-2-implementation-plan.md`](../docs/tier-2-implementation-plan.md), [`tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md) — the prose-form follow-up lists this document subsumes for spec-level items.
+- [`docs/ecma262-coverage.md` § Open follow-ups](../docs/ecma262-coverage.md#open-follow-ups) — the ECMA-262-aligned forms still under consideration.
+- [`00-principles.md`](./00-principles.md) — every future-work item is also tested against the five principles before promotion.

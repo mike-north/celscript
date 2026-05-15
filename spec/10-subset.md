@@ -1,0 +1,235 @@
+# celscript spec § 10 — Properties of the subset
+
+This document defines, normatively, which TypeScript forms a conforming implementation MUST accept and which it MUST reject. It is the answer to "is *this* TypeScript a valid celscript snippet?"
+
+The lowering each accepted form produces is specified separately in [`20-lowering.md`](./20-lowering.md). The principles each decision traces to are in [`00-principles.md`](./00-principles.md). The ECMA-262-aligned cross-reference table lives in [`docs/ecma262-coverage.md`](../docs/ecma262-coverage.md).
+
+## Entry-point shape
+
+Every conforming snippet MUST be a single TypeScript module with:
+
+1. An `import { expr } from "@celscript/core";` statement.
+2. A `Context` type — either an `export type Context = {…}` declaration or an inline parameter type — describing the data the expression evaluates against.
+3. A default export of the form `export default expr<Context>((ctx) => BODY);` where `BODY` is either a concise-arrow expression or a block-bodied arrow whose shape matches one of the [body shapes](#body-shapes) below.
+
+The default-export shape is the **only** entry point the implementation MUST recognize. A snippet whose default export is not an `expr(...)` call MUST emit `CEL008 INVALID_ZONE_SHAPE`.
+
+```ts
+import { expr } from "@celscript/core";
+
+export type Context = { user: { role: string } };
+
+export default expr<Context>((ctx) => ctx.user.role === "admin");
+```
+
+### Body shapes
+
+A body MAY be one of these shapes (all are equally normative):
+
+| Shape | Example |
+|---|---|
+| Concise arrow expression | `(ctx) => ctx.user.role === "admin"` |
+| Block ending in `return EXPR;` | `(ctx) => { return ctx.user.role === "admin"; }` |
+| Block with leading const decls + trailing return | `(ctx) => { const isAdmin = ctx.user.role === "admin"; return isAdmin; }` |
+| Block with leading const decls + trailing `switch` whose every case `return`s | `(ctx) => { switch (ctx.role) { case "admin": return true; default: return false; } }` |
+| Block with leading const decls + `for-of`/`for-in` loop + trailing `return BOOL;` | see [Loop macro lift](#loop-macro-lift) |
+
+Any other block shape MUST emit `CEL008 INVALID_ZONE_SHAPE`. Specifically, the implementation MUST NOT accept:
+
+- A block with no `return` statement.
+- A block with multiple `return` statements outside the recognized macro-lift shapes.
+- A block containing statements other than `const`-decls, a recognized loop, a `switch`, or the trailing return.
+- A `return;` without an expression (P1: every snippet must evaluate to a value).
+
+## Supported forms
+
+A conforming implementation MUST accept every form in this section. Each row links to its lowering in [`20-lowering.md`](./20-lowering.md).
+
+### 10.1 Literals
+
+| Form | Status | Notes |
+|---|---|---|
+| Decimal numeric `42`, `3.14` | Supported | passes through |
+| Hex / octal / binary numeric `0xFF` / `0o17` / `0b101` | Supported | normalized to decimal at compile time |
+| Numeric separators `1_000_000` | Supported | underscores stripped |
+| Exponent `1e6`, `0.5e-2` | Supported | TS pre-normalizes to expanded decimal |
+| BigInt `1n` | **Inherently rejected** — P4 | CEL `int` is signed 64-bit, no arbitrary-precision; use `int("…")` |
+| String literal (single or double quoted) | Supported | re-emitted with double quotes |
+| Template literal without interpolation | Supported | emitted as a plain string literal |
+| Template literal with interpolation `` `head${x}tail` `` | Supported with limitation | every interpolation operand MUST be type-`string`/`number`/`boolean`/`null` or `any`/`unknown`. List or map operands MUST emit `CEL005 TEMPLATE_INTERPOLATION` (P5 + P1). |
+| Tagged template `` tag`…` `` | **Inherently rejected** — P4 | user-defined tag function at runtime has no CEL form |
+| Regex literal `/foo/g` | **Inherently rejected** — P4, emits `CEL006` | use `matches(s, "foo")` |
+| Boolean / null literals | Supported | identity passthrough |
+| Array literal `[…]` | Supported | spread elements supported (see § 10.3) |
+| Object literal `{…}` | Supported | keys quoted on emit; spread properties supported (see § 10.3) |
+
+### 10.2 Operators
+
+| Family | Supported forms | Rejected forms (and replacement) |
+|---|---|---|
+| Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
+| Comparison | `<`, `<=`, `>`, `>=` | — |
+| Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`) |
+| Logical | `&&`, `\|\|`, `!` | `??` and `?.` are accepted but as separate features — see § 10.5 |
+| Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in [array literal]` → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
+| Conditional | ternary `?:` | — |
+| Bitwise | `&`, `\|`, `^`, `<<`, `>>`, unary `~` | `>>>` → `DISALLOWED_SYNTAX` (CEL `bitShiftRight` is signed) |
+| Unary | `!`, unary `+`, unary `-`, `~` | `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
+| Comma `a, b` | **Inherently rejected** — sequencing implies side effects; use a `const` declaration to sequence intermediate values |
+
+### 10.3 Member access and structures
+
+| Form | Status | Notes |
+|---|---|---|
+| Property access `obj.field` | Supported | passes through |
+| Element access `obj[i]` | Supported | passes through |
+| `.length` on string / array | Supported | rewrites to `size(x)` |
+| `Object.keys(m).length` | Supported (P3 pattern lift) | rewrites to `size(m)` |
+| `Object.keys(m).{some,every,filter,map,includes}(…)` | Supported (P3 pattern lift) | rewrites to `m.{exists,all,filter,map}(k, …)` or `k in m` |
+| `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
+| `Object.values`, `Object.entries`, `Object.assign`, `Object.hasOwn`, `Object.fromEntries`, … | **Rejected** | no faithful CEL primitive; `Object.assign` redirects to spread |
+| Array spread `[…, ...arr, …]` | Supported | literal-of-literal spread is statically flattened; variable spread emits `+`-concatenation |
+| Object spread `{ …, ...obj, … }` | Supported | same flattening; variable spread emits map `+`-merge |
+| Spread in call args `f(...args)` | **Rejected** — no variadic call form in CEL |
+
+### 10.4 Method calls
+
+| Receiver | Supported methods |
+|---|---|
+| String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (Tier 2 type-aware dispatch) |
+| Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat`, `Array.isArray` (namespaced) |
+| `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` |
+| Type-cast constructors | `String(x)`, `Number(x)`, `Boolean(x)` |
+| Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@celscript/core/builtins`) |
+
+| Receiver-method combination | Why rejected |
+|---|---|
+| Array `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
+| String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
+| String `.slice(-n)` (literal negative index) | `CEL001 DISALLOWED_SYNTAX` — CEL `substring` requires non-negative indices |
+| `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
+
+### 10.5 Tier 3 lifts (semantic rewrites)
+
+| Form | Status |
+|---|---|
+| Optional chaining `a?.b`, `a?.[i]`, chains | Supported (P3 + P5) |
+| Nullish coalescing `a ?? d` | Supported |
+| Optional chain + `??` seam (`a?.b ?? d`) | Supported (fused — see [`20-lowering.md`](./20-lowering.md)) |
+| Optional call `a?.()` | **Rejected** — celscript does not allow arbitrary calls; no shape to short-circuit |
+| `((p1, p2, …) => body)(a1, a2, …)` (IIFE) | Supported with limitations (no rest params, no defaults, no destructuring) |
+| `for (const X of/in iter) { if (cond) return <bool>; } return <opposite>;` | Supported with limitations — see [Loop macro lift](#loop-macro-lift) |
+| `switch (DISCR) { case <lit>: return <expr>; …; default: return …; }` | Supported with limitations — see [Switch lift](#switch-lift) |
+| `switch (true) { case <bool-expr>: return <expr>; …; default: return …; }` | Supported with limitations — same shape, predicate labels instead of literals |
+| `typeof x === "T"` / `"T" === typeof x` | Supported for `T ∈ {string, boolean, number}`; rejected for `T ∈ {object, undefined, function, symbol, bigint}` with redirect |
+
+### 10.6 Type-only annotations
+
+| Form | Status |
+|---|---|
+| Type annotations `x: T`, parameter types, return types | Supported — erased at emit |
+| `x as T`, legacy `<T>x` | Supported — erased |
+| `x satisfies T` | Supported — erased |
+| `x!` (non-null assertion) | **Inherently rejected** — P4 (see [`00-principles.md`](./00-principles.md#p4--conceptual-identity-preservation)) |
+| Generic type parameters (e.g. `expr<Ctx>`) | Supported — erased; ctx type drives narrowing |
+| `enum`, `namespace`, decorators | **Inherently rejected** — runtime objects with no CEL form |
+
+### 10.7 Identifiers and bindings
+
+A conforming implementation MUST resolve identifier references in this order:
+
+1. The bound context parameter (the arrow's first parameter). The implementation MUST strip the parameter name from emitted CEL — `ctx.user.role` becomes `user.role`.
+2. A macro-bound name (the parameter of `.some/.every/.filter/.map(<param> => …)` or a `for-of`/`for-in` loop variable). MUST emit the name unchanged.
+3. A `const`-declared name in the surrounding block body or in a containing IIFE. MUST emit the name unchanged.
+4. A whitelisted builtin: `size`, `matches`, `startsWith`, `endsWith`, `contains`, `int`, `double`, `uint`.
+
+Any other identifier reference MUST emit `CEL007 UNBOUND_IDENTIFIER`.
+
+## Out-of-shape limitations
+
+The forms in this section are *part of* the supported subset but have shape constraints. Violating the constraint is a compile error, not a P4 rejection.
+
+### Loop macro lift
+
+A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exists` / `.all`:
+
+| Constraint | Required |
+|---|---|
+| Loop variable | Declared with `const` (not `let`, not `var`), a single identifier (not destructured). |
+| Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`. |
+| If branch | No `else`. Body is exactly `return <bool>;` (a `{ return <bool>; }` block is equivalent). |
+| Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
+| Bool-literal opposition | The if-return and the trailing return MUST be opposite booleans (one `true`, one `false`). |
+| `for-in` over an array (Tier 2 P1 guard) | When the TypeChecker can prove the iterable is `Array<T>` / `ReadonlyArray<T>` / tuple, the lift MUST reject with `DISALLOWED_SYNTAX` and redirect to `for-of`. |
+| `for await (… of …)` | **Inherently rejected** — CEL has no asynchrony. |
+
+Anything else emits `DISALLOWED_SYNTAX` with a message pointing at the `.some()` / `.every()` callback form.
+
+### Switch lift
+
+A `switch` statement MUST satisfy ALL of the following:
+
+| Constraint | Required |
+|---|---|
+| Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary boolean expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
+| Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
+| Default clause | Required. The chain of ternaries needs a terminal fallback. |
+| Multiple defaults | Forbidden. |
+| Fallthrough | Forbidden by the "every case must return" constraint — there is no path through one case into the next. |
+| Statements other than the single `return` per case | Forbidden. |
+
+### IIFE lift
+
+An IIFE `((p1, p2, …) => body)(a1, a2, …)` MUST satisfy:
+
+| Constraint | Required |
+|---|---|
+| Param ↔ arg arity | Equal counts. Mismatch emits `DISALLOWED_SYNTAX`. |
+| Parameters | Plain identifiers. Rest parameters (`...args`) emit `DISALLOWED_SYNTAX`. Default values emit `DISALLOWED_SYNTAX`. Destructured parameters emit `DISALLOWED_SYNTAX`. |
+| Body | Concise arrow expression, OR a block whose shape matches one of the [body shapes](#body-shapes) above (the block may itself contain a const-decl chain, a macro-lift loop, a switch, etc.). |
+
+### Optional chain seam
+
+When `??` directly wraps an outermost optional chain (`a?.b ?? d`), the implementation MUST emit the fused single-bind form per [`20-lowering.md`](./20-lowering.md#optional-chain-seam-fusion). Other compositions (e.g. `(a?.b + "x") ?? d`) MUST use the default two-bind lowering — the LHS of `??` is not the outermost chain.
+
+## Inherently rejected forms
+
+Forms whose defining property can't survive CEL. Each is rejected with a specific diagnostic that names the surviving alternative.
+
+| TypeScript form | Diagnostic | Surviving form |
+|---|---|---|
+| `let`, `var` | `DISALLOWED_SYNTAX` | `const` |
+| `==`, `!=` | `LOOSE_EQUALITY` (`CEL002`) | `===`, `!==` |
+| `x!` (non-null assertion) | `DISALLOWED_SYNTAX` | `a?.b ?? fallback` or `a == null ? fallback : a.b` |
+| `'k' in [array literal]` | `IN_OVER_ARRAY` (`CEL009`) | `arr.includes(k)` |
+| `Object.assign(…)` (any form) | `DISALLOWED_SYNTAX` | Object spread `{ ...a, ...b }`. ESLint plugin provides an autofix. |
+| Regex literal `/foo/` | `REGEX_LITERAL` (`CEL006`) | `matches(s, "foo")` |
+| `typeof x === "object"` | `DISALLOWED_SYNTAX` | Test against the value directly |
+| `typeof x === "undefined"` | `DISALLOWED_SYNTAX` | `x == null` |
+| `typeof x === "function"` / `"symbol"` / `"bigint"` | `DISALLOWED_SYNTAX` | (no replacement — values don't exist in CEL) |
+| `typeof x` bare (no equality context) | `DISALLOWED_SYNTAX` | Compare against a value directly |
+| `instanceof` | `DISALLOWED_SYNTAX` | Direct value comparison or `type(x) == TYPE_CEL` via the `typeof` lift |
+| `delete x.y`, `void x` | `DISALLOWED_SYNTAX` | (no replacement — mutation/side-effect-discard has no CEL form) |
+| `new X()` | `DISALLOWED_SYNTAX` | (no replacement — restructure as data) |
+| `++`, `--`, compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&&=`, `\|\|=`, `??=`), `=` | `DISALLOWED_SYNTAX` | Restructure to use the value |
+| `**` exponentiation | `DISALLOWED_SYNTAX` | (no portable `math.pow` — open) |
+| `>>>` (unsigned right shift) | `DISALLOWED_SYNTAX` | `int(uint(x) >> n)` |
+| Tagged template literal | `DISALLOWED_SYNTAX` | Inline the tag's effect |
+| `class`, `function`, `function*`, `async`/`await`, `yield` | `DISALLOWED_SYNTAX` | (no replacement) |
+| `try`/`catch`/`throw`/`finally` | `DISALLOWED_SYNTAX` | (no replacement — CEL has no exception model) |
+| Destructuring `const {a, b} = obj`, `const [a, b] = arr` | `DISALLOWED_SYNTAX` | Multiple `const` declarations |
+| Multiple decls per `const` (`const a = 1, b = 2;`) | `DISALLOWED_SYNTAX` | Split into separate statements |
+| `if` / `while` / `do-while` / standalone `for(;;)` / labeled / `break` / `continue` / `with` | `DISALLOWED_SYNTAX` | Ternaries, macros, or the constrained loop/switch lift forms |
+| Dynamic `import(…)`, `import.meta`, `new.target` | `DISALLOWED_SYNTAX` | (no replacement — host-time concerns) |
+| Spread in call args `f(...args)` | `DISALLOWED_SYNTAX` | List/object literal with explicit elements |
+| `Date`, `Map`, `Set`, `WeakMap`, `WeakSet`, `Promise`, `Proxy`, `Reflect`, `Symbol` constructors and methods | `DISALLOWED_SYNTAX` / `NON_WHITELISTED_CALL` | (no replacement in v0.1) |
+| `JSON.parse`, `JSON.stringify`, `parseInt`, `parseFloat`, `isFinite`, `isNaN`, `eval`, `Function` constructor, `console.*`, `globalThis` | `NON_WHITELISTED_CALL` | (no replacement — host concerns) |
+| `enum`, `namespace`, decorators (`@dec`) | TS parser rejects in module scope, or compiler emits `DISALLOWED_SYNTAX` at use site | Unioned string literal types + typed context field; functions in your harness |
+
+## Cross-references
+
+- [`docs/ecma262-coverage.md`](../docs/ecma262-coverage.md) for the section-by-section ECMA-262 audit table.
+- [`docs/supported-features.md`](../docs/supported-features.md) for the user-facing examples.
+- [`20-lowering.md`](./20-lowering.md) for what each supported form lowers to.
+- [`30-authoring-surfaces.md`](./30-authoring-surfaces.md) for the diagnostic catalog.
+- [`90-future-work.md`](./90-future-work.md) for forms agreed to be added but not yet normative.

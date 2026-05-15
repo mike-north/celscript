@@ -63,7 +63,7 @@ policy.cel;                  // compiled CEL string (populated at build time)
 
 ## Language coverage
 
-The full feature catalog (with the CEL each form lowers to) lives in [`docs/supported-features.md`](./docs/supported-features.md). For an ECMA-262-aligned analysis — every JS form against the celscript subset — see [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md). Rationale: [`docs/principles.md`](./docs/principles.md).
+The normative specification lives in [`spec/`](./spec) — start with [`spec/README.md`](./spec/README.md) for the reading guide and conformance statement. For day-to-day reference and examples, the user-facing catalog is in [`docs/supported-features.md`](./docs/supported-features.md); the ECMA-262-aligned audit table is in [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md); the rationale prose is in [`docs/principles.md`](./docs/principles.md).
 
 The compiler ships in three tiers:
 
