@@ -56,7 +56,7 @@ When the reference implementation and this specification disagree, the specifica
 
 ## Status and versioning
 
-- **celscript spec v0.1** — current. Tier 1 (syntactic), Tier 2 (type-aware), and Tier 3 (semantic-rewrite) features all normative.
+- **celscript spec v0.1** — current. All forms in [`10-subset.md`](./10-subset.md) and their lowerings in [`20-lowering.md`](./20-lowering.md) are normative.
 - The "Future work" document [`90-future-work.md`](./90-future-work.md) lists items that are agreed-direction but not yet normative. Implementations MAY anticipate them; conformance is judged against the v0.1 surface.
 
 Backward-incompatible changes to any normative section bump the major version. New supported forms, new diagnostics, and new lowerings bump the minor version. Editorial changes to non-normative material (rationale, examples, cross-references) do not bump.

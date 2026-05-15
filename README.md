@@ -65,9 +65,11 @@ policy.cel;                  // compiled CEL string (populated at build time)
 
 The normative specification lives in [`spec/`](./spec) — start with [`spec/README.md`](./spec/README.md) for the reading guide and conformance statement. For day-to-day reference and examples, the user-facing catalog is in [`docs/supported-features.md`](./docs/supported-features.md); the ECMA-262-aligned audit table is in [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md); the rationale prose is in [`docs/principles.md`](./docs/principles.md).
 
-The compiler ships in three tiers:
+A celscript snippet is a single TypeScript expression compiled into CEL. The compiler accepts three broad families of source forms.
 
-**Tier 1 — syntactic.** No type checker needed. Each form maps directly from the TS AST to CEL.
+### Direct-mapping forms
+
+Pass straight through with at most a renamed call site or a normalized literal.
 
 | Category | Forms |
 | --- | --- |
@@ -82,7 +84,9 @@ The compiler ships in three tiers:
 | Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
 | Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
-**Tier 2 — type-aware.** Activated when the TypeChecker can resolve operand types (full power in Node and the TS server / ESLint plugins; degrades gracefully in the in-browser demo).
+### Type-aware forms
+
+The compiler consults the TypeScript checker for operand types and disambiguates JS overloads or rejects what's statically nonsensical. Full power in Node and in the TypeScript server / ESLint plugins; degrades gracefully in the in-browser playground.
 
 | Feature | Behavior |
 | --- | --- |
@@ -93,7 +97,9 @@ The compiler ships in three tiers:
 | Template-literal interpolation guard | `CEL005` when a list/map is interpolated into a template — `string(list)` errors in CEL |
 | `for-in` array guard | rejects `for-in` over typed `string[]` / `[A, B]` — JS gives index strings, CEL `.exists` gives values |
 
-**Tier 3 — semantic rewrites.** Recognize imperative-looking TS patterns and emit the equivalent CEL macro.
+### Pattern lifts
+
+Idiomatic TypeScript patterns the compiler recognizes and rewrites to a different CEL shape than a literal translation would produce.
 
 | Form | CEL output |
 | --- | --- |
@@ -106,7 +112,7 @@ The compiler ships in three tiers:
 | `typeof x === "T"` (`"string"`, `"boolean"`, `"number"`) | `type(x) == <celtype>` (with int/double disjunction for `"number"`) |
 | `Object.keys(m).{length,some,every,filter,map,includes}` | `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side rewrite to map macros |
 
-The replacement story for `x!` (non-null assertion, rejected because CEL has no `throw` to enforce the runtime claim) is `a?.b ?? fallback` — see Tier 3 above.
+The replacement story for `x!` (non-null assertion, rejected because CEL has no `throw` to enforce the runtime claim) is `a?.b ?? fallback`.
 
 ## Selected rejections (with the conceptually-identical replacement)
 
@@ -171,10 +177,13 @@ pnpm --filter demo dev # start Next.js demo on :3000
 
 ## Status
 
-All three language tiers ship. Active follow-ups (see [`docs/tier-3-implementation-plan.md`](./docs/tier-3-implementation-plan.md#after-tier-3--known-follow-ups) and [`docs/ecma262-coverage.md`](./docs/ecma262-coverage.md#open-follow-ups)):
+Pre-release. Every feature listed above is in the v0.1 normative surface — see [`spec/`](./spec). Active follow-ups (see [`spec/90-future-work.md`](./spec/90-future-work.md) for the canonical list):
 
-- **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix (deferred Tier 2 follow-up — needs `parserServices` integration).
+- **Sourcemap support** — currently the compiler emits CEL strings with no positional metadata back into the TypeScript source.
+- **User-defined utility functions** (`celFn` markers, inlined into the calling zone at compile time).
+- **Restricted tail-call recursion** that folds to CEL iteration.
+- **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix.
 - **Numeric `int` / `double` discipline** at the seam between integer- and float-typed operands — open design question.
-- **Bytes / timestamps / durations** — out of scope for v0; future branded types in `@celscript/core` would lower to `bytes(x)` / `timestamp(x)` / `duration(x)` casts.
+- **Bytes / timestamps / durations** as branded types in `@celscript/core` lowering to the corresponding CEL casts.
 
-Pre-release (v0.0.0). Issues, design questions, and feature requests welcome.
+Issues, design questions, and feature requests welcome.

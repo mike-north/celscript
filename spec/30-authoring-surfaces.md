@@ -101,7 +101,7 @@ Future autofixes are tracked in [`90-future-work.md`](./90-future-work.md) (nota
 
 ## Type-checker integration
 
-celscript's Tier 2 features rely on the TypeScript checker for type information about operands. The implementation MUST handle the *availability* of type info gracefully — features that require types degrade to their syntactic forms when types aren't available, never to a wrong-value lowering.
+celscript's type-aware features — those that use the TypeChecker to disambiguate (e.g. `.includes()` string-vs-array dispatch) or to reject what's statically nonsensical (`CEL010 STATIC_TYPE_MISMATCH`) — rely on the TypeScript checker for operand-type information. The implementation MUST handle the *availability* of type info gracefully: features that require types degrade to their syntactic forms when types aren't available, never to a wrong-value lowering.
 
 ### Type-info availability matrix
 

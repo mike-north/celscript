@@ -49,7 +49,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
 | `X ? Y : Z` | `<X> ? <Y> : <Z>` | P1 |
-| `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (Tier 2 lift, P5) | P5 |
+| `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
 | Unary `+X`, `-X` | `+<X>`, `-<X>` | P1 |
 | `X & Y` | `math.bitAnd(<X>, <Y>)` | P2 |
@@ -85,7 +85,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `ARR.every(X => <P>)` | `<ARR>.all(X, <P>)` |
 | `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)` |
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
-| `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (Tier 2 dispatch, P5) |
+| `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
 | `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
 | `ARR.concat(X, Y, …)` | `<ARR> + <X> + <Y> + …` |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
@@ -117,7 +117,7 @@ The strings extension on every reference CEL runtime exposes these names. Identi
 | `Boolean(X)` | `bool(<X>)` | |
 | `int(X)`, `double(X)`, `uint(X)` (whitelisted) | identical | explicit CEL casts |
 
-## 20.5 Tier 3 lifts (semantic rewrites)
+## 20.5 Pattern lifts
 
 ### Optional chaining
 

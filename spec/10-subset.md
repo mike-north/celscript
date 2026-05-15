@@ -96,7 +96,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Receiver | Supported methods |
 |---|---|
-| String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (Tier 2 type-aware dispatch) |
+| String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers) |
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat`, `Array.isArray` (namespaced) |
 | `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` |
 | Type-cast constructors | `String(x)`, `Number(x)`, `Boolean(x)` |
@@ -109,7 +109,9 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.slice(-n)` (literal negative index) | `CEL001 DISALLOWED_SYNTAX` — CEL `substring` requires non-negative indices |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 
-### 10.5 Tier 3 lifts (semantic rewrites)
+### 10.5 Pattern lifts
+
+Forms where the implementation MUST detect an idiomatic TypeScript pattern and lower it to a different CEL shape than a literal translation would produce. Each entry's lowering is in [`20-lowering.md`](./20-lowering.md).
 
 | Form | Status |
 |---|---|
@@ -160,7 +162,7 @@ A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exist
 | If branch | No `else`. Body is exactly `return <bool>;` (a `{ return <bool>; }` block is equivalent). |
 | Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
 | Bool-literal opposition | The if-return and the trailing return MUST be opposite booleans (one `true`, one `false`). |
-| `for-in` over an array (Tier 2 P1 guard) | When the TypeChecker can prove the iterable is `Array<T>` / `ReadonlyArray<T>` / tuple, the lift MUST reject with `DISALLOWED_SYNTAX` and redirect to `for-of`. |
+| `for-in` over an array (type-aware P1 guard) | When the TypeChecker can prove the iterable is `Array<T>` / `ReadonlyArray<T>` / tuple, the lift MUST reject with `DISALLOWED_SYNTAX` and redirect to `for-of`. |
 | `for await (… of …)` | **Inherently rejected** — CEL has no asynchrony. |
 
 Anything else emits `DISALLOWED_SYNTAX` with a message pointing at the `.some()` / `.every()` callback form.

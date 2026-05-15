@@ -10,7 +10,7 @@ This document lists items that are *direction-agreed but not yet normative*. Eac
 
 Implementations MAY anticipate any of these. Conformance is judged against the v0.1 surface; future-work entries are informational here and become normative when they ship.
 
-The tier implementation plans in [`docs/tier-1-implementation-plan.md`](../docs/tier-1-implementation-plan.md), [`tier-2-implementation-plan.md`](../docs/tier-2-implementation-plan.md), and [`tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md) carry their own follow-up sections; this document is the canonical spec-level view.
+This document is the canonical spec-level view of pending work. Some of the same items also appear in development-time tracking docs alongside the implementation source — those are working notes, not spec material; this file is authoritative.
 
 ---
 
@@ -129,7 +129,7 @@ Alternative: lower to a CEL named expression registered with the host environmen
 
 - **Module boundary handling.** If the helper is in a different package, do we follow npm dependencies? Best-case: only helpers in the same workspace, identified by their `celFn` marker, are eligible. External packages would need to opt in.
 - **Caching.** Repeated calls to the same helper with different arguments produce the same inlined body N times. CEL doesn't dedupe at parse time. A future optimization could lift the inlined body once via `cel.bind`, but only when there are zero references to the bound name elsewhere.
-- **Recursion.** Direct recursion is rejected. Mutual recursion is rejected. See [§ 90.3](#903-tail-call-recursion-iteration-fold) for the next-tier story.
+- **Recursion.** Direct recursion is rejected. Mutual recursion is rejected. See [§ 90.3](#903-tail-call-recursion-iteration-fold) for the planned successor story.
 
 ### Version impact
 
@@ -141,7 +141,7 @@ Minor — purely additive. Existing zones continue to work.
 
 ### Goal
 
-A small set of recursive helpers can be transformed into CEL iteration (`.exists` / `.all` / `.filter` / `.map` / explicit `cel.bind` chain) by the compiler. This makes "recursive predicate" code natural to write in TypeScript without forcing authors into the imperative loop shapes of [§ 10.5](./10-subset.md#105-tier-3-lifts-semantic-rewrites).
+A small set of recursive helpers can be transformed into CEL iteration (`.exists` / `.all` / `.filter` / `.map` / explicit `cel.bind` chain) by the compiler. This makes "recursive predicate" code natural to write in TypeScript without forcing authors into the imperative loop shapes of [§ 10.5](./10-subset.md#105-pattern-lifts).
 
 ### Use cases
 
@@ -288,15 +288,13 @@ These are smaller and don't warrant their own section.
 
 | Item | Status |
 |---|---|
-| **`.indexOf(x) !== -1 → .includes(x)` ESLint autofix** | Deferred Tier 2 follow-up — needs `parserServices` integration so the rule can ask the TypeChecker whether the receiver is a string or array. |
-| **`**` exponentiation** | Deferred Tier 1 follow-up — would lower to `math.pow(x, y)` when the math extension supports it. cel-go does; cel-cpp is less consistent. Reject for now (P2). |
+| **`.indexOf(x) !== -1 → .includes(x)` ESLint autofix** | Needs `parserServices` integration so the rule can ask the TypeChecker whether the receiver is a string or array before rewriting. |
+| **`**` exponentiation** | Would lower to `math.pow(x, y)` when the math extension supports it. cel-go does; cel-cpp is less consistent. Rejected for now (P2). |
 | **Comma operator** | Falls through to the generic "operator not supported" message today. A targeted message saying "use `const` to sequence values" would be UX polish; no semantic change. |
 | **In-browser sourcemaps via the playground** | Once § 90.1 lands, the demo's CEL output pane should highlight the source range when hovering compiled CEL. |
-| **Beef up the `for-of → .exists` demo template** | The current snippet has a one-clause predicate that doesn't really sell the macro lift; a multi-clause predicate would show real branching inside the violet quantifier scope. Tracked in [`docs/tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md#after-tier-3--known-follow-ups). |
 | **Native CEL `optionals` extension** | Optional emission mode: when the host enables `optionals`, the compiler could emit `a.?b` / `a.?b.orValue(d)` instead of the `cel.bind`-based lowering. Shorter output; needs a per-emit "enabled extensions" flag. Out of scope for v0.1 because the bindings-based form is the portable default. |
 
 ## Cross-references
 
-- [`docs/tier-1-implementation-plan.md`](../docs/tier-1-implementation-plan.md), [`tier-2-implementation-plan.md`](../docs/tier-2-implementation-plan.md), [`tier-3-implementation-plan.md`](../docs/tier-3-implementation-plan.md) — the prose-form follow-up lists this document subsumes for spec-level items.
 - [`docs/ecma262-coverage.md` § Open follow-ups](../docs/ecma262-coverage.md#open-follow-ups) — the ECMA-262-aligned forms still under consideration.
 - [`00-principles.md`](./00-principles.md) — every future-work item is also tested against the five principles before promotion.
