@@ -119,7 +119,8 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 | Nullish coalescing `a ?? d` | Supported |
 | Optional chain + `??` seam (`a?.b ?? d`) | Supported (fused — see [`20-lowering.md`](./20-lowering.md)) |
 | Optional call `a?.()` | **Rejected** — celscript does not allow arbitrary calls; no shape to short-circuit |
-| `((p1, p2, …) => body)(a1, a2, …)` (IIFE) | Supported with limitations (no rest params, no defaults, no destructuring) |
+| `((p1, p2, …) => body)(a1, a2, …)` (IIFE) | Supported with limitations (no rest params, no defaults; object/array destructuring is accepted on parameters per [§ Destructuring bindings](#destructuring-bindings)) |
+| Destructuring bindings (`const { a, b } = obj;`, `const [a, b] = arr;`) | Supported with limitations — see [Destructuring bindings](#destructuring-bindings) |
 | `for (const X of/in iter) { if (cond) return <bool>; } return <opposite>;` | Supported with limitations — see [Loop macro lift](#loop-macro-lift) |
 | `switch (DISCR) { case <lit>: return <expr>; …; default: return …; }` | Supported with limitations — see [Switch lift](#switch-lift) |
 | `switch (true) { case <bool-expr>: return <expr>; …; default: return …; }` | Supported with limitations — same shape, predicate labels instead of literals |
@@ -142,7 +143,7 @@ A conforming implementation MUST resolve identifier references in this order:
 
 1. The bound context parameter (the arrow's first parameter). The implementation MUST strip the parameter name from emitted CEL — `ctx.user.role` becomes `user.role`.
 2. A macro-bound name (the parameter of `.some/.every/.filter/.map(<param> => …)` or a `for-of`/`for-in` loop variable). MUST emit the name unchanged.
-3. A `const`-declared name in the surrounding block body or in a containing IIFE. MUST emit the name unchanged.
+3. A `const`-declared name in the surrounding block body or in a containing IIFE. This includes names introduced by destructuring patterns (`const { a, b } = obj;` brings `a` and `b` into the same scope as a flat declaration). MUST emit the name unchanged.
 4. A whitelisted builtin: `size`, `matches`, `startsWith`, `endsWith`, `contains`, `int`, `double`, `uint`.
 
 Any other identifier reference MUST emit `CEL007 UNBOUND_IDENTIFIER`.
@@ -157,7 +158,7 @@ A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exist
 
 | Constraint | Required |
 |---|---|
-| Loop variable | Declared with `const` (not `let`, not `var`), a single identifier (not destructured). |
+| Loop variable | Declared with `const` (not `let`, not `var`), a single identifier. Destructured loop variables emit `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) — destructure inside the loop body instead. |
 | Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`. |
 | If branch | No `else`. Body is exactly `return <bool>;` (a `{ return <bool>; }` block is equivalent). |
 | Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
@@ -187,12 +188,39 @@ An IIFE `((p1, p2, …) => body)(a1, a2, …)` MUST satisfy:
 | Constraint | Required |
 |---|---|
 | Param ↔ arg arity | Equal counts. Mismatch emits `DISALLOWED_SYNTAX`. |
-| Parameters | Plain identifiers. Rest parameters (`...args`) emit `DISALLOWED_SYNTAX`. Default values emit `DISALLOWED_SYNTAX`. Destructured parameters emit `DISALLOWED_SYNTAX`. |
+| Parameters | Plain identifiers OR object/array binding patterns whose sub-shapes are accepted by [Destructuring bindings](#destructuring-bindings). Rest parameters (`...args`) emit `DISALLOWED_SYNTAX`. Default values on the parameter itself emit `DISALLOWED_SYNTAX` (defaults *inside* a destructuring pattern are accepted). |
 | Body | Concise arrow expression, OR a block whose shape matches one of the [body shapes](#body-shapes) above (the block may itself contain a const-decl chain, a macro-lift loop, a switch, etc.). |
 
 ### Optional chain seam
 
 When `??` directly wraps an outermost optional chain (`a?.b ?? d`), the implementation MUST emit the fused single-bind form per [`20-lowering.md`](./20-lowering.md#optional-chain-seam-fusion). Other compositions (e.g. `(a?.b + "x") ?? d`) MUST use the default two-bind lowering — the LHS of `??` is not the outermost chain.
+
+### Destructuring bindings
+
+Destructuring is accepted in `const` declarations and IIFE parameters. The pattern is expanded at compile time into a sequence of `cel.bind` steps — one per bound name. The full lowering is normative in [`20-lowering.md` § 20.5 Destructuring bindings](./20-lowering.md#destructuring-bindings).
+
+Supported sub-shapes:
+
+| Form | Notes |
+|---|---|
+| `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). |
+| `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
+| `const { a = D } = OBJ;` | Default value — when `OBJ.a` is `null`, `D` is bound instead. |
+| `const [a, b] = ARR;` | Positional array pattern. |
+| `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). |
+| `const [a = D] = ARR;` | Default value with `size()`-guarded access — `D` fires when the slot is absent or null. |
+| `(({a, b}) => …)(OBJ)` | IIFE parameter destructuring — same expansion rules. |
+
+Rejected sub-shapes (each emits a targeted diagnostic):
+
+| Form | Diagnostic | Surviving form |
+|---|---|---|
+| `const { ...rest } = obj;` (object rest) | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) | List the fields explicitly |
+| `const [head, ...tail] = arr;` (array rest, outside the tail-call recursion lift) | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) | Access slots individually, or use the tail-call lift (see [`90-future-work.md § 90.3`](./90-future-work.md#903-tail-call-recursion--iteration-fold)) |
+| `const { a: { b } } = obj;` (nested) | `DESTRUCTURE_NESTED_UNSUPPORTED` (`CEL017`) | Two flat `const` declarations |
+| `const { [k]: v } = obj;` (computed key) | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) | `const v = obj[k];` |
+| Destructured parameter in `.some/.every/.filter/.map` callback | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the callback body |
+| Destructured loop variable in `for-of`/`for-in` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the loop body |
 
 ## Inherently rejected forms
 
@@ -219,7 +247,6 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 | Tagged template literal | `DISALLOWED_SYNTAX` | Inline the tag's effect |
 | `class`, `function`, `function*`, `async`/`await`, `yield` | `DISALLOWED_SYNTAX` | (no replacement) |
 | `try`/`catch`/`throw`/`finally` | `DISALLOWED_SYNTAX` | (no replacement — CEL has no exception model) |
-| Destructuring `const {a, b} = obj`, `const [a, b] = arr` | `DISALLOWED_SYNTAX` | Multiple `const` declarations |
 | Multiple decls per `const` (`const a = 1, b = 2;`) | `DISALLOWED_SYNTAX` | Split into separate statements |
 | `if` / `while` / `do-while` / standalone `for(;;)` / labeled / `break` / `continue` / `with` | `DISALLOWED_SYNTAX` | Ternaries, macros, or the constrained loop/switch lift forms |
 | Dynamic `import(…)`, `import.meta`, `new.target` | `DISALLOWED_SYNTAX` | (no replacement — host-time concerns) |

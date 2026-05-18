@@ -29,6 +29,22 @@ export const DIAGNOSTIC_CODES = {
    *  (e.g. `ctx.n === "x"` with `ctx.n: number`). JS returns `false`, CEL
    *  errors at runtime — surface it at compile time instead. */
   STATIC_TYPE_MISMATCH: "CEL010",
+  /** `...rest` in an object or array destructuring pattern. CEL has no
+   *  portable list-slice or object-exclude primitive; supporting rest would
+   *  require unbounded loop emission or an extension dependency. */
+  DESTRUCTURE_REST_UNSUPPORTED: "CEL016",
+  /** A nested destructuring pattern like `const { a: { b } } = obj`. The
+   *  recognizer + emitter complexity isn't worth the readability win;
+   *  authors can chain two flat `const` declarations instead. */
+  DESTRUCTURE_NESTED_UNSUPPORTED: "CEL017",
+  /** A computed key in an object destructuring pattern: `{ [k]: v } = obj`.
+   *  CEL field access requires a static string; use bracket-access on a
+   *  bound name instead. */
+  DESTRUCTURE_COMPUTED_KEY: "CEL018",
+  /** A destructured parameter inside a `.some` / `.every` / `.filter` /
+   *  `.map` callback. CEL macros bind a single name; bind the destructure
+   *  in the callback body via `const { … } = name` instead. */
+  DESTRUCTURE_IN_MACRO_CALLBACK: "CEL019",
   /** Internal compiler bug — unhandled node kind. */
   INTERNAL_UNHANDLED: "CEL999",
 } as const;

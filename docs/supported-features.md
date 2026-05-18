@@ -196,7 +196,7 @@ Immediately-invoked arrow functions desugar to `cel.bind` chains — the same me
 
 The arrow's body can be either an expression or a block (the same shapes that work for `expr<Ctx>((ctx) => …)`). Zero-parameter IIFEs `(() => body)()` simply emit the body.
 
-**Rejections:** rest parameters (`...args`), default values (`(x = …) => …`), destructuring (`({ a }) => …`), and arg-count mismatches. CEL has no variadic call form and no lazy-default semantics, so these don't lift cleanly.
+**Rejections:** rest parameters (`...args`), default values on the parameter (`(x = …) => …`), and arg-count mismatches. CEL has no variadic call form and no lazy-default semantics, so these don't lift cleanly. Destructured parameters (`({ a }) => …`, `([h, t]) => …`) **are** supported — see [Destructuring](#destructuring).
 
 ## `Object.keys(m)` idioms
 
@@ -283,7 +283,7 @@ return false;
 
 **Constraints** (any deviation produces a diagnostic with a hint to use `.some()` / `.every()` callbacks directly):
 
-- Loop variable is a single `const` identifier (`let` / destructuring rejected)
+- Loop variable is a single `const` identifier — `let` is rejected; destructured loop vars emit `CEL019` (destructure inside the loop body instead)
 - Loop body is a block containing exactly one statement: `if (cond) return <bool>;`
 - The if has no `else` branch
 - The trailing return is the opposite bool literal — same value would be a no-op
@@ -310,12 +310,54 @@ cel.bind(isAdmin, user.role == "admin",
 
 **Rules**
 
-- `const` only (never `let` or `var`); each declaration is a simple `const NAME = …;` (no destructuring).
+- `const` only (never `let` or `var`).
+- Each declaration is `const NAME = …;` OR a flat destructuring pattern — `const { a, b } = obj;` / `const [a, b] = arr;` — see [Destructuring](#destructuring) below.
 - Block must end with a single `return <expression>;`.
 - Later initializers can reference earlier names (matches JS top-to-bottom scoping).
 - Works inside macro callbacks too — `.some/.every/.filter/.map((x) => { const y = …; return …; })` nests `cel.bind` inside the macro.
 
 Requires the **bindings** extension to be enabled on the host CEL environment.
+
+## Destructuring
+
+Flat object and array destructuring is supported in `const` declarations and IIFE parameters. Each named binding becomes one `cel.bind` step in a chain; the receiver is wrapped in a temp bind (`__tN`) only when it's non-trivial.
+
+```ts
+export default expr<Ctx>((ctx) => {
+  const { user, req } = ctx;
+  const { role = "guest" } = user;
+  return role === "admin" || req.method === "GET";
+});
+```
+
+→
+
+```cel
+cel.bind(user, user,
+  cel.bind(req, req,
+    cel.bind(role, user.role == null ? "guest" : user.role,
+      role == "admin" || req.method == "GET")))
+```
+
+**Supported sub-shapes:**
+
+| TS | CEL |
+|---|---|
+| `const { a, b } = obj` | `cel.bind(a, obj.a, cel.bind(b, obj.b, …))` |
+| `const { a: foo } = obj` | `cel.bind(foo, obj.a, …)` |
+| `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` |
+| `const [a, b] = arr` | `cel.bind(a, arr[0], cel.bind(b, arr[1], …))` |
+| `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped) |
+| `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` |
+| `(({ a, b }) => …)(obj)` | Same expansion, with the argument as receiver |
+
+**Rejections** (each with a targeted hint):
+
+- `...rest` in object or array patterns → `CEL016` (CEL has no portable list-slice or object-exclude)
+- Nested patterns `const { a: { b } } = obj` → `CEL017` (use two flat `const`s)
+- Computed keys `const { [k]: v } = obj` → `CEL018` (use `const v = obj[k];`)
+- Destructured parameter in a macro callback (`arr.some(({a}) => …)`) → `CEL019` (destructure inside the callback body)
+- Destructured `for-of` / `for-in` loop variable → `CEL019` (destructure inside the loop body)
 
 ## Entry-point shape
 
@@ -339,7 +381,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 - `x!` (non-null assertion) → use optional chaining or explicit null handling
 - `'foo' in [array]` (JS-`in` over array) → use `.includes(x)`
 - regex literals → use `matches(s, "pattern")`
-- `instanceof`, `typeof`, `delete`, `void`, `new`, `++`/`--`, compound assignment, spread, destructuring, async, classes, `try`/`catch`
+- `instanceof`, `typeof`, `delete`, `void`, `new`, `++`/`--`, compound assignment, async, classes, `try`/`catch`
 - `Math.pow`, `Math.log`, `Math.exp`, trig — not in cel math extension
 - 🆕 `BigInt` literals (`1n`) — CEL's `int` is signed 64-bit; use `int("…")` for parsing larger numeric strings
 
@@ -372,6 +414,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |
 | 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,filter,map,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side lift since CEL macros on maps iterate keys natively. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |
 | 2026-05-13 | Tier 3 / P | Optional-chain seam optimization: when `??` directly wraps an optional chain, the fallback is folded into each `?.` step's null branch and into a final inline null check on the chain's value, saving one `cel.bind` over the naive composition. Plain `??` (without an optional chain on the left) is unchanged. |
 | 2026-05-13 | Tier 3 / N | IIFE → `cel.bind` lift: `((x, y) => body)(a, b)` lowers to a nested `cel.bind` chain. Supports expression and block bodies (which can themselves contain const declarations or the Tier 3 macro-lift loop). Rejects rest params, default values, destructuring, and arg-count mismatches. |

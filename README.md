@@ -80,7 +80,8 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | String methods | `.toLowerCase` → `lowerAscii`, `.toUpperCase` → `upperAscii`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring` |
 | `Math` namespace | `Math.min/max/abs/floor/ceil/round/trunc/sign/sqrt` → `math.…` (math extension) |
 | Type casts | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)` |
-| Bindings | `const NAME = …;` lowers to `cel.bind`; supports chains and use inside macro callbacks |
+| Bindings | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks |
+| Destructuring | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults |
 | Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
 | Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
@@ -164,6 +165,10 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL008` | `INVALID_ZONE_SHAPE` — missing `export default expr(…)` or malformed block body |
 | `CEL009` | `IN_OVER_ARRAY` — `val in [array literal]` |
 | `CEL010` | `STATIC_TYPE_MISMATCH` — `===` between statically disjoint operand types |
+| `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` — `...rest` in an object or array destructuring pattern |
+| `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` — nested binding pattern; use two flat `const`s |
+| `CEL018` | `DESTRUCTURE_COMPUTED_KEY` — computed key in an object destructuring pattern |
+| `CEL019` | `DESTRUCTURE_IN_MACRO_CALLBACK` — destructured macro callback parameter or `for-of` loop variable |
 
 ## Development
 

@@ -261,7 +261,7 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 | `const x = …` | ✅ | T1 baseline | lowers to `cel.bind(x, init, …)` |
 | `let x = …` | ❌ | T1 baseline | reassignability has no CEL analogue (P4) |
 | `var x = …` | ❌ | T1 baseline | reassignability + hoisting (P4) |
-| Destructuring `const {a, b} = obj`, `const [a, b] = arr` | ❌ | T1 baseline | pattern-bind has no single-target form; split into separate `const` declarations |
+| Destructuring `const {a, b} = obj`, `const [a, b] = arr` | ✅ | 2026-05-18 (#8) | expanded into a chain of `cel.bind` steps, one per name; supports renames, defaults, and array holes. Rest (`...`), nested patterns, and computed keys are rejected with `CEL016`–`CEL018`. |
 | Multiple bindings in one `const A=1, B=2;` | ❌ | T1 baseline | split into separate statements |
 
 ### 14.4 Empty statement `;`
@@ -358,7 +358,7 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 | IIFE `((x) => x)(value)` | ✅ | T3/N | lifts to `cel.bind` |
 | Rest parameters `(...args) => …` | ❌ | T3/N | no variadic in CEL |
 | Default parameters `(x = 1) => …` | ❌ | T3/N | lazy-default semantics don't survive |
-| Destructured parameters `({a}) => …` | ❌ | T3/N | pattern binding |
+| Destructured parameters `({a}) => …`, `([a]) => …` | ✅ | 2026-05-18 (#8) | accepted in IIFE positions; same expansion as `const` destructuring. Destructured params in macro callbacks (`arr.some(({a}) => …)`) still rejected with `CEL019` (CEL macros bind one name). |
 
 ### 15.3 Method definitions, accessors, computed names
 
