@@ -257,19 +257,22 @@ return false;`,
 
 const switchOnRole: Template = {
   id: "switch-on-role",
-  name: "switch → ternary chain",
+  name: "switch → ternary chain (with fallthrough)",
   complexity: 3,
   description:
-    "Imperative switch with literal cases and a required default lifts to a chain of CEL ternaries.",
+    "Imperative switch with literal cases lifts to a chain of CEL ternaries. Pure fallthrough collapses adjacent labels onto one arm via a single OR of equality tests.",
   kind: "valid",
   mode: "function-body",
+  // `case "admin": case "editor":` is pure fallthrough — both labels
+  // resolve to the same `return true`. The compiler ORs the equality
+  // tests into one ternary condition (spec § 20.5 Switch lift —
+  // fallthrough groups).
   context: `export type Context = {
   role: "admin" | "editor" | "guest";
   fallback: boolean;
 };`,
   body: `switch (role) {
   case "admin":
-    return true;
   case "editor":
     return true;
   case "guest":

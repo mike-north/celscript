@@ -229,10 +229,10 @@ export default expr<Context>((ctx) => {
 
 **Constraints:**
 
-- Each `case` / `default` body is exactly `return EXPR;` (a `{ return … }` block is fine).
+- Each non-empty `case` / `default` body is exactly `return EXPR;` (a `{ return … }` block is fine).
 - A `default` clause is required — the chain of ternaries needs a terminal fallback.
 - Case labels must be literals (string / number / boolean / null / `-number`).
-- No fallthrough — every case ends with `return`.
+- **Pure fallthrough is supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm. `case "admin": case "editor": return true;` lowers to `(role == "admin" \|\| role == "editor") ? true : …`. Single-label arms are unchanged. Fallthrough into `default` is rejected (`CEL015 UNREACHABLE_CASE_FALLTHROUGH`) because `default` already covers every label.
 - `const` declarations *before* the switch are allowed and bind into scope of every case's expression.
 
 🆕 **`switch (true) { case <cond>: … }`** is the JS rule-chain idiom — each `case` is an arbitrary boolean predicate (the first match wins). celscript lifts it to nested ternaries without the `discr == label` wrap, so the case labels can be full predicates rather than literal values:
@@ -414,6 +414,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |
 | 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |
 | 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,filter,map,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side lift since CEL macros on maps iterate keys natively. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |
 | 2026-05-13 | Tier 3 / P | Optional-chain seam optimization: when `??` directly wraps an optional chain, the fallback is folded into each `?.` step's null branch and into a final inline null check on the chain's value, saving one `cel.bind` over the naive composition. Plain `??` (without an optional chain on the left) is unchanged. |

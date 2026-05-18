@@ -178,7 +178,8 @@ A `switch` statement MUST satisfy ALL of the following:
 | Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
 | Default clause | Required. The chain of ternaries needs a terminal fallback. |
 | Multiple defaults | Forbidden. |
-| Fallthrough | Forbidden by the "every case must return" constraint — there is no path through one case into the next. |
+| Pure fallthrough | **Supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm (`case L1: case L2: return E;`). The lift ORs the per-label equality tests together. See [`20-lowering.md` § Switch lift](./20-lowering.md#switch-lift--literal-discriminator). Fallthrough where the run terminates in `default` (rather than a labelled arm with a body) MUST emit `UNREACHABLE_CASE_FALLTHROUGH` (`CEL015`) — `default` already covers the labels. |
+| Impure fallthrough | Forbidden — every non-empty `case` clause MUST end in `return`. Falling through a clause that has statements but no return is rejected by the case-body constraint above. |
 | Statements other than the single `return` per case | Forbidden. |
 
 ### IIFE lift

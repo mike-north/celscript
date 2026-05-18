@@ -245,6 +245,19 @@ When leading `const` declarations precede the loop, they wrap the lifted express
 
 Case labels MUST be literals per [`10-subset.md` § Switch lift](./10-subset.md#switch-lift). A `case -N:` (unary-minus on a numeric literal) is supported and emits `-<N>`.
 
+#### Fallthrough groups
+
+A contiguous run of empty `case` clauses preceding a non-empty arm collapses onto that arm. The lift ORs the per-label equality tests together, wrapping the disjunction in parens for explicit grouping.
+
+| TS | CEL |
+|---|---|
+| `case L1: case L2: return <E>;` | `(<D> == <L1> \|\| <D> == <L2>) ? <E> : …` |
+| `case L1: case L2: case L3: return <E>;` | `(<D> == <L1> \|\| <D> == <L2> \|\| <D> == <L3>) ? <E> : …` |
+
+Single-label arms MUST NOT be wrapped in parens — the single-label lowering is unchanged from the pre-fallthrough form. The disjunction grouping fires only when there are two or more labels on the same arm.
+
+A fallthrough chain that terminates in `default` (rather than a labelled arm with a body) MUST emit `UNREACHABLE_CASE_FALLTHROUGH` (`CEL015`): `default` already matches every value, so the labels are unreachable. Trailing fallthrough labels at the end of the switch with no terminating arm MUST emit `DISALLOWED_SYNTAX`.
+
 ### Switch lift — `switch(true)` rule chain
 
 | TS | CEL |
@@ -252,6 +265,14 @@ Case labels MUST be literals per [`10-subset.md` § Switch lift](./10-subset.md#
 | `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>` |
 
 In this mode case labels are arbitrary boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap.
+
+Fallthrough groups in `switch(true)` mode OR the case predicates directly:
+
+| TS | CEL |
+|---|---|
+| `case <C1>: case <C2>: return <E>;` | `(<C1> \|\| <C2>) ? <E> : …` |
+
+Same rules: single-label arms stay unwrapped; fallthrough into `default` emits `CEL015`.
 
 ### `typeof` narrowing in equality context
 

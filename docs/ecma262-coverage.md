@@ -313,10 +313,12 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 
 | Form | celscript | Notes |
 |---|---|---|
-| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | ✅ | lifts to a chain of ternaries `DISCR == L1 ? E1 : … : ED`. Requires a `default`; each case is exactly `return EXPR;`; labels must be literals (string/number/bool/null/`-number`); no fallthrough |
+| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | ✅ | lifts to a chain of ternaries `DISCR == L1 ? E1 : … : ED`. Requires a `default`; each non-empty case is exactly `return EXPR;`; labels must be literals (string/number/bool/null/`-number`) |
+| `switch` with pure fallthrough (`case L1: case L2: return E;`) | ✅ | 2026-05-18 (#2) — ORs the per-label tests: `(DISCR == L1 \|\| DISCR == L2) ? E : …`. Single-label arms remain unwrapped. |
 | `switch` without `default` | ❌ | rejected — the ternary chain needs a terminal fallback. Add an explicit `default: return …` |
 | `switch` with non-literal labels | ❌ | rejected — `case ctx.target:` can't be checked statically |
-| `switch` with fallthrough or multi-statement cases | ❌ | rejected — every case must end with `return` |
+| `switch` with impure fallthrough (case body has statements but no return) | ❌ | rejected — every non-empty case must end with `return` |
+| `switch` with `case` falling through into `default` | ❌ | rejected with `CEL015 UNREACHABLE_CASE_FALLTHROUGH` — `default` already matches everything |
 
 ### 14.13 Labelled statements
 
