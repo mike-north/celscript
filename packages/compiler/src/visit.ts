@@ -757,7 +757,30 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         return "";
       }
       const [param] = callback.parameters;
-      if (!param || !ts.isIdentifier(param.name)) {
+      if (!param) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` callback must take a single identifier parameter.`,
+            callback
+          )
+        );
+        return "";
+      }
+      if (
+        ts.isObjectBindingPattern(param.name) ||
+        ts.isArrayBindingPattern(param.name)
+      ) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK,
+            `\`.${method}()\` callbacks must bind a single name — CEL macros take one identifier. Destructure inside the callback body: \`(x) => { const { … } = x; … }\`.`,
+            param.name
+          )
+        );
+        return "";
+      }
+      if (!ts.isIdentifier(param.name)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -904,10 +927,19 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
   return parts.join(" + ");
 }
 
-interface ConstBinding {
-  readonly name: string;
-  readonly initializer: ts.Expression;
-}
+/**
+ * A single `cel.bind(name, init, …)` step in a chain.
+ *
+ * Most bindings come straight from a source `const NAME = EXPR;` (the
+ * `source` variant — we hand the initializer back through `emit()` so the
+ * standard lowerings apply). Destructuring expands one source declaration
+ * into several bindings; the synthetic field-access initializers we
+ * synthesize (`__t1.a`, `__t1[0]`, etc.) are already CEL strings, so we
+ * pass them through verbatim via the `synthetic` variant.
+ */
+type ConstBinding =
+  | { readonly name: string; readonly source: ts.Expression }
+  | { readonly name: string; readonly synthCel: string };
 
 /**
  * Lower a block-bodied arrow into CEL.
@@ -957,9 +989,9 @@ function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
       continue;
     }
     if (ts.isVariableStatement(stmt)) {
-      const binding = parseConstDecl(stmt, ctx);
-      if (!binding) return null;
-      bindings.push(binding);
+      const bindingsFromDecl = parseConstDecl(stmt, ctx);
+      if (!bindingsFromDecl) return null;
+      bindings.push(...bindingsFromDecl);
       i++;
       continue;
     }
@@ -1021,7 +1053,10 @@ function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
   return null;
 }
 
-function parseConstDecl(stmt: ts.Statement, ctx: EmitContext): ConstBinding | null {
+function parseConstDecl(
+  stmt: ts.Statement,
+  ctx: EmitContext
+): ConstBinding[] | null {
   if (!ts.isVariableStatement(stmt)) {
     ctx.diagnostics.push(
       diag(
@@ -1061,17 +1096,6 @@ function parseConstDecl(stmt: ts.Statement, ctx: EmitContext): ConstBinding | nu
   const decl = list.declarations[0];
   if (!decl) return null;
 
-  if (!ts.isIdentifier(decl.name)) {
-    ctx.diagnostics.push(
-      diag(
-        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Destructuring isn't supported in `const` declarations — bind a single identifier.",
-        decl.name
-      )
-    );
-    return null;
-  }
-
   if (!decl.initializer) {
     ctx.diagnostics.push(
       diag(
@@ -1083,7 +1107,308 @@ function parseConstDecl(stmt: ts.Statement, ctx: EmitContext): ConstBinding | nu
     return null;
   }
 
-  return { name: decl.name.text, initializer: decl.initializer };
+  if (ts.isIdentifier(decl.name)) {
+    return [{ name: decl.name.text, source: decl.initializer }];
+  }
+
+  if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
+    return expandDestructuringBinding(decl.name, decl.initializer, ctx);
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Unsupported binding form in `const` declaration.",
+      decl.name
+    )
+  );
+  return null;
+}
+
+/**
+ * Expand an object- or array-destructuring `const` declaration into a
+ * sequence of single-name `cel.bind` steps.
+ *
+ *   const { a, b } = OBJ;            → [{a: <OBJ>.a}, {b: <OBJ>.b}]
+ *   const { a: foo, b = D } = OBJ;   → [{foo: <OBJ>.a},
+ *                                      {b: <OBJ>.b == null ? <D> : <OBJ>.b}]
+ *   const [a, , c] = ARR;            → [{a: <ARR>[0]}, {c: <ARR>[2]}]
+ *   const [a = D] = ARR;             → [{a: size(<ARR>) > 0 && <ARR>[0] != null
+ *                                          ? <ARR>[0] : <D>}]
+ *
+ * When the initializer is non-trivial (anything other than a plain
+ * identifier or a static member chain on one), we introduce a synthetic
+ * `__tN` receiver bind so the initializer isn't re-evaluated per
+ * destructured field — CEL is side-effect-free so this is purely a code-
+ * size cleanup, not a correctness requirement.
+ *
+ * Rejects (returns null with a diagnostic) when the pattern uses rest
+ * (`...`), a nested binding pattern, or a computed object key.
+ */
+function expandDestructuringBinding(
+  pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern,
+  initializer: ts.Expression,
+  ctx: EmitContext
+): ConstBinding[] | null {
+  // Walk the pattern *first* to surface every CEL01[6-8] diagnostic in
+  // source order before we commit to the receiver-bind shape. A pattern
+  // with multiple violations should report them all so the author isn't
+  // playing whack-a-mole.
+  if (!validateBindingPattern(pattern, ctx)) {
+    return null;
+  }
+
+  const trivialReceiverCel = isTrivialReceiverExpression(initializer)
+    ? emit(initializer, ctx)
+    : null;
+
+  const bindings: ConstBinding[] = [];
+  let receiverCel: string;
+  if (trivialReceiverCel !== null) {
+    receiverCel = trivialReceiverCel;
+  } else {
+    const tempName = freshBindName(ctx);
+    bindings.push({ name: tempName, source: initializer });
+    receiverCel = tempName;
+    // Make the temp visible to subsequent synthetic initializers in the
+    // same chain. The block-level emitWithBindingsAround would add this
+    // on its own when it processes the binding, but synthetic CEL strings
+    // built here don't pass through `emit()` — they reference the temp by
+    // name verbatim, so the boundIdentifiers entry isn't strictly needed.
+    // We still add it for symmetry with the source-expression path.
+    ctx.boundIdentifiers.add(tempName);
+  }
+
+  try {
+    if (ts.isObjectBindingPattern(pattern)) {
+      for (const element of pattern.elements) {
+        const expanded = expandObjectBindingElement(element, receiverCel, ctx);
+        if (!expanded) return null;
+        bindings.push(expanded);
+      }
+    } else {
+      pattern.elements.forEach((element, index) => {
+        if (ts.isOmittedExpression(element)) return; // hole — skip
+        const expanded = expandArrayBindingElement(element, receiverCel, index, ctx);
+        if (expanded) bindings.push(expanded);
+      });
+      // If any array element produced a diagnostic, abort the chain. We
+      // detect this by counting non-omitted elements vs. successfully
+      // expanded ones (excluding the temp receiver bind, if any).
+      const expectedBinds =
+        pattern.elements.filter((e) => !ts.isOmittedExpression(e)).length +
+        (trivialReceiverCel === null ? 1 : 0);
+      if (bindings.length !== expectedBinds) return null;
+    }
+  } finally {
+    if (trivialReceiverCel === null) {
+      // Pop the temp's transient visibility — emitWithBindingsAround will
+      // re-add it when the binding is actually processed downstream.
+      ctx.boundIdentifiers.delete(bindings[0]?.name ?? "");
+    }
+  }
+
+  return bindings;
+}
+
+/**
+ * Walk a destructuring pattern and emit a diagnostic for every disallowed
+ * sub-shape. Returns true iff the pattern is acceptable end-to-end.
+ *
+ * Surfacing every diagnostic up front (rather than aborting on the first)
+ * keeps multi-violation patterns reporting all errors at once, matching
+ * how `tsc` itself behaves.
+ */
+function validateBindingPattern(
+  pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern,
+  ctx: EmitContext
+): boolean {
+  let ok = true;
+  for (const element of pattern.elements) {
+    if (ts.isOmittedExpression(element)) continue;
+    if (element.dotDotDotToken) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DESTRUCTURE_REST_UNSUPPORTED,
+          ts.isObjectBindingPattern(pattern)
+            ? "Object rest (`...name`) isn't supported — CEL has no Object.exclude primitive. List the fields you need explicitly."
+            : "Array rest (`...name`) isn't supported — CEL has no portable list-slice primitive.",
+          element
+        )
+      );
+      ok = false;
+      continue;
+    }
+    if (ts.isObjectBindingPattern(pattern)) {
+      if (element.propertyName && ts.isComputedPropertyName(element.propertyName)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DESTRUCTURE_COMPUTED_KEY,
+            "Computed keys (`{ [k]: v } = obj`) aren't supported in destructuring — the key must be a static string. Use `obj[k]` instead.",
+            element.propertyName
+          )
+        );
+        ok = false;
+        continue;
+      }
+    }
+    if (
+      ts.isObjectBindingPattern(element.name) ||
+      ts.isArrayBindingPattern(element.name)
+    ) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DESTRUCTURE_NESTED_UNSUPPORTED,
+          "Nested destructuring isn't supported — use two flat `const` declarations.",
+          element.name
+        )
+      );
+      ok = false;
+      continue;
+    }
+  }
+  return ok;
+}
+
+/**
+ * Expand a single object-binding element: `{ a }`, `{ a: foo }`, `{ a = D }`,
+ * or `{ a: foo = D }`. The caller has already validated that the element
+ * doesn't use rest, nested, or computed-key shapes.
+ */
+function expandObjectBindingElement(
+  element: ts.BindingElement,
+  receiverCel: string,
+  ctx: EmitContext
+): ConstBinding | null {
+  if (!ts.isIdentifier(element.name)) {
+    // Already reported by validateBindingPattern (nested), but defensive.
+    return null;
+  }
+  const bindName = element.name.text;
+
+  // Source key on the receiver: prefer the `propertyName` (rename) when
+  // present, otherwise fall back to the bound name itself.
+  const sourceKey = element.propertyName ?? element.name;
+  if (!ts.isIdentifier(sourceKey) && !ts.isStringLiteralLike(sourceKey)) {
+    // Computed and numeric-literal keys go here; the validator caught
+    // computed already, so this only fires for numeric literals on
+    // objects, which are vanishingly rare in policy code. Reject with
+    // the computed-key diagnostic to keep the catalog tight.
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DESTRUCTURE_COMPUTED_KEY,
+        "Non-identifier object-destructuring keys aren't supported. Use a plain identifier key.",
+        sourceKey
+      )
+    );
+    return null;
+  }
+  const keyText = ts.isIdentifier(sourceKey) ? sourceKey.text : sourceKey.text;
+  // When destructuring directly from the outer context parameter, its name
+  // is stripped to "" (spec § 10.7) — the field becomes bare. Otherwise
+  // produce a normal member chain (`.name` for identifier-safe keys,
+  // `["..."]` for everything else).
+  const sourceAccess = concatMember(receiverCel, keyText);
+
+  if (element.initializer) {
+    // `cel.bind(<name>, <src> == null ? <D> : <src>, …)` — `<src>` is
+    // duplicated in source form. CEL is side-effect-free so this is a
+    // code-size cost only, matching how the optional-chain seam fusion
+    // duplicates the chain's final access (`spec/20-lowering.md § 20.5`).
+    const defaultCel = emit(element.initializer, ctx);
+    return {
+      name: bindName,
+      synthCel: `${sourceAccess} == null ? ${defaultCel} : ${sourceAccess}`,
+    };
+  }
+  return { name: bindName, synthCel: sourceAccess };
+}
+
+/**
+ * Expand a single array-binding element: `[a]`, `[a = D]`. Omitted slots
+ * (holes) are filtered out by the caller; rest and nested patterns are
+ * rejected by `validateBindingPattern`.
+ */
+function expandArrayBindingElement(
+  element: ts.BindingElement,
+  receiverCel: string,
+  index: number,
+  ctx: EmitContext
+): ConstBinding | null {
+  if (!ts.isIdentifier(element.name)) return null;
+  const bindName = element.name.text;
+  const sourceAccess = `${receiverCel}[${String(index)}]`;
+  if (element.initializer) {
+    // The receiver might be shorter than `index`, so we guard with
+    // `size()` before reaching for the slot. CEL's `&&` short-circuits,
+    // so the bracket-access never fires when the size check fails.
+    const defaultCel = emit(element.initializer, ctx);
+    return {
+      name: bindName,
+      synthCel: `size(${receiverCel}) > ${String(index)} && ${sourceAccess} != null ? ${sourceAccess} : ${defaultCel}`,
+    };
+  }
+  return { name: bindName, synthCel: sourceAccess };
+}
+
+/**
+ * True iff the expression can be referenced multiple times in the emitted
+ * CEL without introducing a synthetic `__tN` temp. CEL is side-effect-
+ * free so the only cost of duplication is code-size; we still optimize
+ * for the common "destructure off a context member" case.
+ *
+ * Trivial:
+ *   - a bare identifier (`obj`)
+ *   - a static property/element chain on a trivial base (`ctx.user`,
+ *     `users[0].profile`) — no optional chaining, no call expressions
+ *
+ * Anything else (calls, ternaries, optional chains, nullish coalescing,
+ * template literals, arithmetic) gets a temp.
+ */
+function isTrivialReceiverExpression(expr: ts.Expression): boolean {
+  if (ts.isIdentifier(expr)) return true;
+  if (ts.isParenthesizedExpression(expr)) {
+    return isTrivialReceiverExpression(expr.expression);
+  }
+  if (ts.isPropertyAccessExpression(expr) && !expr.questionDotToken) {
+    return isTrivialReceiverExpression(expr.expression);
+  }
+  if (ts.isElementAccessExpression(expr) && !expr.questionDotToken) {
+    const indexOk =
+      ts.isStringLiteralLike(expr.argumentExpression) ||
+      ts.isNumericLiteral(expr.argumentExpression) ||
+      ts.isIdentifier(expr.argumentExpression);
+    return indexOk && isTrivialReceiverExpression(expr.expression);
+  }
+  return false;
+}
+
+/**
+ * True iff `name` matches the CEL identifier grammar (ASCII letter or
+ * underscore followed by ASCII alphanumerics / underscores). Used to
+ * decide between `.field` and `["field"]` for synthesized member
+ * access on a destructuring receiver.
+ */
+function isValidCelIdentifier(name: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+}
+
+/**
+ * Join a receiver and a member name, handling the "receiver stripped to
+ * empty string" case that arises when destructuring directly from the
+ * outer context parameter. Matches `applyStep` for optional chains.
+ *
+ *   concatMember("user", "role")      → "user.role"
+ *   concatMember("", "user")          → "user"
+ *   concatMember("obj", "weird-key")  → 'obj["weird-key"]'
+ *   concatMember("", "weird-key")     → '["weird-key"]'  (rare; preserved as-is)
+ */
+function concatMember(receiverCel: string, name: string): string {
+  if (isValidCelIdentifier(name)) {
+    return receiverCel === "" ? name : `${receiverCel}.${name}`;
+  }
+  const quoted = JSON.stringify(name);
+  return `${receiverCel}[${quoted}]`;
 }
 
 /**
@@ -1116,7 +1441,8 @@ function emitWithBindingsAround(
   if (bindings.length === 0) return bodyEmitter();
   const [first, ...rest] = bindings;
   if (!first) return bodyEmitter();
-  const initCel = emit(first.initializer, ctx);
+  const initCel =
+    "synthCel" in first ? first.synthCel : emit(first.source, ctx);
   ctx.boundIdentifiers.add(first.name);
   try {
     const inner = emitWithBindingsAround(rest, bodyEmitter, ctx);
@@ -1467,12 +1793,35 @@ function parseLoopVariable(
     return null;
   }
   const decl = init.declarations[0];
-  if (!decl || !ts.isIdentifier(decl.name)) {
+  if (!decl) {
+    ctx.diagnostics.push(
+      diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX, "Empty loop declaration.", init)
+    );
+    return null;
+  }
+  if (
+    ts.isObjectBindingPattern(decl.name) ||
+    ts.isArrayBindingPattern(decl.name)
+  ) {
+    // CEL macros bind one identifier; destructuring would need to happen
+    // inside the lifted predicate, which collides with the lift's
+    // structural recognition (`if (cond) return …;`). Reject and redirect
+    // to the equivalent in-body destructure.
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK,
+        "Destructuring isn't supported in the loop variable — CEL macros bind one name. Bind a single identifier and destructure inside the loop body.",
+        decl.name
+      )
+    );
+    return null;
+  }
+  if (!ts.isIdentifier(decl.name)) {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Loop variable must be a single identifier — destructuring isn't supported.",
-        decl?.name ?? init
+        "Loop variable must be a single identifier.",
+        decl.name
       )
     );
     return null;
@@ -1501,10 +1850,9 @@ function emitIIFE(
   call: ts.CallExpression,
   ctx: EmitContext
 ): string {
-  // Validate each parameter's shape first — rest / default / destructuring
-  // each carry their own diagnostic, and rest in particular needs to fire
-  // before the arg-count check (since rest collapses many args into one
-  // parameter).
+  // Validate each parameter's shape first. Rest / default / nested all
+  // carry their own diagnostic; rest in particular needs to fire before
+  // the arg-count check since rest collapses many args into one parameter.
   for (const p of arrow.parameters) {
     if (p.dotDotDotToken) {
       ctx.diagnostics.push(
@@ -1526,16 +1874,8 @@ function emitIIFE(
       );
       return "";
     }
-    if (!ts.isIdentifier(p.name)) {
-      ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "IIFE parameter must be a single identifier — destructuring isn't supported.",
-          p.name
-        )
-      );
-      return "";
-    }
+    // Destructured parameters are accepted; the shape is validated when
+    // the parameter is expanded below.
   }
 
   if (arrow.parameters.length !== call.arguments.length) {
@@ -1553,8 +1893,25 @@ function emitIIFE(
   for (let i = 0; i < arrow.parameters.length; i++) {
     const p = arrow.parameters[i];
     const a = call.arguments[i];
-    if (!p || !a || !ts.isIdentifier(p.name)) continue;
-    bindings.push({ name: p.name.text, initializer: a });
+    if (!p || !a) continue;
+    if (ts.isIdentifier(p.name)) {
+      bindings.push({ name: p.name.text, source: a });
+      continue;
+    }
+    if (ts.isObjectBindingPattern(p.name) || ts.isArrayBindingPattern(p.name)) {
+      const expanded = expandDestructuringBinding(p.name, a, ctx);
+      if (!expanded) return "";
+      bindings.push(...expanded);
+      continue;
+    }
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Unsupported parameter shape in IIFE.",
+        p.name
+      )
+    );
+    return "";
   }
 
   const body = arrow.body;

@@ -455,11 +455,12 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
   });
 
-  it("rejects destructuring in `const`", () => {
-    const r = compileBlock(
-      `  const { role } = ctx.user;\n  return role === "admin";`
-    );
-    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  it("accepts flat object destructuring in `const`", () => {
+    // `ctx.user` strips to `user`, which is trivial — no temp receiver bind.
+    // The destructured field becomes `cel.bind(role, user.role, …)`.
+    expect(
+      celOfBlock(`  const { role } = ctx.user;\n  return role === "admin";`)
+    ).toBe('cel.bind(role, user.role, role == "admin")');
   });
 
   it("rejects a block that doesn't end with return", () => {
@@ -1169,11 +1170,13 @@ describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
       r.diagnostics.some((d) => d.message.includes("Default parameter values"))
     ).toBe(true);
   });
-  it("rejects an IIFE with a destructured parameter", () => {
-    const r = compileExpr("(({ a }) => a)(ctx.obj)");
-    expect(
-      r.diagnostics.some((d) => d.message.includes("destructuring isn't supported"))
-    ).toBe(true);
+  it("accepts an IIFE with a destructured object parameter", () => {
+    // The destructuring shape from spec/20-lowering.md § 20.5 (IIFE) composes
+    // with destructuring expansion: the param's source is the argument,
+    // expanded into per-field synthetic bindings.
+    expect(celOf("(({ a, b }) => a + b)(ctx.obj)")).toBe(
+      "cel.bind(a, obj.a, cel.bind(b, obj.b, a + b))"
+    );
   });
 });
 
@@ -1526,5 +1529,331 @@ describe("compile — browser path (synthetic lib activates type-aware defenses)
       { host: "browser" }
     );
     expect(r.zones[0]?.cel).toBe("labels.exists(k, k == prefix)");
+  });
+});
+
+/**
+ * Conformance tests for destructuring bindings.
+ *
+ * Spec sections exercised:
+ *  - 10-subset.md § 10.5 (IIFE) — destructured params are accepted
+ *  - 10-subset.md § 10.7 (Identifiers and bindings) — destructured names enter
+ *    the const-bound scope
+ *  - 20-lowering.md § 20.5 (Destructuring bindings) — per-row coverage of the
+ *    object and array lowering tables
+ *  - 30-authoring-surfaces.md — CEL016–CEL019 surface from the rejection paths
+ *
+ * Each `.toBe(…)` expected CEL string is derived directly from the lowering
+ * tables. We are NOT capturing compiler output; a failing test indicates an
+ * implementation bug or a spec change, not a snapshot to regenerate.
+ */
+describe("compile — destructuring bindings (#8)", () => {
+  function compileBlock(blockBody: string) {
+    return compile(
+      `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${blockBody}\n});`
+    );
+  }
+  function celOfBlock(blockBody: string): string {
+    const r = compileBlock(blockBody);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("object destructuring", () => {
+    it("expands one field with a trivial receiver (no temp bind)", () => {
+      // Spec § 20.5, row: `const { a } = OBJ;` with trivial OBJ
+      expect(celOfBlock(`  const { a } = ctx.obj;\n  return a;`)).toBe(
+        "cel.bind(a, obj.a, a)"
+      );
+    });
+
+    it("expands multiple fields with a trivial receiver", () => {
+      expect(
+        celOfBlock(`  const { a, b } = ctx.obj;\n  return a && b;`)
+      ).toBe("cel.bind(a, obj.a, cel.bind(b, obj.b, a && b))");
+    });
+
+    it("destructures the context parameter itself (the demo's ergonomic case)", () => {
+      // The bound name `ctx` is the outer-arrow parameter; per spec § 10.7
+      // it's stripped from emitted member chains. Destructuring directly from
+      // it produces an "in-scope" set of bare names — the apples-to-apples
+      // comparison the demo needs (issue #9).
+      expect(
+        celOfBlock(
+          `  const { user, req } = ctx;\n  return user.role === "admin" && req.method === "GET";`
+        )
+      ).toBe(
+        'cel.bind(user, user, cel.bind(req, req, user.role == "admin" && req.method == "GET"))'
+      );
+    });
+
+    it("renames a destructured field via `propertyName: bindName`", () => {
+      // Spec § 20.5: `const { a: foo } = OBJ;` → bound name `foo`, source `<OBJ>.a`
+      expect(celOfBlock(`  const { a: foo } = ctx.obj;\n  return foo;`)).toBe(
+        "cel.bind(foo, obj.a, foo)"
+      );
+    });
+
+    it("introduces a temp receiver for a non-trivial initializer", () => {
+      // The optional-chain receiver isn't trivial; we bind it to `__t1` to
+      // avoid duplicating the chain across every field access.
+      expect(
+        celOfBlock(`  const { a, b } = ctx.obj?.inner;\n  return a + b;`)
+      ).toBe(
+        "cel.bind(__t1, cel.bind(__t2, obj, __t2 == null ? null : __t2.inner), cel.bind(a, __t1.a, cel.bind(b, __t1.b, a + b)))"
+      );
+    });
+
+    it("lowers a default value to a null-check ternary", () => {
+      // Spec § 20.5: `const { a = D } = OBJ;` → `cel.bind(a, <src> == null ? D : <src>, …)`
+      expect(
+        celOfBlock(`  const { a = 5 } = ctx.obj;\n  return a + 1;`)
+      ).toBe("cel.bind(a, obj.a == null ? 5 : obj.a, a + 1)");
+    });
+
+    it("supports renamed + defaulted destructuring", () => {
+      expect(
+        celOfBlock(`  const { a: foo = 5 } = ctx.obj;\n  return foo;`)
+      ).toBe("cel.bind(foo, obj.a == null ? 5 : obj.a, foo)");
+    });
+
+    it("chains across multiple destructuring declarations", () => {
+      expect(
+        celOfBlock(
+          `  const { a, b } = ctx.obj;\n  const { c } = ctx.other;\n  return a + b + c;`
+        )
+      ).toBe(
+        "cel.bind(a, obj.a, cel.bind(b, obj.b, cel.bind(c, other.c, a + b + c)))"
+      );
+    });
+
+    it("composes with a following non-destructuring const", () => {
+      expect(
+        celOfBlock(
+          `  const { a, b } = ctx.obj;\n  const sum = a + b;\n  return sum > 10;`
+        )
+      ).toBe(
+        "cel.bind(a, obj.a, cel.bind(b, obj.b, cel.bind(sum, a + b, sum > 10)))"
+      );
+    });
+
+    it("references an earlier destructured name in a later initializer", () => {
+      // The destructured name `base` enters the const-bound scope before
+      // `doubled`'s initializer is emitted (spec § 10.7 rule 3).
+      expect(
+        celOfBlock(
+          `  const { base } = ctx.obj;\n  const doubled = base * 2;\n  return doubled;`
+        )
+      ).toBe(
+        "cel.bind(base, obj.base, cel.bind(doubled, base * 2, doubled))"
+      );
+    });
+  });
+
+  describe("array destructuring", () => {
+    it("expands positional slots with a trivial receiver", () => {
+      // Spec § 20.5: `const [a, b] = ARR;` → indexed access per slot
+      expect(
+        celOfBlock(`  const [a, b] = ctx.arr;\n  return a && b;`)
+      ).toBe("cel.bind(a, arr[0], cel.bind(b, arr[1], a && b))");
+    });
+
+    it("skips holes (omitted slots)", () => {
+      // Spec § 20.5: `const [a, , c] = ARR;` — the hole emits no binding,
+      // and index 2 is preserved for the next named slot.
+      expect(
+        celOfBlock(`  const [a, , c] = ctx.arr;\n  return a + c;`)
+      ).toBe("cel.bind(a, arr[0], cel.bind(c, arr[2], a + c))");
+    });
+
+    it("introduces a temp receiver for a non-trivial array initializer", () => {
+      expect(
+        celOfBlock(
+          `  const [first, second] = ctx.users.filter((u) => u.active);\n  return first && second;`
+        )
+      ).toBe(
+        "cel.bind(__t1, users.filter(u, u.active), cel.bind(first, __t1[0], cel.bind(second, __t1[1], first && second)))"
+      );
+    });
+
+    it("lowers a default value with size + null guard", () => {
+      // Spec § 20.5: `const [a = D] = ARR;` → `size(ARR) > 0 && ARR[0] != null ? ARR[0] : D`
+      expect(
+        celOfBlock(`  const [a = 0] = ctx.arr;\n  return a;`)
+      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, a)");
+    });
+
+    it("indexes are not renumbered around defaults", () => {
+      // Index 1's bind still reads slot 1 even when slot 0 has a default —
+      // destructuring is positional, not "skip if defaulted".
+      expect(
+        celOfBlock(`  const [a = 0, b] = ctx.arr;\n  return a + b;`)
+      ).toBe(
+        "cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, cel.bind(b, arr[1], a + b))"
+      );
+    });
+  });
+
+  describe("IIFE destructured parameters", () => {
+    it("expands an object pattern parameter", () => {
+      // Spec § 20.5: `(({ a, b }) => …)(OBJ)` composes IIFE lift with destructure
+      expect(celOf("(({ a, b }) => a + b)(ctx.obj)")).toBe(
+        "cel.bind(a, obj.a, cel.bind(b, obj.b, a + b))"
+      );
+    });
+
+    it("expands an array pattern parameter", () => {
+      expect(celOf("(([head, tail]) => head + tail)(ctx.arr)")).toBe(
+        "cel.bind(head, arr[0], cel.bind(tail, arr[1], head + tail))"
+      );
+    });
+
+    it("non-trivial argument gets a temp receiver bind", () => {
+      expect(celOf("(({ a }) => a)(ctx.outer?.inner)")).toBe(
+        "cel.bind(__t1, cel.bind(__t2, outer, __t2 == null ? null : __t2.inner), cel.bind(a, __t1.a, a))"
+      );
+    });
+
+    it("composes destructured param + plain param", () => {
+      expect(
+        celOf("(({ a }, other) => a + other)(ctx.obj, ctx.x)")
+      ).toBe("cel.bind(a, obj.a, cel.bind(other, x, a + other))");
+    });
+  });
+
+  describe("rejection paths", () => {
+    it("CEL016: object rest is rejected", () => {
+      const r = compileBlock(
+        `  const { a, ...rest } = ctx.obj;\n  return a;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_REST_UNSUPPORTED
+        )
+      ).toBe(true);
+    });
+
+    it("CEL016: array rest is rejected (outside the tail-call recursion lift)", () => {
+      // Tail-call recursion (issue #3) will recognize the syntactic shape
+      // directly and never reach this expansion path. Bare `const [h, ...t]`
+      // outside that recognizer is rejected.
+      const r = compileBlock(
+        `  const [head, ...tail] = ctx.arr;\n  return head;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_REST_UNSUPPORTED
+        )
+      ).toBe(true);
+    });
+
+    it("CEL017: nested object pattern is rejected", () => {
+      const r = compileBlock(
+        `  const { a: { b } } = ctx.obj;\n  return b;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_NESTED_UNSUPPORTED
+        )
+      ).toBe(true);
+    });
+
+    it("CEL017: nested array pattern is rejected", () => {
+      const r = compileBlock(`  const [[a]] = ctx.arr;\n  return a;`);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_NESTED_UNSUPPORTED
+        )
+      ).toBe(true);
+    });
+
+    it("CEL018: computed object key is rejected", () => {
+      const r = compileBlock(
+        `  const key = "role";\n  const { [key]: v } = ctx.obj;\n  return v;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_COMPUTED_KEY
+        )
+      ).toBe(true);
+    });
+
+    it("CEL019: destructured macro callback parameter is rejected", () => {
+      // CEL macros bind a single name; destructuring on the parameter side
+      // can't survive the lift. Authors should destructure inside the body.
+      const r = compileExpr(
+        "ctx.users.some(({ active }) => active)"
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK
+        )
+      ).toBe(true);
+    });
+
+    it("CEL019: destructured for-of loop variable is rejected", () => {
+      const r = compileBlock(
+        `  for (const { id } of ctx.items) { if (id === 1) return true; }\n  return false;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK
+        )
+      ).toBe(true);
+    });
+
+    it("reports multiple violations in one pattern in source order", () => {
+      // Both rest and nested in the same pattern — both should surface
+      // rather than aborting after the first.
+      const r = compileBlock(
+        `  const { a: { b }, ...rest } = ctx.obj;\n  return b;`
+      );
+      const codes = r.diagnostics.map((d) => d.code);
+      expect(codes).toContain(DIAGNOSTIC_CODES.DESTRUCTURE_NESTED_UNSUPPORTED);
+      expect(codes).toContain(DIAGNOSTIC_CODES.DESTRUCTURE_REST_UNSUPPORTED);
+    });
+  });
+
+  describe("composition with other lowerings", () => {
+    it("destructure-then-switch lifts cleanly", () => {
+      expect(
+        celOfBlock(
+          `  const { role } = ctx.user;\n` +
+            `  switch (role) {\n` +
+            `    case "admin": return true;\n` +
+            `    case "guest": return false;\n` +
+            `    default: return false;\n` +
+            `  }`
+        )
+      ).toBe(
+        'cel.bind(role, user.role, role == "admin" ? true : role == "guest" ? false : false)'
+      );
+    });
+
+    it("destructure-then-for-of lift composes", () => {
+      expect(
+        celOfBlock(
+          `  const { items } = ctx;\n` +
+            `  for (const item of items) { if (item === 0) return true; }\n` +
+            `  return false;`
+        )
+      ).toBe("cel.bind(items, items, items.exists(item, item == 0))");
+    });
+
+    it("destructuring inside a macro callback body works", () => {
+      // The CEL019 rejection forces destructuring into the body, where it
+      // composes normally with the macro's single-name binding.
+      expect(
+        celOf(
+          "ctx.users.some((u) => { const { active } = u; return active; })"
+        )
+      ).toBe("users.exists(u, cel.bind(active, u.active, active))");
+    });
   });
 });
