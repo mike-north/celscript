@@ -421,9 +421,20 @@ function nodeFromSwitch(
   counter: { n: number }
 ): DecisionNode {
   const isBoolDispatch = sw.expression.kind === ts.SyntaxKind.TrueKeyword;
-  const cases: { readonly label: ts.Expression; readonly body: ts.Expression }[] = [];
+  // Groups mirror the compiler's fallthrough grouping (issue #2): a run
+  // of empty `case` clauses collapses onto the next non-empty arm, and
+  // the branch condition becomes an OR of the per-label tests. Single-
+  // label arms stay as a plain `discr === label` (or just the predicate
+  // in `switch(true)` mode) so the visualization matches what an author
+  // would draw by hand.
+  const groups: { readonly labels: readonly ts.Expression[]; readonly body: ts.Expression }[] = [];
+  let pendingLabels: ts.Expression[] = [];
   let defaultBody: ts.Expression | null = null;
   for (const clause of sw.caseBlock.clauses) {
+    if (ts.isCaseClause(clause) && clause.statements.length === 0) {
+      pendingLabels.push(clause.expression);
+      continue;
+    }
     const body = caseReturnExpression(clause);
     if (!body) {
       return {
@@ -433,10 +444,32 @@ function nodeFromSwitch(
       };
     }
     if (ts.isDefaultClause(clause)) {
+      // Labels falling through into `default` are rejected by the
+      // compiler (CEL015). Render an opaque leaf so the visualization
+      // matches the failed-compile state without crashing.
+      if (pendingLabels.length > 0) {
+        return {
+          kind: "leaf",
+          id: nextId(counter),
+          expression: "<fallthrough into default>",
+        };
+      }
       defaultBody = body;
     } else {
-      cases.push({ label: clause.expression, body });
+      const labels = [...pendingLabels, clause.expression];
+      pendingLabels = [];
+      groups.push({ labels, body });
     }
+  }
+
+  // Trailing fallthrough labels with no terminating arm — same handling
+  // as the compiler (DISALLOWED_SYNTAX). Visualize as an opaque leaf.
+  if (pendingLabels.length > 0) {
+    return {
+      kind: "leaf",
+      id: nextId(counter),
+      expression: "<trailing fallthrough has no body>",
+    };
   }
 
   const tailExpr = defaultBody;
@@ -444,21 +477,43 @@ function nodeFromSwitch(
     ? nodeFromExpression(tailExpr, ctxName, counter)
     : { kind: "leaf", id: nextId(counter), expression: "false" };
 
-  for (let i = cases.length - 1; i >= 0; i--) {
-    const c = cases[i];
-    if (!c) continue;
-    const condition = isBoolDispatch
-      ? renderExpr(c.label, ctxName)
-      : `${renderExpr(sw.expression, ctxName)} === ${renderExpr(c.label, ctxName)}`;
+  const discrText = isBoolDispatch ? null : renderExpr(sw.expression, ctxName);
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i];
+    if (!g) continue;
+    const condition = groupCondition(g.labels, discrText, isBoolDispatch, ctxName);
     tail = {
       kind: "branch",
       id: nextId(counter),
       condition,
-      whenTrue: nodeFromExpression(c.body, ctxName, counter),
+      whenTrue: nodeFromExpression(g.body, ctxName, counter),
       whenFalse: tail,
     };
   }
   return tail;
+}
+
+/**
+ * Build the human-readable branch condition for a (possibly multi-label)
+ * group. Mirrors the compiler's `buildGroupCondition` shape: single-label
+ * arms stay unwrapped, multi-label groups are an OR'd disjunction in parens.
+ */
+function groupCondition(
+  labels: readonly ts.Expression[],
+  discrText: string | null,
+  isBoolDispatch: boolean,
+  ctxName: string | undefined,
+): string {
+  const labelText = (l: ts.Expression): string =>
+    isBoolDispatch || discrText === null
+      ? renderExpr(l, ctxName)
+      : `${discrText} === ${renderExpr(l, ctxName)}`;
+  if (labels.length === 1) {
+    const only = labels[0];
+    if (!only) return "false";
+    return labelText(only);
+  }
+  return `(${labels.map(labelText).join(" || ")})`;
 }
 
 /**

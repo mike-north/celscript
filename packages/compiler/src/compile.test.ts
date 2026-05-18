@@ -1463,6 +1463,257 @@ describe("compile — switch lift", () => {
   });
 });
 
+/**
+ * Switch lift — pure fallthrough case clauses (issue #2).
+ *
+ * Spec § 20.5: a leading run of empty `case` clauses collapses onto the
+ * next non-empty arm. The lift ORs the per-label equality tests together
+ * (or the case predicates themselves in `switch(true)` mode). Single-
+ * label arms are unchanged.
+ *
+ * Each `.toBe(…)` derives from the spec's lowering table, not from
+ * captured compiler output.
+ */
+describe("compile — switch lift, fallthrough case clauses (#2)", () => {
+  function compileBlock(body: string) {
+    const source =
+      `import { expr } from "@celscript/core";\n` +
+      `export default expr((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
+  function celOfBlock(body: string): string {
+    const r = compileBlock(body);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("literal-discriminator mode", () => {
+    it("collapses two fallthrough labels onto one arm", () => {
+      // Spec § 20.5: `case L1: case L2: return E;` →
+      // `(<D> == <L1> || <D> == <L2>) ? E : next`
+      expect(
+        celOfBlock(
+          `switch (ctx.role) {\n` +
+            `  case "admin":\n` +
+            `  case "editor":\n` +
+            `    return true;\n` +
+            `  case "guest": return false;\n` +
+            `  default: return ctx.fallback;\n` +
+            `}`,
+        ),
+      ).toBe(
+        '(role == "admin" || role == "editor") ? true : role == "guest" ? false : fallback',
+      );
+    });
+
+    it("collapses three fallthrough labels", () => {
+      expect(
+        celOfBlock(
+          `switch (ctx.role) {\n` +
+            `  case "admin":\n` +
+            `  case "editor":\n` +
+            `  case "owner":\n` +
+            `    return true;\n` +
+            `  default: return false;\n` +
+            `}`,
+        ),
+      ).toBe(
+        '(role == "admin" || role == "editor" || role == "owner") ? true : false',
+      );
+    });
+
+    it("mixes fallthrough and non-fallthrough arms", () => {
+      expect(
+        celOfBlock(
+          `switch (ctx.role) {\n` +
+            `  case "admin":\n` +
+            `  case "editor":\n` +
+            `    return true;\n` +
+            `  case "guest": return false;\n` +
+            `  case "banned":\n` +
+            `  case "removed":\n` +
+            `    return false;\n` +
+            `  default: return ctx.fallback;\n` +
+            `}`,
+        ),
+      ).toBe(
+        '(role == "admin" || role == "editor") ? true : role == "guest" ? false : (role == "banned" || role == "removed") ? false : fallback',
+      );
+    });
+
+    it("collapses numeric-literal fallthrough labels", () => {
+      expect(
+        celOfBlock(
+          `switch (ctx.tier) {\n` +
+            `  case 1:\n` +
+            `  case 2:\n` +
+            `    return "low";\n` +
+            `  default: return "high";\n` +
+            `}`,
+        ),
+      ).toBe('(tier == 1 || tier == 2) ? "low" : "high"');
+    });
+
+    it("does NOT wrap a single-label arm in parens (backward-compat)", () => {
+      // Same input as the pre-fallthrough switch suite — the lowering
+      // is unchanged for single-label arms.
+      expect(
+        celOfBlock(
+          `switch (ctx.role) {\n` +
+            `  case "admin": return true;\n` +
+            `  case "guest": return false;\n` +
+            `  default: return ctx.fallback;\n` +
+            `}`,
+        ),
+      ).toBe('role == "admin" ? true : role == "guest" ? false : fallback');
+    });
+  });
+
+  describe("`switch(true)` mode", () => {
+    it("ORs predicate labels together in a fallthrough group", () => {
+      // Spec § 20.5: in `switch(true)` mode the labels are predicates
+      // themselves, not values; the lift ORs them without an equality
+      // wrap. The point of this test is the OR shape — the per-label
+      // predicates are intentionally trivial so the assertion focuses
+      // on the fallthrough lowering rather than on incidental sub-
+      // expression compilation.
+      expect(
+        celOfBlock(
+          `switch (true) {\n` +
+            `  case ctx.role === "admin":\n` +
+            `  case ctx.role === "editor":\n` +
+            `    return true;\n` +
+            `  default: return false;\n` +
+            `}`,
+        ),
+      ).toBe(
+        '(role == "admin" || role == "editor") ? true : false',
+      );
+    });
+
+    it("single-label `switch(true)` arm is unchanged (no parens)", () => {
+      expect(
+        celOfBlock(
+          `switch (true) {\n` +
+            `  case ctx.x: return true;\n` +
+            `  default: return false;\n` +
+            `}`,
+        ),
+      ).toBe("x ? true : false");
+    });
+  });
+
+  describe("rejection paths", () => {
+    it("CEL015: a `case` falling through into `default` is rejected", () => {
+      // `default` already covers everything; falling into it from a
+      // labeled clause makes the labels unreachable.
+      const r = compileBlock(
+        `switch (ctx.role) {\n` +
+          `  case "admin":\n` +
+          `  default: return true;\n` +
+          `}`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.UNREACHABLE_CASE_FALLTHROUGH,
+        ),
+      ).toBe(true);
+    });
+
+    it("rejects trailing fallthrough labels with no terminating arm", () => {
+      // `case "a": case "b":` at the end with no body — every chain
+      // must reach a `return …;`.
+      const r = compileBlock(
+        `switch (ctx.role) {\n` +
+          `  case "admin": return true;\n` +
+          `  case "a":\n` +
+          `  case "b":\n` +
+          `}`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("Trailing `case` label"),
+        ),
+      ).toBe(true);
+    });
+
+    it("still rejects a non-literal label inside a fallthrough group", () => {
+      const r = compileBlock(
+        `switch (ctx.role) {\n` +
+          `  case "admin":\n` +
+          `  case ctx.target:\n` +
+          `    return true;\n` +
+          `  default: return false;\n` +
+          `}`,
+      );
+      expect(
+        r.diagnostics.some((d) => d.message.includes("literal values")),
+      ).toBe(true);
+    });
+
+    it("a non-empty case body with no `return` still fires the existing diagnostic", () => {
+      // Pre-fallthrough behavior preserved: a case clause with a
+      // statement that isn't a return is rejected by extractCaseReturn,
+      // not silently treated as fallthrough.
+      const r = compileBlock(
+        `switch (ctx.role) {\n` +
+          `  case "admin": const x = 1;\n` +
+          `  case "guest": return false;\n` +
+          `  default: return ctx.fallback;\n` +
+          `}`,
+      );
+      expect(
+        r.diagnostics.some((d) => d.message.includes("exactly `return")),
+      ).toBe(true);
+    });
+  });
+
+  describe("composition", () => {
+    it("composes with leading const declarations", () => {
+      expect(
+        celOfBlock(
+          `const allow = "allow";\n` +
+            `switch (ctx.action) {\n` +
+            `  case "read":\n` +
+            `  case "list":\n` +
+            `    return allow;\n` +
+            `  default: return "deny";\n` +
+            `}`,
+        ),
+      ).toBe(
+        'cel.bind(allow, "allow", (action == "read" || action == "list") ? allow : "deny")',
+      );
+    });
+
+    it("composes with destructuring", () => {
+      // The destructured `action` enters scope before the switch lift.
+      // The fallthrough group still ORs equality tests against the bare
+      // destructured name.
+      expect(
+        celOfBlock(
+          `const { action } = ctx;\n` +
+            `switch (action) {\n` +
+            `  case "read":\n` +
+            `  case "list":\n` +
+            `    return true;\n` +
+            `  default: return false;\n` +
+            `}`,
+        ),
+      ).toBe(
+        'cel.bind(action, action, (action == "read" || action == "list") ? true : false)',
+      );
+    });
+  });
+});
+
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `
