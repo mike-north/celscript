@@ -182,9 +182,7 @@ Anything else (multiple recursion calls, recursion on subtree structure, ackerma
 
 ### Open questions
 
-- Destructuring (`const [h, ...t] = xs`) is currently rejected by [§ 10.7](./10-subset.md#107-identifiers-and-bindings). The tail-call pattern shown above requires it. Either:
-  - We carve out an exception for "destructuring inside a `celFn` whose tail-call shape is being lifted," or
-  - The shape requires explicit `.length`, `.slice(1)`, `.[0]` — uglier but consistent with the rest of the subset.
+- ~~Destructuring (`const [h, ...t] = xs`) is currently rejected by [§ 10.7](./10-subset.md#107-identifiers-and-bindings).~~ **Resolved.** Flat destructuring is now supported per [`10-subset.md § Destructuring bindings`](./10-subset.md#destructuring-bindings), but array rest (`...t`) remains rejected outside this lift — there is no portable CEL list-slice. The recognizer for the tail-call lift MUST match the *syntactic* `const [h, ...t] = xs` shape directly and never emit a slice; the rest binding is consumed by the fold and never appears in the lowered CEL.
 - Mutual recursion between two `celFn`s — defer indefinitely; the analysis cost vs. value isn't favorable for policy code.
 
 ### Version impact

@@ -169,6 +169,60 @@ A block-bodied arrow with leading `const` declarations followed by a `return EXP
 
 Later initializers MAY reference earlier names (matches JS top-to-bottom `const` scoping).
 
+### Destructuring bindings
+
+A `const` declaration (or IIFE parameter) whose LHS is an object- or array-binding pattern lowers to a sequence of `cel.bind` steps — one per named binding. The pattern is expanded at compile time; the resulting chain is structurally identical to what an author would write by hand with one `const` per field.
+
+The "trivial receiver" predicate determines whether a synthetic `__tN` temp wraps the chain. A receiver is trivial iff it is a bare identifier OR a static member chain (`.field` or `["literal-key"]`) on a trivial base — no optional chaining, no calls, no arithmetic. Non-trivial receivers MUST bind to a fresh `__tN` so they aren't re-evaluated per field. CEL is side-effect-free, so this is purely a code-size optimization, not a correctness requirement.
+
+#### Object destructuring
+
+| TS | CEL |
+|---|---|
+| `const { a, b } = OBJ;` (trivial OBJ) | `cel.bind(a, <OBJ>.a, cel.bind(b, <OBJ>.b, <BODY>))` |
+| `const { a, b } = OBJ;` (non-trivial OBJ) | `cel.bind(__t1, <OBJ>, cel.bind(a, __t1.a, cel.bind(b, __t1.b, <BODY>)))` |
+| `const { a: renamed } = OBJ;` (trivial OBJ) | `cel.bind(renamed, <OBJ>.a, <BODY>)` |
+| `const { a = D } = OBJ;` (trivial OBJ) | `cel.bind(a, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+| `const { a: renamed = D } = OBJ;` (trivial OBJ) | `cel.bind(renamed, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+
+When OBJ is the bound context parameter (stripped to `""` per § 10.7), the field becomes bare: `const { user } = ctx;` lowers to `cel.bind(user, user, <BODY>)` — same shape, no `.` prefix.
+
+Property names that aren't valid CEL identifiers use bracket-string access: `const { "weird-key": v } = obj;` lowers to `cel.bind(v, obj["weird-key"], <BODY>)`.
+
+#### Array destructuring
+
+| TS | CEL |
+|---|---|
+| `const [a, b] = ARR;` (trivial ARR) | `cel.bind(a, <ARR>[0], cel.bind(b, <ARR>[1], <BODY>))` |
+| `const [a, b] = ARR;` (non-trivial ARR) | `cel.bind(__t1, <ARR>, cel.bind(a, __t1[0], cel.bind(b, __t1[1], <BODY>)))` |
+| `const [a, , c] = ARR;` (trivial ARR; hole at index 1) | `cel.bind(a, <ARR>[0], cel.bind(c, <ARR>[2], <BODY>))` |
+| `const [a = D] = ARR;` (trivial ARR) | `cel.bind(a, size(<ARR>) > 0 && <ARR>[0] != null ? <ARR>[0] : <D>, <BODY>)` |
+
+Indices are positional — a default on slot 0 does NOT renumber slot 1: `const [a = 0, b] = ARR;` still binds `b` to `<ARR>[1]`.
+
+#### IIFE parameter destructuring
+
+An IIFE parameter that is a binding pattern composes the IIFE lift with the destructuring expansion. The argument expression becomes the receiver (with the trivial-receiver rule applied).
+
+| TS | CEL |
+|---|---|
+| `(({ a, b }) => <BODY>)(OBJ)` (trivial OBJ) | `cel.bind(a, <OBJ>.a, cel.bind(b, <OBJ>.b, <BODY>))` |
+| `(({ a }, other) => <BODY>)(OBJ, X)` (trivial OBJ) | `cel.bind(a, <OBJ>.a, cel.bind(other, <X>, <BODY>))` |
+| `(([head, tail]) => <BODY>)(ARR)` (trivial ARR) | `cel.bind(head, <ARR>[0], cel.bind(tail, <ARR>[1], <BODY>))` |
+
+#### Rejected sub-shapes
+
+| Form | Diagnostic |
+|---|---|
+| Object rest `const { a, ...rest } = obj;` | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) — no portable `Object.exclude` |
+| Array rest `const [a, ...rest] = arr;` | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) — no portable list slice |
+| Nested pattern `const { a: { b } } = obj;` | `DESTRUCTURE_NESTED_UNSUPPORTED` (`CEL017`) |
+| Computed key `const { [k]: v } = obj;` | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) |
+| Destructured macro-callback parameter `arr.some(({a}) => …)` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) |
+| Destructured loop variable `for (const {a} of arr) …` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) |
+
+Multiple violations in one pattern MUST all be reported (validator surfaces every disallowed element before aborting).
+
 ### `for-of` / `for-in` macro lift
 
 The lift only fires when the block shape matches the constraints in [`10-subset.md` § Loop macro lift](./10-subset.md#loop-macro-lift). Inside the predicate, the loop variable is in scope (added to `boundIdentifiers` during emit).

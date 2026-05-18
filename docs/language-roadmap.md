@@ -105,7 +105,9 @@ Note: `x!` (non-null assertion) is **not** in this set — see "Won't support" f
 
 ### Explicit rejections (with targeted messages)
 
-`typeof x`, `x instanceof Y`, `delete x`, `void x`, `new X()`, `++x`/`x--`/`x += y`, `x ?? y`, `x ** y`, `let`/`var`, destructuring in `const`, regex literals, `==`/`!=`, `in [array literal]`.
+`typeof x`, `x instanceof Y`, `delete x`, `void x`, `new X()`, `++x`/`x--`/`x += y`, `x ?? y`, `x ** y`, `let`/`var`, regex literals, `==`/`!=`, `in [array literal]`.
+
+(Destructuring in `const` and IIFE parameters is **supported** as of 2026-05-18 — see [`supported-features.md` § Destructuring](./supported-features.md#destructuring). The earlier roadmap rejection has been superseded.)
 
 ---
 
