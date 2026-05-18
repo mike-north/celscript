@@ -1,21 +1,12 @@
 import { Playground } from "../components/playground";
-
-const INITIAL_SOURCE = `import { expr } from "@celscript/core";
-
-export type Context = {
-  user: { role: string; age: number };
-  req: { method: string; path: string };
-  roles: string[];
-};
-
-export default expr<Context>((ctx) =>
-  ctx.user.role === "admin" ||
-  (ctx.user.age >= 18 &&
-    ctx.req.method === "GET" &&
-    ctx.roles.some((r) => r === "reader"))
-);
-`;
+import { DEFAULT_TEMPLATE } from "../lib/templates";
 
 export default function HomePage() {
-  return <Playground initialSource={INITIAL_SOURCE} />;
+  return (
+    <Playground
+      initialContext={DEFAULT_TEMPLATE.context}
+      initialBody={DEFAULT_TEMPLATE.body}
+      initialMode={DEFAULT_TEMPLATE.mode}
+    />
+  );
 }
