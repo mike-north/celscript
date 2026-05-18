@@ -11,20 +11,38 @@ const MonacoEditor = dynamic(
   { ssr: false }
 );
 
+export interface MonacoExtraLib {
+  /** Stable file path under which Monaco registers the lib. Re-adding at
+   *  the same path replaces the previous version atomically. */
+  readonly path: string;
+  /** `.d.ts` content (or any TS source — Monaco doesn't care). */
+  readonly content: string;
+}
+
 interface EditorProps {
   value: string;
   onChange: (value: string) => void;
   diagnostics: readonly Diagnostic[];
   /** Registered Monaco theme name; see `getMonacoThemeName` in monaco-shared. */
   theme: string;
+  /** Stable model path so two editor instances on the same page get distinct
+   *  Monaco models. Each editor must use a unique path. */
+  modelPath: string;
+  /** Optional extra `.d.ts` libs registered on Monaco's TS defaults. Each
+   *  lib is added at its declared path; mutations come through as path-
+   *  scoped replacements (Monaco's addExtraLib is idempotent on path).
+   *  The shared @celscript/core typings are always registered separately. */
+  extraLibs?: readonly MonacoExtraLib[];
+  /** Optional lower bound on rendered height. Default 160px. */
+  minHeight?: number;
 }
 
 // Lower bound so a near-empty snippet doesn't render as a sliver. ~8 lines
 // at Monaco's default line-height for fontSize 13 (~20px) + 16px chrome.
-const MIN_EDITOR_HEIGHT = 160;
+const DEFAULT_MIN_HEIGHT = 160;
 // Upper bound expressed in CSS so it tracks the viewport. The page is allowed
-// to scroll past this — the source pane just won't push CEL/tree off-screen
-// in a single keystroke. 120px ≈ page padding + header + picker + gaps + chrome.
+// to scroll past this — an editor just won't push the rest off-screen in a
+// single keystroke.
 const MAX_EDITOR_HEIGHT_CSS = "calc(100vh - 200px)";
 
 const CORE_DTS = `
@@ -37,11 +55,20 @@ declare module "@celscript/core" {
   export function expr<Ctx>(fn: (ctx: Ctx) => unknown): Expression<Ctx>;
 }
 `;
+const CORE_DTS_PATH = "file:///node_modules/@celscript/core/index.d.ts";
 
-export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
+export function Editor({
+  value,
+  onChange,
+  diagnostics,
+  theme,
+  modelPath,
+  extraLibs,
+  minHeight = DEFAULT_MIN_HEIGHT,
+}: EditorProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Parameters<OnMount>[1] | null>(null);
-  const [contentHeight, setContentHeight] = useState<number>(MIN_EDITOR_HEIGHT);
+  const [contentHeight, setContentHeight] = useState<number>(minHeight);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -73,6 +100,32 @@ export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
     );
   }, [diagnostics]);
 
+  // Replay the extra-lib registration whenever the lib content changes.
+  // Monaco's addExtraLib at the same path replaces in place, so this is
+  // cheap. We track libs by path to detect removals — when a lib is no
+  // longer in `extraLibs`, we clear its content (empty lib).
+  const registeredPathsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    const seen = new Set<string>();
+    for (const lib of extraLibs ?? []) {
+      monaco.languages.typescript.typescriptDefaults.addExtraLib(
+        lib.content,
+        lib.path
+      );
+      seen.add(lib.path);
+      registeredPathsRef.current.add(lib.path);
+    }
+    // Drop libs that were registered previously but aren't in this round.
+    for (const path of registeredPathsRef.current) {
+      if (!seen.has(path)) {
+        monaco.languages.typescript.typescriptDefaults.addExtraLib("", path);
+        registeredPathsRef.current.delete(path);
+      }
+    }
+  }, [extraLibs]);
+
   const handleBeforeMount: BeforeMount = (monaco) => {
     registerAllThemes(monaco);
   };
@@ -93,8 +146,19 @@ export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
 
     monaco.languages.typescript.typescriptDefaults.addExtraLib(
       CORE_DTS,
-      "file:///node_modules/@celscript/core/index.d.ts"
+      CORE_DTS_PATH
     );
+
+    // Replay the current extraLibs into a freshly-mounted editor — the
+    // useEffect above runs after mount, but `addExtraLib` is global and
+    // monaco may already have stale state from a previous unmount.
+    for (const lib of extraLibs ?? []) {
+      monaco.languages.typescript.typescriptDefaults.addExtraLib(
+        lib.content,
+        lib.path
+      );
+      registeredPathsRef.current.add(lib.path);
+    }
 
     const update = (): void => {
       const model = editor.getModel();
@@ -103,7 +167,7 @@ export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
       const lineHeight = editor.getOption(monaco.editor.EditorOption.lineHeight);
       // 16 ≈ Monaco's internal vertical padding (top + bottom).
       const measured = lineCount * lineHeight + 16;
-      setContentHeight(Math.max(MIN_EDITOR_HEIGHT, measured));
+      setContentHeight(Math.max(minHeight, measured));
     };
     editor.onDidChangeModelContent(update);
     update();
@@ -141,7 +205,7 @@ export function Editor({ value, onChange, diagnostics, theme }: EditorProps) {
           // @ts-expect-error -- editContext is a real Monaco 0.52 option not yet in @types
           editContext: false,
         }}
-        path="file:///playground.ts"
+        path={modelPath}
       />
     </div>
   );
