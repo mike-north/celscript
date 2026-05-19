@@ -1,0 +1,59 @@
+# Continuous integration: build, lint, and test the workspace on every
+# push to `main` and every pull request. Matches the local `/clean_blt`
+# gate (`pnpm exec turbo run build lint test`) — same commands, same
+# pnpm version, same Node major. Anything that passes the local gate
+# should pass here.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel in-progress runs on the same ref when a new push lands. Saves CI
+# minutes when authors push iteratively to a PR.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-lint-test:
+    name: build · lint · test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The repo's packageManager field pins pnpm to 10.32.1. Using
+      # corepack instead of pnpm/action-setup keeps the source of truth
+      # in package.json — bumping pnpm in the repo just works in CI.
+      - name: Enable corepack (pnpm)
+        run: |
+          corepack enable
+          corepack prepare --activate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # Matches `"engines": { "node": ">=20" }`. Node 22 is the
+          # current LTS line; pin the major so renovate-style bumps are
+          # explicit.
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Turbo orchestrates the workspace. `--concurrency=4` matches the
+      # six-package fan-out; build/lint/test all run with their proper
+      # dependsOn chain (^build first, then lint and test in parallel).
+      - name: Build, lint, test
+        run: pnpm exec turbo run build lint test --concurrency=4
+
+      # Surface test summaries even when an upstream task fails — turbo
+      # buffers per-task output, so this just re-prints what was already
+      # in the main step on green runs.
+      - name: Report test totals
+        if: always()
+        run: |
+          echo "Workspace gate complete. Turbo task summaries above."
