@@ -29,6 +29,10 @@ export const DIAGNOSTIC_CODES = {
    *  (e.g. `ctx.n === "x"` with `ctx.n: number`). JS returns `false`, CEL
    *  errors at runtime — surface it at compile time instead. */
   STATIC_TYPE_MISMATCH: "CEL010",
+  /** A `case` clause has no statements and falls through into `default` —
+   *  the fallthrough labels are unreachable. Almost always an author
+   *  mistake (forgotten `return`, or labels that belong on a real arm). */
+  UNREACHABLE_CASE_FALLTHROUGH: "CEL015",
   /** `...rest` in an object or array destructuring pattern. CEL has no
    *  portable list-slice or object-exclude primitive; supporting rest would
    *  require unbounded loop emission or an extension dependency. */

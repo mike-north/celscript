@@ -140,6 +140,44 @@ describe("analyze — switch with literal labels", () => {
   });
 });
 
+describe("analyze — switch with fallthrough (#2)", () => {
+  it("ORs the per-label tests into a single branch condition", () => {
+    // `case "admin": case "editor": return true;` collapses to one
+    // branch whose condition is `(role === "admin" || role === "editor")`.
+    const t = treeFromBlock(
+      `switch (ctx.role) {\n` +
+        `  case "admin":\n` +
+        `  case "editor":\n` +
+        `    return true;\n` +
+        `  case "guest": return false;\n` +
+        `  default: return ctx.fallback;\n` +
+        `}`,
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe('(role === "admin" || role === "editor")');
+    expect(t.whenFalse.kind).toBe("branch");
+    if (t.whenFalse.kind !== "branch") return;
+    // Single-label arms are unchanged — no paren wrap.
+    expect(t.whenFalse.condition).toBe('role === "guest"');
+  });
+
+  it("renders an opaque leaf when a `case` falls through into `default`", () => {
+    // Matches the compiler's CEL015 rejection — the visualization stays
+    // meaningful (and clearly broken) without crashing.
+    const t = treeFromBlock(
+      `switch (ctx.role) {\n` +
+        `  case "admin":\n` +
+        `  default: return true;\n` +
+        `}`,
+    );
+    expect(t.kind).toBe("leaf");
+    if (t.kind === "leaf") {
+      expect(t.expression).toContain("fallthrough");
+    }
+  });
+});
+
 describe("analyze — switch (true) rule chain", () => {
   it("builds a branch per case predicate (no `discr === ...` wrap)", () => {
     const t = treeFromBlock(

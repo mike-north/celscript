@@ -1649,13 +1649,47 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
   // literal values.
   const boolDispatch = sw.expression.kind === ts.SyntaxKind.TrueKeyword;
 
-  const cases: { readonly labelCel: string; readonly bodyCel: string }[] = [];
+  // Group clauses for fallthrough. A leading run of empty `case` clauses
+  // collapses onto the next non-empty arm, so `case "a": case "b": return
+  // X;` becomes one group `{ labels: [a, b], body: X }`. The lowered CEL
+  // then ORs the label tests together: `(discr == a || discr == b) ? X
+  // : next`. Pure fallthrough — only empty clauses participate; a clause
+  // with a leading statement that isn't `return` is still rejected by
+  // `extractCaseReturn`. See `spec/20-lowering.md § Switch lift — fall-
+  // through groups`.
+  interface CaseGroup {
+    readonly labels: readonly string[];
+    readonly bodyCel: string;
+  }
+  const groups: CaseGroup[] = [];
   let defaultCel: string | null = null;
+  let pendingLabelClauses: ts.CaseClause[] = [];
+
   for (const clause of clauses) {
+    if (ts.isCaseClause(clause) && clause.statements.length === 0) {
+      pendingLabelClauses.push(clause);
+      continue;
+    }
+
     const body = extractCaseReturn(clause, ctx);
     if (body === null) return null;
     const bodyCel = emit(body, ctx);
+
     if (ts.isDefaultClause(clause)) {
+      if (pendingLabelClauses.length > 0) {
+        // Labels that fall through into `default` are unreachable —
+        // `default` already matches them. The author almost certainly
+        // either forgot a return on the labels or attached them to the
+        // wrong arm. Report and bail rather than emit dead CEL.
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNREACHABLE_CASE_FALLTHROUGH,
+            "Case label(s) fall through into `default`; they would never match because `default` already covers them. Add a `return …;` to make the labels reach a real arm, or remove them.",
+            pendingLabelClauses[0] ?? clause
+          )
+        );
+        return null;
+      }
       if (defaultCel !== null) {
         ctx.diagnostics.push(
           diag(
@@ -1667,18 +1701,40 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
         return null;
       }
       defaultCel = bodyCel;
-    } else {
-      // `switch (true)`: any boolean-typed expression is fine; we'll wrap
-      // it in `cond ? body : next` rather than `discr == label`.
-      // Otherwise we require a literal label so the equality check is
-      // statically meaningful.
-      const label = boolDispatch
-        ? emit(clause.expression, ctx)
-        : caseLabelCel(clause.expression, ctx);
-      if (label === null) return null;
-      cases.push({ labelCel: label, bodyCel });
+      continue;
     }
+
+    // CaseClause with a body. Collect this clause's label plus any
+    // pending fallthrough labels into a single group.
+    const labelClauses = [...pendingLabelClauses, clause];
+    pendingLabelClauses = [];
+
+    const labels: string[] = [];
+    for (const lc of labelClauses) {
+      const label = boolDispatch
+        ? emit(lc.expression, ctx)
+        : caseLabelCel(lc.expression, ctx);
+      if (label === null) return null;
+      labels.push(label);
+    }
+    groups.push({ labels, bodyCel });
   }
+
+  if (pendingLabelClauses.length > 0) {
+    // Pending fallthrough labels with no terminating arm — the switch
+    // ends without a return for these labels. The required-default check
+    // below also catches the no-default case, but this gives a more
+    // specific message for "you forgot a return on the trailing labels".
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Trailing `case` label(s) have no body — every fallthrough chain must terminate in a `return <expression>;` clause.",
+        pendingLabelClauses[0] ?? sw
+      )
+    );
+    return null;
+  }
+
   if (defaultCel === null) {
     ctx.diagnostics.push(
       diag(
@@ -1691,21 +1747,44 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
   }
 
   let out = defaultCel;
-  if (boolDispatch) {
-    for (let i = cases.length - 1; i >= 0; i--) {
-      const c = cases[i];
-      if (!c) continue;
-      out = `${c.labelCel} ? ${c.bodyCel} : ${out}`;
-    }
-    return out;
-  }
-  const discrCel = emit(sw.expression, ctx);
-  for (let i = cases.length - 1; i >= 0; i--) {
-    const c = cases[i];
-    if (!c) continue;
-    out = `${discrCel} == ${c.labelCel} ? ${c.bodyCel} : ${out}`;
+  const discrCel = boolDispatch ? null : emit(sw.expression, ctx);
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i];
+    if (!g) continue;
+    const condition = buildGroupCondition(g.labels, discrCel, boolDispatch);
+    out = `${condition} ? ${g.bodyCel} : ${out}`;
   }
   return out;
+}
+
+/**
+ * Build the boolean condition that fires a switch arm. With a single label
+ * the shape is unchanged from the pre-fallthrough emitter (`<discr> == <L>`
+ * or just `<C>` in `switch(true)` mode). With multiple labels (a fall-
+ * through group) the per-label tests are OR'd together inside parens for
+ * readability — the `?:` operator already binds tighter than `||` in CEL,
+ * but the parens make the grouping explicit and match what a human author
+ * would write.
+ */
+function buildGroupCondition(
+  labels: readonly string[],
+  discrCel: string | null,
+  boolDispatch: boolean,
+): string {
+  // Callers MUST pass at least one label — an empty group can't reach
+  // this function (the grouping logic in tryLiftSwitch only invokes us
+  // for non-empty arms, and the trailing-fallthrough check rejects
+  // empty terminal groups). The non-null assertion documents the
+  // invariant; silently coercing to `"false"` would hide a real
+  // compiler bug behind a wrong CEL string.
+  if (labels.length === 1) {
+    const only = labels[0]!;
+    return boolDispatch || discrCel === null ? only : `${discrCel} == ${only}`;
+  }
+  const tests = boolDispatch || discrCel === null
+    ? labels
+    : labels.map((l) => `${discrCel} == ${l}`);
+  return `(${tests.join(" || ")})`;
 }
 
 /**

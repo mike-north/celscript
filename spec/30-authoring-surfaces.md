@@ -70,6 +70,7 @@ The diagnostic catalog is normative. Adding a new code is a minor-version bump; 
 | `CEL008` | `INVALID_ZONE_SHAPE` | error | Missing `export default expr(…)`, or a block body that doesn't end with a recognized trailing form. Surfaces also emit `DEMO001` for some zone-shape issues — that's a demo-only convenience and not part of the spec. | P4 |
 | `CEL009` | `IN_OVER_ARRAY` | error | `val in [array literal]` — JS index-property semantics diverge from CEL value-membership. | P1 |
 | `CEL010` | `STATIC_TYPE_MISMATCH` | error | `===` / `!==` between two operands whose TS types share no common values (e.g. `ctx.n === "x"` with `n: number`). | P5 |
+| `CEL015` | `UNREACHABLE_CASE_FALLTHROUGH` | error | A `switch` `case` clause has no statements and falls through into `default`; the labels are unreachable because `default` already matches them. Usually a forgotten `return` or labels misattached to the wrong arm. | P4 |
 | `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` | error | `...rest` in an object or array destructuring pattern. CEL has no portable list-slice or object-exclude primitive. | P2 |
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` | error | A nested binding pattern like `const { a: { b } } = obj`. Use two flat `const` declarations. | P4 |
 | `CEL018` | `DESTRUCTURE_COMPUTED_KEY` | error | A computed key in an object destructuring pattern: `{ [k]: v } = obj`. CEL field access requires a static string. | P2 |

@@ -109,7 +109,7 @@ Idiomatic TypeScript patterns the compiler recognizes and rewrites to a differen
 | `a?.b ?? d` (seam fused) | one bind per `?.` plus an inline final null check — one fewer bind than the naive composition |
 | `((x, y) => body)(a, b)` (IIFE) | `cel.bind(x, a, cel.bind(y, b, body))` |
 | `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` | `iter.exists(x, cond)` or `iter.all(x, !cond)` (`!` unwrapped for the natural `.all` idiom) |
-| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | `DISCR == L1 ? E1 : … : ED` — chain of ternaries; `default` required, literal labels only |
+| `switch (DISCR) { case L1: return E1; …; default: return ED; }` | `DISCR == L1 ? E1 : … : ED` — chain of ternaries; `default` required, literal labels only. Pure fallthrough (`case L1: case L2: return E;`) ORs the labels: `(DISCR == L1 \|\| DISCR == L2) ? E : …` |
 | `typeof x === "T"` (`"string"`, `"boolean"`, `"number"`) | `type(x) == <celtype>` (with int/double disjunction for `"number"`) |
 | `Object.keys(m).{length,some,every,filter,map,includes}` | `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side rewrite to map macros |
 
@@ -165,6 +165,7 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL008` | `INVALID_ZONE_SHAPE` — missing `export default expr(…)` or malformed block body |
 | `CEL009` | `IN_OVER_ARRAY` — `val in [array literal]` |
 | `CEL010` | `STATIC_TYPE_MISMATCH` — `===` between statically disjoint operand types |
+| `CEL015` | `UNREACHABLE_CASE_FALLTHROUGH` — `case` labels falling through into `default` (where they're unreachable) |
 | `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` — `...rest` in an object or array destructuring pattern |
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` — nested binding pattern; use two flat `const`s |
 | `CEL018` | `DESTRUCTURE_COMPUTED_KEY` — computed key in an object destructuring pattern |
