@@ -1771,8 +1771,14 @@ function buildGroupCondition(
   discrCel: string | null,
   boolDispatch: boolean,
 ): string {
+  // Callers MUST pass at least one label — an empty group can't reach
+  // this function (the grouping logic in tryLiftSwitch only invokes us
+  // for non-empty arms, and the trailing-fallthrough check rejects
+  // empty terminal groups). The non-null assertion documents the
+  // invariant; silently coercing to `"false"` would hide a real
+  // compiler bug behind a wrong CEL string.
   if (labels.length === 1) {
-    const only = labels[0] ?? "false";
+    const only = labels[0]!;
     return boolDispatch || discrCel === null ? only : `${discrCel} == ${only}`;
   }
   const tests = boolDispatch || discrCel === null

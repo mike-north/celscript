@@ -508,10 +508,12 @@ function groupCondition(
     isBoolDispatch || discrText === null
       ? renderExpr(l, ctxName)
       : `${discrText} === ${renderExpr(l, ctxName)}`;
+  // Callers MUST pass at least one label — `nodeFromSwitch` filters out
+  // empty groups before invoking this. The non-null assertion below
+  // documents the invariant; silently rendering "false" would hide an
+  // unexpected empty group behind a wrong branch condition.
   if (labels.length === 1) {
-    const only = labels[0];
-    if (!only) return "false";
-    return labelText(only);
+    return labelText(labels[0]!);
   }
   return `(${labels.map(labelText).join(" || ")})`;
 }
