@@ -1774,11 +1774,16 @@ function buildGroupCondition(
   // Callers MUST pass at least one label — an empty group can't reach
   // this function (the grouping logic in tryLiftSwitch only invokes us
   // for non-empty arms, and the trailing-fallthrough check rejects
-  // empty terminal groups). The non-null assertion documents the
-  // invariant; silently coercing to `"false"` would hide a real
-  // compiler bug behind a wrong CEL string.
+  // empty terminal groups). An explicit throw surfaces an unexpected
+  // empty group as a real bug instead of silently coercing it to
+  // `"false"` and emitting wrong CEL.
   if (labels.length === 1) {
-    const only = labels[0]!;
+    const only = labels[0];
+    if (only === undefined) {
+      throw new Error(
+        "buildGroupCondition: invariant violation — empty label group",
+      );
+    }
     return boolDispatch || discrCel === null ? only : `${discrCel} == ${only}`;
   }
   const tests = boolDispatch || discrCel === null
