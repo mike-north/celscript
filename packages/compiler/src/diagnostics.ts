@@ -29,6 +29,20 @@ export const DIAGNOSTIC_CODES = {
    *  (e.g. `ctx.n === "x"` with `ctx.n: number`). JS returns `false`, CEL
    *  errors at runtime — surface it at compile time instead. */
   STATIC_TYPE_MISMATCH: "CEL010",
+  /** A function call whose callee resolves to an external declaration that
+   *  isn't a `celFn(...)` helper. Cross-module helpers need the explicit
+   *  marker so the compiler knows the body is itself celscript-subset.
+   *  See spec/10-subset.md § celFn helpers for the supported authoring
+   *  form and spec/20-lowering.md § celFn inlining for the lowering. */
+  NON_CELFN_HELPER: "CEL011",
+  /** A `celFn(...)` helper whose body uses forms outside the celscript
+   *  subset (e.g. `let`, an unknown call). Reported at the call site with
+   *  a message naming the helper. */
+  HELPER_BODY_INVALID: "CEL012",
+  /** A `celFn(...)` helper whose parameters use disallowed shapes — rest,
+   *  default, destructured, or function-typed. Reported at the call site
+   *  with a message naming the helper. */
+  HELPER_PARAMETER_INVALID: "CEL013",
   /** A `case` clause has no statements and falls through into `default` —
    *  the fallthrough labels are unreachable. Almost always an author
    *  mistake (forgotten `return`, or labels that belong on a real arm). */

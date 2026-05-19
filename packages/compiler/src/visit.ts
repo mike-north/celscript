@@ -69,9 +69,35 @@ const TYPE_CAST_MAP: Record<string, string> = {
   Boolean: "bool",
 };
 
+/**
+ * Reference-counted multiset of bound identifier names.
+ *
+ * Modeled as a `Set<string>` look-alike (the existing callers use `.add`,
+ * `.delete`, and `.has` only) but with multiset semantics so nested
+ * scopes that introduce the SAME name don't clobber each other's binding.
+ * Specifically: when a celFn helper transitively inlines another helper
+ * whose parameter name shadows an outer parameter (both named `u`), the
+ * inner `delete` after the body emit must decrement, not clear — otherwise
+ * the outer scope loses its binding for the rest of its emit.
+ */
+class BoundIdentifierSet {
+  private readonly counts = new Map<string, number>();
+  has(name: string): boolean {
+    return (this.counts.get(name) ?? 0) > 0;
+  }
+  add(name: string): void {
+    this.counts.set(name, (this.counts.get(name) ?? 0) + 1);
+  }
+  delete(name: string): void {
+    const n = this.counts.get(name) ?? 0;
+    if (n <= 1) this.counts.delete(name);
+    else this.counts.set(name, n - 1);
+  }
+}
+
 interface EmitContext {
   readonly contextParamName: string | undefined;
-  readonly boundIdentifiers: Set<string>;
+  readonly boundIdentifiers: BoundIdentifierSet;
   readonly diagnostics: Diagnostic[];
   /**
    * The TypeScript program's checker. Used by Tier 2 features to disambiguate
@@ -89,6 +115,12 @@ interface EmitContext {
    * `__t` in policy code.
    */
   bindCounter: { value: number };
+  /**
+   * Names of celFn helpers currently being inlined. Used to reject direct
+   * and mutual recursion (CEL has no recursion). Populated lazily — only
+   * allocated when the first helper is encountered.
+   */
+  inliningStack?: Set<string>;
 }
 
 export interface EmitResult {
@@ -101,7 +133,7 @@ export function emitCel(zone: CelZone, checker: ts.TypeChecker): EmitResult {
     contextParamName: zone.contextParam?.name && ts.isIdentifier(zone.contextParam.name)
       ? zone.contextParam.name.text
       : undefined,
-    boundIdentifiers: new Set(),
+    boundIdentifiers: new BoundIdentifierSet(),
     diagnostics: [],
     checker,
     bindCounter: { value: 0 },
@@ -868,6 +900,31 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
     if (isWhitelistedBuiltin(callee)) {
       const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
       return `${callee}(${args})`;
+    }
+
+    // A user-defined celFn helper. The callee resolves to a `celFn(...)`-
+    // marked declaration somewhere in the program; we inline its body via
+    // cel.bind, with the helper's parameters bound to the call-site
+    // arguments. See spec/20-lowering.md § celFn inlining.
+    const inlined = tryInlineCelFnCall(node, ctx);
+    if (inlined !== null) return inlined;
+  }
+
+  // Fall through to the non-whitelisted-call rejection. When the callee is
+  // an Identifier whose symbol's declaration is reachable in the program
+  // but isn't celFn-marked, we surface CEL011 (NON_CELFN_HELPER) with a
+  // pointer at celFn; otherwise the legacy CEL003 message fires.
+  if (ts.isIdentifier(node.expression)) {
+    const symbol = ctx.checker.getSymbolAtLocation(node.expression);
+    if (symbol && symbolHasExternalDeclaration(symbol)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.NON_CELFN_HELPER,
+          `\`${node.expression.text}()\` isn't a celscript helper. To call it from a zone, wrap its definition in \`celFn(...)\` from \`@celscript/core\` so the compiler can inline it.`,
+          node,
+        ),
+      );
+      return "";
     }
   }
 
@@ -2550,5 +2607,289 @@ function normalizeNumericLiteral(text: string): string {
     return parseInt(clean.slice(2), 2).toString();
   }
   return clean;
+}
+
+// ---------------------------------------------------------------------------
+// celFn helper inlining (spec § 20.5 celFn inlining, issue #4)
+//
+// At a CallExpression like `isAdminOrEditor(ctx.user)`, the compiler resolves
+// the callee's symbol via the TypeChecker. If the symbol's declaration is a
+// `VariableDeclaration` whose initializer is a call to `celFn` (imported from
+// `@celscript/core`), the call is "inlined" into the calling zone:
+//
+//   cel.bind(<param1>, <arg1>, … cel.bind(<paramN>, <argN>, <body>))
+//
+// `<body>` is the helper's arrow-function body, compiled in the *current*
+// zone's emit context with the helper's parameters added to scope. CEL is
+// side-effect-free, so always binding via `cel.bind` (even for trivial
+// arguments) is purely a code-size cost — the chain composes cleanly with
+// the rest of the lowerings.
+//
+// Helpers may transitively call other celFn helpers; recursion (direct or
+// mutual) is rejected — `tryInlineCelFnCall` tracks the inlining stack.
+// ---------------------------------------------------------------------------
+
+interface CelFnHelper {
+  /** The `celFn(...)` call expression at the helper's declaration site. */
+  readonly markerCall: ts.CallExpression;
+  /** The arrow function passed to celFn (`celFn((p) => …)`). */
+  readonly arrow: ts.ArrowFunction;
+  /** The helper's exported name — used in diagnostic messages. */
+  readonly name: string;
+}
+
+/**
+ * Resolve a call-site identifier to its celFn helper declaration, if any.
+ *
+ * Returns `null` when:
+ *  - The symbol doesn't resolve (unbound identifier)
+ *  - The symbol's declaration isn't a `VariableDeclaration` whose initializer
+ *    is `celFn(...)`
+ *  - The `celFn` call doesn't reference the `@celscript/core` export
+ *    (defensive — without this check, any locally-named `celFn` would qualify)
+ */
+function findCelFnHelper(
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+): CelFnHelper | null {
+  // Aliased imports resolve to a symbol whose declarations are the import
+  // specifier; follow the alias to the actual declaration.
+  const resolved = (symbol.flags & ts.SymbolFlags.Alias)
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
+  const decls = resolved.declarations;
+  if (!decls) return null;
+  for (const decl of decls) {
+    if (!ts.isVariableDeclaration(decl) || !decl.initializer) continue;
+    const init = decl.initializer;
+    if (!ts.isCallExpression(init)) continue;
+    if (!ts.isIdentifier(init.expression) || init.expression.text !== "celFn") continue;
+    // Defensive: confirm the `celFn` identifier resolves to the
+    // @celscript/core export. Without the check, a user-local `celFn`
+    // (e.g. a same-named utility) would falsely qualify.
+    const celFnSymbol = checker.getSymbolAtLocation(init.expression);
+    if (celFnSymbol && !isFromCelscriptCore(celFnSymbol, checker)) continue;
+    const [arg] = init.arguments;
+    if (!arg || !ts.isArrowFunction(arg)) continue;
+    if (!ts.isIdentifier(decl.name)) continue;
+    return { markerCall: init, arrow: arg, name: decl.name.text };
+  }
+  return null;
+}
+
+/**
+ * True iff the symbol's declarations originate from the `@celscript/core`
+ * ambient module declaration. Used to confirm that the `celFn` identifier
+ * a helper module imports is genuinely the marker function from core,
+ * not a shadowing local definition.
+ */
+function isFromCelscriptCore(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
+  const resolved = (symbol.flags & ts.SymbolFlags.Alias)
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
+  const decls = resolved.declarations;
+  if (!decls) return false;
+  for (const decl of decls) {
+    const source = decl.getSourceFile();
+    // The ambient `.d.ts` we splice via compile.ts has the path
+    // `/__celscript_ambient__.d.ts`. Real-world `@celscript/core` imports
+    // resolve to the package's actual files; both should match by
+    // containing `celscript/core` in the path. The first form is the one
+    // the compiler synthesizes for tests; the second is for real installs.
+    const fileName = source.fileName;
+    if (
+      fileName.includes("__celscript_ambient__") ||
+      fileName.includes("@celscript/core") ||
+      fileName.includes("celscript/core")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True iff the symbol has a declaration in a different source file than the
+ * zone being compiled. Used to decide whether to emit `CEL011 NON_CELFN_HELPER`
+ * (an external function call without the marker) vs. the legacy
+ * `CEL003 NON_WHITELISTED_CALL` (a same-file or unresolved identifier).
+ */
+function symbolHasExternalDeclaration(symbol: ts.Symbol): boolean {
+  if (!symbol.declarations) return false;
+  return symbol.declarations.some((d) => {
+    const fileName = d.getSourceFile().fileName;
+    // Ambient and lib files are not user-defined helpers — they're
+    // type-only declarations the resolver provides. Don't surface
+    // NON_CELFN_HELPER for those.
+    if (fileName.includes("__celscript_")) return false;
+    if (fileName.endsWith(".d.ts")) return false;
+    return true;
+  });
+}
+
+/**
+ * Attempt to inline a celFn-marked helper at a call site.
+ *
+ * Returns:
+ *  - A CEL string on successful inlining
+ *  - `""` on inlining failure with a diagnostic emitted (CEL012/CEL013)
+ *  - `null` when the callee doesn't resolve to a celFn helper — the caller
+ *    falls through to its existing rejection path
+ */
+function tryInlineCelFnCall(
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): string | null {
+  if (!ts.isIdentifier(call.expression)) return null;
+  const symbol = ctx.checker.getSymbolAtLocation(call.expression);
+  if (!symbol) return null;
+  const helper = findCelFnHelper(symbol, ctx.checker);
+  if (!helper) return null;
+
+  // Recursion guard — direct or mutual recursion in helpers isn't
+  // supported (CEL has no recursion). Track the inlining stack on the
+  // context and bail when a helper is already being inlined.
+  ctx.inliningStack ??= new Set();
+  const stack = ctx.inliningStack;
+  if (stack.has(helper.name)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        `Helper \`${helper.name}\` calls itself (directly or via another celFn). Recursion has no CEL form — refactor as iteration via \`.exists\` / \`.all\` macros.`,
+        call,
+      ),
+    );
+    return "";
+  }
+
+  // Validate parameter shapes (CEL013). Any rejection here aborts before
+  // we attempt to emit the body.
+  if (!validateHelperParameters(helper, call, ctx)) {
+    return "";
+  }
+
+  if (helper.arrow.parameters.length !== call.arguments.length) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        `Helper \`${helper.name}\` expects ${String(helper.arrow.parameters.length)} argument(s) but the call provides ${String(call.arguments.length)}.`,
+        call,
+      ),
+    );
+    return "";
+  }
+
+  // Build cel.bind bindings: each helper parameter is bound to the
+  // corresponding call-site argument. `emitWithBindingsAround` handles the
+  // recursive emit of the body with each bound name visible.
+  const bindings: ConstBinding[] = [];
+  for (let i = 0; i < helper.arrow.parameters.length; i++) {
+    const p = helper.arrow.parameters[i];
+    const a = call.arguments[i];
+    if (!p || !a || !ts.isIdentifier(p.name)) continue;
+    bindings.push({ name: p.name.text, source: a });
+  }
+
+  // Emit the helper body inside the bindings scope. The helper's body
+  // lives in a different SourceFile than the zone, but the TypeChecker
+  // works across files, and `emit()`'s identifier resolution keys off
+  // `boundIdentifiers` (which the bindings populate). The contextParamName
+  // strip applies only to the outer zone's parameter — the helper's
+  // parameters get the standard bound-identifier treatment instead.
+  const bodySaveLen = ctx.diagnostics.length;
+  stack.add(helper.name);
+  let result: string | null = null;
+  try {
+    const body = helper.arrow.body;
+    result = emitWithBindingsAround(
+      bindings,
+      () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
+      ctx,
+    );
+  } finally {
+    stack.delete(helper.name);
+  }
+
+  // Rewrite any body-level diagnostics so they point at the call site and
+  // name the helper. Authors compile a zone, not a helper; surfacing diags
+  // at the helper's source range (in a different file) leaves them with no
+  // useful pointer. Rewriting concentrates the actionable info at the call.
+  const newDiags = ctx.diagnostics.splice(bodySaveLen);
+  for (const d of newDiags) {
+    if (d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID) {
+      // Diagnostic was emitted by a transitive celFn call; keep as-is.
+      ctx.diagnostics.push(d);
+      continue;
+    }
+    ctx.diagnostics.push({
+      code: DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+      severity: d.severity,
+      message: `Helper \`${helper.name}\` body uses unsupported syntax (${d.code}): ${d.message}`,
+      range: { start: call.getStart(), end: call.getEnd() },
+    });
+  }
+
+  return result ?? "";
+}
+
+/**
+ * Validate a helper's parameter shapes. Emits one `CEL013` diagnostic per
+ * disallowed parameter and returns `false` if any parameter failed
+ * validation. Successful parameters are plain identifiers — rest, default,
+ * destructured, and function-typed shapes are all rejected.
+ */
+function validateHelperParameters(
+  helper: CelFnHelper,
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  let ok = true;
+  for (const p of helper.arrow.parameters) {
+    if (p.dotDotDotToken) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+          `Helper \`${helper.name}\` uses a rest parameter (\`...\`) — celscript has no variadic call form. List the arguments explicitly.`,
+          call,
+        ),
+      );
+      ok = false;
+      continue;
+    }
+    if (p.initializer) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+          `Helper \`${helper.name}\` has a parameter with a default value. Pass the value at the call site instead.`,
+          call,
+        ),
+      );
+      ok = false;
+      continue;
+    }
+    if (!ts.isIdentifier(p.name)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+          `Helper \`${helper.name}\` uses a destructured parameter. Helpers must bind each parameter as a single identifier.`,
+          call,
+        ),
+      );
+      ok = false;
+      continue;
+    }
+    if (p.type && ts.isFunctionTypeNode(p.type)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+          `Helper \`${helper.name}\` has a function-typed parameter. CEL has no first-class functions; pass the value the helper would compute instead.`,
+          call,
+        ),
+      );
+      ok = false;
+      continue;
+    }
+  }
+  return ok;
 }
 

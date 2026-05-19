@@ -2108,3 +2108,297 @@ describe("compile — destructuring bindings (#8)", () => {
     });
   });
 });
+
+/**
+ * Conformance tests for celFn helper inlining (issue #4).
+ *
+ * Each test passes both a helper module (via `additionalFiles`) and a zone
+ * that imports + calls the helper. Expected CEL is derived from the spec's
+ * lowering table — every call site lowers to a `cel.bind` chain that binds
+ * the helper's parameters to the call-site arguments before emitting the
+ * helper's body.
+ */
+describe("compile — celFn helpers (#4)", () => {
+  function compileWithHelpers(opts: {
+    zone: string;
+    helpers: Record<string, string>;
+  }) {
+    return compile(opts.zone, { additionalFiles: opts.helpers });
+  }
+  function celOfZone(opts: {
+    zone: string;
+    helpers: Record<string, string>;
+  }): string {
+    const r = compileWithHelpers(opts);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("inlining", () => {
+    it("inlines a single-parameter helper at one call site", () => {
+      // Spec § 20.5: `helper(arg)` lowers to `cel.bind(<param>, <arg>, <body>)`.
+      // The helper body is compiled with the parameter in scope.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { isAdmin } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string } };\n` +
+          `export default expr<Ctx>((ctx) => isAdmin(ctx.user));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isAdmin = celFn(\n` +
+            `  (u: { role: string }) => u.role === "admin"\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe('cel.bind(u, user, u.role == "admin")');
+    });
+
+    it("inlines a multi-parameter helper", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { within } from "./helpers";\n` +
+          `export type Ctx = { val: number; lo: number; hi: number };\n` +
+          `export default expr<Ctx>((ctx) => within(ctx.val, ctx.lo, ctx.hi));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const within = celFn(\n` +
+            `  (v: number, lo: number, hi: number) => v >= lo && v <= hi\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(
+        "cel.bind(v, val, cel.bind(lo, lo, cel.bind(hi, hi, v >= lo && v <= hi)))",
+      );
+    });
+
+    it("composes with the surrounding zone — call as one conjunct", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { isAdmin } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string }; req: { method: string } };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          `  isAdmin(ctx.user) && ctx.req.method === "GET"\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isAdmin = celFn(\n` +
+            `  (u: { role: string }) => u.role === "admin"\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(
+        'cel.bind(u, user, u.role == "admin") && req.method == "GET"',
+      );
+    });
+
+    it("inlines two distinct helpers in the same zone", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { isAdmin, isAdult } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string; age: number } };\n` +
+          `export default expr<Ctx>((ctx) => isAdmin(ctx.user) || isAdult(ctx.user));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isAdmin = celFn(\n` +
+            `  (u: { role: string }) => u.role === "admin"\n` +
+            `);\n` +
+            `export const isAdult = celFn(\n` +
+            `  (u: { age: number }) => u.age >= 18\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(
+        'cel.bind(u, user, u.role == "admin") || cel.bind(u, user, u.age >= 18)',
+      );
+    });
+
+    it("a helper that calls another helper inlines transitively", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { hasAccess } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string } };\n` +
+          `export default expr<Ctx>((ctx) => hasAccess(ctx.user));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `const isAdmin = celFn((u: { role: string }) => u.role === "admin");\n` +
+            `const isEditor = celFn((u: { role: string }) => u.role === "editor");\n` +
+            `export const hasAccess = celFn(\n` +
+            `  (u: { role: string }) => isAdmin(u) || isEditor(u)\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(
+        'cel.bind(u, user, cel.bind(u, u, u.role == "admin") || cel.bind(u, u, u.role == "editor"))',
+      );
+    });
+
+    it("renamed imports still inline correctly (alias resolution)", () => {
+      // `import { isAdmin as adminCheck }` — the alias resolves to the
+      // same celFn declaration. Spec § 90.2: the marker is on the
+      // exported value, not the import name.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { isAdmin as adminCheck } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string } };\n` +
+          `export default expr<Ctx>((ctx) => adminCheck(ctx.user));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isAdmin = celFn(\n` +
+            `  (u: { role: string }) => u.role === "admin"\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe('cel.bind(u, user, u.role == "admin")');
+    });
+  });
+
+  describe("rejection paths", () => {
+    it("CEL011: a call to a non-celFn external function is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { plainFn } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          `export default expr<Ctx>((ctx) => plainFn(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `export const plainFn = (n: number) => n > 0;`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.NON_CELFN_HELPER,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL012: a helper body using `let` is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { withMutation } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          `export default expr<Ctx>((ctx) => withMutation(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const withMutation = celFn((n: number) => {\n` +
+            `  let x = n;\n` +
+            `  return x > 0;\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL013: a helper with a rest parameter is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { variadicHelper } from "./helpers";\n` +
+          `export type Ctx = { x: number };\n` +
+          `export default expr<Ctx>((ctx) => variadicHelper(ctx.x));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const variadicHelper = celFn(\n` +
+            `  (...args: number[]) => args.length > 0\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL013: a helper with a destructured parameter is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { destructured } from "./helpers";\n` +
+          `export type Ctx = { obj: { a: number } };\n` +
+          `export default expr<Ctx>((ctx) => destructured(ctx.obj));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const destructured = celFn(\n` +
+            `  ({ a }: { a: number }) => a > 0\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL013: a helper with a default parameter is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { defaulted } from "./helpers";\n` +
+          `export type Ctx = { x: number };\n` +
+          `export default expr<Ctx>((ctx) => defaulted(ctx.x));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const defaulted = celFn(\n` +
+            `  (n: number = 0) => n > 0\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL012: direct recursion is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { recurse } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          `export default expr<Ctx>((ctx) => recurse(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const recurse = celFn(\n` +
+            `  (n: number): boolean => n <= 0 ? true : recurse(n - 1)\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        ),
+      ).toBe(true);
+    });
+  });
+});

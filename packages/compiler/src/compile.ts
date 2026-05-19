@@ -17,6 +17,20 @@ export interface CompileOptions {
    *    from Node tests, or to opt out of host disk access when bundling.
    */
   readonly host?: "auto" | "node" | "browser";
+  /**
+   * Additional in-memory source files keyed by absolute virtual path.
+   *
+   * Used for two cases:
+   *  - Tests that exercise `celFn` helpers without touching disk
+   *  - The in-browser playground, where helper modules live alongside the
+   *    zone in a virtual filesystem
+   *
+   * Each entry becomes an importable module — `import { foo } from
+   * "./helpers"` resolves to `additionalFiles["/helpers.ts"]` when the zone
+   * lives at `/input.ts`. In Node host mode, real-disk imports still work
+   * alongside these; additionalFiles are merged into the virtual map.
+   */
+  readonly additionalFiles?: Readonly<Record<string, string>>;
 }
 
 export interface CompiledZone {
@@ -64,6 +78,16 @@ declare module "@celscript/core" {
     fn: (ctx: Ctx) => unknown,
     options?: ExprOptions
   ): Expression<Ctx>;
+
+  // A celscript-subset helper. The brand is type-level only; at runtime the
+  // value is the wrapped function unchanged. The compiler recognizes call
+  // sites whose callee resolves to a celFn-marked declaration and inlines
+  // the helper body via cel.bind. See spec/90-future-work.md § 90.2.
+  export type CelFn<Args extends readonly unknown[], R> =
+    ((...args: Args) => R) & { readonly __celFnBrand: "CelFn" };
+  export function celFn<Args extends readonly unknown[], R>(
+    fn: (...args: Args) => R
+  ): CelFn<Args, R>;
 }
 `;
 
@@ -110,7 +134,12 @@ const PROGRAM_OPTIONS: ts.CompilerOptions = {
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const fileName = options.fileName ?? "/input.ts";
-  const program = buildProgram(source, fileName, options.host ?? "auto");
+  const program = buildProgram(
+    source,
+    fileName,
+    options.host ?? "auto",
+    options.additionalFiles,
+  );
   const sourceFile = program.getSourceFile(fileName);
   if (!sourceFile) {
     // Should be unreachable — the host always returns our source.
@@ -178,12 +207,18 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 function buildProgram(
   source: string,
   fileName: string,
-  hostMode: "auto" | "node" | "browser"
+  hostMode: "auto" | "node" | "browser",
+  additionalFiles: Readonly<Record<string, string>> | undefined,
 ): ts.Program {
   const virtual = new Map<string, string>([
     [AMBIENT_PATH, AMBIENT_DTS],
     [fileName, source],
   ]);
+  if (additionalFiles) {
+    for (const [path, content] of Object.entries(additionalFiles)) {
+      virtual.set(path, content);
+    }
+  }
 
   // `ts.sys` is typed as a required `ts.System` but is `undefined` at runtime
   // in non-Node environments (browsers, web workers, edge). For `"auto"`
