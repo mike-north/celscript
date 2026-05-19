@@ -298,6 +298,42 @@ When the left side of `in` is a string literal AND the right side has the named 
 | `'role' in obj` where `obj` is an inline object literal `{ role: … }` | `"role" in {…}` (no lift — the user wrote a literal membership check, not a field-presence check) |
 | `'role' in ctx.user` with no Context type (browser fallback) | `"role" in user` (no type info to drive the lift) |
 
+### celFn inlining
+
+A call site whose callee resolves to a `celFn(...)`-marked declaration lowers by inlining the helper body inside a `cel.bind` chain that binds each helper parameter to the corresponding call-site argument.
+
+| TS | CEL |
+|---|---|
+| `helper(<A>)` where `helper = celFn((p) => <BODY>)` | `cel.bind(p, <A>, <BODY>)` |
+| `helper(<A>, <B>)` where `helper = celFn((p, q) => <BODY>)` | `cel.bind(p, <A>, cel.bind(q, <B>, <BODY>))` |
+
+`<BODY>` is compiled in the calling zone's emit context with the helper's parameters added to scope. CEL is side-effect-free, so always wrapping in `cel.bind` (even when the argument is trivial) is a code-size choice that simplifies composition with the rest of the lowerings — never a correctness requirement.
+
+Transitive helper calls compose by nesting:
+
+| TS | CEL |
+|---|---|
+| `outer(<A>)` where `outer = celFn((u) => inner(u))` and `inner = celFn((v) => <BODY>)` | `cel.bind(u, <A>, cel.bind(v, u, <BODY>))` |
+
+Helper resolution rules:
+
+- The call-site identifier MUST resolve to a single `VariableDeclaration` whose initializer is a `celFn(...)` call.
+- The `celFn` identifier inside the helper module MUST itself resolve to the `@celscript/core` export — a locally-named `celFn` is not sufficient.
+- Aliased imports (`import { isAdmin as adminCheck } from "./helpers"`) resolve through the alias chain.
+- Direct and mutual recursion are rejected (CEL has no recursion). Recursion detection MUST track the inlining stack across helper boundaries.
+
+Diagnostics emitted while compiling a helper body (e.g. a `let` in the body) MUST be rewritten to point at the call site and prefixed with the helper's name and the original code, so authors get an actionable error in the file they're compiling rather than at a position they can't see.
+
+Helper parameter validation (`HELPER_PARAMETER_INVALID`, `CEL013`):
+
+| Parameter shape | Reject |
+|---|---|
+| `(...args)` (rest) | Yes — CEL has no variadic call form |
+| `(x = 0)` (default) | Yes — default values are lazy semantics not in CEL |
+| `({ a })` (destructured) | Yes — each parameter must be a single identifier |
+| `(fn: (n: number) => boolean)` (function-typed) | Yes — CEL has no first-class functions |
+| Argument count mismatch at the call site | Yes — same diagnostic family |
+
 ## 20.6 Type-only annotations (erasure)
 
 | TS | CEL |

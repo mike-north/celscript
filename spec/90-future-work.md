@@ -67,6 +67,8 @@ Minor — adds a field; existing implementations that don't yet emit sourcemaps 
 
 ## 90.2 User-defined utility functions
 
+**Status: shipped (2026-05-18).** This section is preserved for historical context; the normative spec for `celFn` helpers now lives in [`10-subset.md § celFn helpers`](./10-subset.md#celfn-helpers) and [`20-lowering.md § celFn inlining`](./20-lowering.md#celfn-inlining). The diagnostic codes `CEL011`, `CEL012`, and `CEL013` are catalogued in [`30-authoring-surfaces.md`](./30-authoring-surfaces.md).
+
 ### Goal
 
 Authors should be able to define small named helpers in a celscript zone (or in a shared module imported by one) and use them in expressions, *as long as the function body stays within the celscript expression subset.* This avoids forcing every shared predicate to be inlined.

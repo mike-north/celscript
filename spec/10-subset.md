@@ -125,6 +125,7 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 | `switch (DISCR) { case <lit>: return <expr>; …; default: return …; }` | Supported with limitations — see [Switch lift](#switch-lift) |
 | `switch (true) { case <bool-expr>: return <expr>; …; default: return …; }` | Supported with limitations — same shape, predicate labels instead of literals |
 | `typeof x === "T"` / `"T" === typeof x` | Supported for `T ∈ {string, boolean, number}`; rejected for `T ∈ {object, undefined, function, symbol, bigint}` with redirect |
+| User-defined helpers via `celFn(...)` | Supported — see [§ celFn helpers](#celfn-helpers). Calls to non-`celFn` external functions emit `NON_CELFN_HELPER` (`CEL011`). |
 
 ### 10.6 Type-only annotations
 
@@ -222,6 +223,24 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 | `const { [k]: v } = obj;` (computed key) | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) | `const v = obj[k];` |
 | Destructured parameter in `.some/.every/.filter/.map` callback | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the callback body |
 | Destructured loop variable in `for-of`/`for-in` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the loop body |
+
+### celFn helpers
+
+Authors MAY factor sub-expressions out of zones into reusable helpers by wrapping an arrow function with `celFn(...)` from `@celscript/core`. The compiler resolves call sites to their helper declarations via the TypeChecker and inlines each helper body at the call site — every call lowers to a `cel.bind` chain that binds the helper's parameters to the call-site arguments.
+
+A `celFn` helper:
+
+| Constraint | Required |
+|---|---|
+| Marker | Wrapped in `celFn(...)` from `@celscript/core`. A locally-named `celFn` is not sufficient — the call must resolve to the `@celscript/core` export. |
+| Body | A single arrow expression OR a block matching one of the [body shapes](#body-shapes). The body is compiled as a celscript sub-expression — every restriction that applies to zone bodies applies to helper bodies. |
+| Parameters | Each parameter MUST be a plain identifier. Rest (`...args`), default values (`(x = 0) => …`), destructuring (`({ a }) => …`), and function-typed parameters are all rejected with `HELPER_PARAMETER_INVALID` (`CEL013`). |
+| Recursion | Direct and mutual recursion between helpers are rejected with `HELPER_BODY_INVALID` (`CEL012`). CEL has no recursion; the planned tail-call fold (see [`90-future-work.md § 90.3`](./90-future-work.md#903-tail-call-recursion--iteration-fold)) is the successor path for recursive shapes. |
+| Calls to non-`celFn` external functions | Rejected with `NON_CELFN_HELPER` (`CEL011`) — only `celFn`-marked helpers, whitelisted builtins, and array-macro callbacks can be called from a zone or helper body. |
+
+The marker is a type-level brand only; at runtime `celFn(f) === f`. JS local-eval of a wrapped `expr(...)` zone sees the helper invoked with its regular runtime behavior, matching the inlined CEL.
+
+The full lowering rules are in [`20-lowering.md` § celFn inlining](./20-lowering.md#celfn-inlining).
 
 ## Inherently rejected forms
 
