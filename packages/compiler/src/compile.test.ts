@@ -2400,5 +2400,147 @@ describe("compile — celFn helpers (#4)", () => {
         ),
       ).toBe(true);
     });
+
+    it("CEL012: mutual recursion (A → B → A) is rejected", () => {
+      // The recursion guard tracks helper identity (file:offset), not
+      // name. Mutual recursion is detected when the inner helper's body
+      // re-enters an identity already on the inlining stack.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { mutualA } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          `export default expr<Ctx>((ctx) => mutualA(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const mutualA = celFn(\n` +
+            `  (n: number): boolean => n <= 0 ? true : mutualB(n - 1)\n` +
+            `);\n` +
+            `export const mutualB = celFn(\n` +
+            `  (n: number): boolean => n <= 0 ? true : mutualA(n - 1)\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL013: argument count mismatch is rejected", () => {
+      // The helper declares two parameters; the call passes one. We
+      // bypass the TS type error with a Suppress so the test exercises
+      // the celscript validation specifically.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { twoArgs } from "./helpers";\n` +
+          `export type Ctx = { x: number };\n` +
+          `// @ts-expect-error -- intentional arity mismatch for the test\n` +
+          `export default expr<Ctx>((ctx) => twoArgs(ctx.x));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const twoArgs = celFn(\n` +
+            `  (a: number, b: number) => a + b > 0\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL013: a helper with a function-typed parameter via a type alias is rejected", () => {
+      // The original FunctionTypeNode-only check missed this case
+      // because the parameter's type annotation is a TypeReference, not
+      // a FunctionTypeNode. Resolving via the TypeChecker catches both.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { withPredicate } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          // @ts-expect-error is needed because the call site passes a number
+          // where the helper expects a function.
+          `// @ts-expect-error -- intentional type mismatch for the test\n` +
+          `export default expr<Ctx>((ctx) => withPredicate(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `type Pred = (n: number) => boolean;\n` +
+            `export const withPredicate = celFn(\n` +
+            `  (p: Pred) => p(0)\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("transitive helper failures bubble the call-site range up to the zone", () => {
+      // The outer helper calls an inner helper whose body uses `let`.
+      // The inner failure should rewrite its range to the outer zone's
+      // call site, not stay at the inner helper's declaration.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { outer } from "./helpers";\n` +
+          `export type Ctx = { n: number };\n` +
+          `export default expr<Ctx>((ctx) => outer(ctx.n));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `const inner = celFn((n: number) => {\n` +
+            `  let x = n;\n` + // body-invalid
+            `  return x > 0;\n` +
+            `});\n` +
+            `export const outer = celFn((n: number) => inner(n));`,
+        },
+      });
+      const body = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+      );
+      expect(body).toBeDefined();
+      if (!body) return;
+      // The diagnostic's range MUST point at the zone-level call site
+      // `outer(ctx.n)`, not the inner helper's body in /helpers.ts.
+      // We can confirm by checking the range against the zone source —
+      // the substring at the range should contain "outer(ctx.n)".
+      const zoneSource =
+        `import { expr } from "@celscript/core";\n` +
+        `import { outer } from "./helpers";\n` +
+        `export type Ctx = { n: number };\n` +
+        `export default expr<Ctx>((ctx) => outer(ctx.n));`;
+      const slice = zoneSource.slice(body.range.start, body.range.end);
+      expect(slice).toContain("outer(ctx.n)");
+    });
+
+    it("a same-file call to a non-celFn local function still emits CEL003 (not CEL011)", () => {
+      // Regression guard for the CEL003-vs-CEL011 decision: local same-
+      // file callees fall through to the legacy NON_WHITELISTED_CALL,
+      // because there's no helper module to point at as the fix.
+      const r = compile(
+        `import { expr } from "@celscript/core";\n` +
+          `const localHelper = (n: number) => n > 0;\n` +
+          `export default expr<{ n: number }>((ctx) => localHelper(ctx.n));`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+        ),
+      ).toBe(true);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.NON_CELFN_HELPER,
+        ),
+      ).toBe(false);
+    });
   });
 });

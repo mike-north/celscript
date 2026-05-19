@@ -82,7 +82,8 @@ declare module "@celscript/core" {
   // A celscript-subset helper. The brand is type-level only; at runtime the
   // value is the wrapped function unchanged. The compiler recognizes call
   // sites whose callee resolves to a celFn-marked declaration and inlines
-  // the helper body via cel.bind. See spec/90-future-work.md § 90.2.
+  // the helper body via cel.bind. See spec/10-subset.md § celFn helpers
+  // and spec/20-lowering.md § celFn inlining for the normative rules.
   export type CelFn<Args extends readonly unknown[], R> =
     ((...args: Args) => R) & { readonly __celFnBrand: "CelFn" };
   export function celFn<Args extends readonly unknown[], R>(

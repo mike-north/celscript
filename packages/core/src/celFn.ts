@@ -6,7 +6,9 @@ declare const __celFnBrand: unique symbol;
  * `CelFn` is a branded wrapper around a regular arrow function. The brand is
  * an opt-in marker that tells the compiler "this function's body is itself a
  * celscript expression — inline me at every call site." Without the marker,
- * any cross-module function call would be rejected (CEL003 NON_WHITELISTED_CALL).
+ * a cross-module function call is rejected with `CEL011 NON_CELFN_HELPER`
+ * (and same-file or unresolved callees fall through to the legacy
+ * `CEL003 NON_WHITELISTED_CALL`).
  *
  * The brand is a symbol-keyed phantom field with no runtime cost. The runtime
  * value is the wrapped function unchanged, so a `CelFn` is fully callable from

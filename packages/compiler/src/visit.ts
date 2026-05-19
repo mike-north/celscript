@@ -911,12 +911,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
   }
 
   // Fall through to the non-whitelisted-call rejection. When the callee is
-  // an Identifier whose symbol's declaration is reachable in the program
-  // but isn't celFn-marked, we surface CEL011 (NON_CELFN_HELPER) with a
-  // pointer at celFn; otherwise the legacy CEL003 message fires.
+  // an Identifier whose symbol's declaration lives in a *different* user
+  // source file, we surface CEL011 (NON_CELFN_HELPER) with a pointer at
+  // celFn; same-file or unresolved identifiers fall through to the legacy
+  // CEL003 message.
   if (ts.isIdentifier(node.expression)) {
     const symbol = ctx.checker.getSymbolAtLocation(node.expression);
-    if (symbol && symbolHasExternalDeclaration(symbol)) {
+    const currentFileName = node.getSourceFile().fileName;
+    if (symbol && symbolHasExternalDeclaration(symbol, currentFileName, ctx.checker)) {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.NON_CELFN_HELPER,
@@ -2636,6 +2638,14 @@ interface CelFnHelper {
   readonly arrow: ts.ArrowFunction;
   /** The helper's exported name — used in diagnostic messages. */
   readonly name: string;
+  /**
+   * Stable identity for the helper, used to detect recursion across
+   * imports. Two helpers in different files that happen to share an
+   * exported name MUST get different identities so the recursion guard
+   * doesn't false-trigger on a transitive call chain. Encoded as
+   * `<fileName>:<declaration-start>` which is unique per-declaration.
+   */
+  readonly identity: string;
 }
 
 /**
@@ -2645,8 +2655,9 @@ interface CelFnHelper {
  *  - The symbol doesn't resolve (unbound identifier)
  *  - The symbol's declaration isn't a `VariableDeclaration` whose initializer
  *    is `celFn(...)`
- *  - The `celFn` call doesn't reference the `@celscript/core` export
- *    (defensive — without this check, any locally-named `celFn` would qualify)
+ *  - The `celFn` identifier in the initializer cannot be confirmed to be
+ *    the `@celscript/core` export (defensive — locally-named `celFn` or
+ *    unresolved symbols both fail this check)
  */
 function findCelFnHelper(
   symbol: ts.Symbol,
@@ -2664,15 +2675,24 @@ function findCelFnHelper(
     const init = decl.initializer;
     if (!ts.isCallExpression(init)) continue;
     if (!ts.isIdentifier(init.expression) || init.expression.text !== "celFn") continue;
-    // Defensive: confirm the `celFn` identifier resolves to the
-    // @celscript/core export. Without the check, a user-local `celFn`
-    // (e.g. a same-named utility) would falsely qualify.
+    // The `celFn` identifier MUST resolve to the @celscript/core export.
+    // We reject when the symbol is unresolved OR resolves to anything
+    // else — without this, an unresolved `celFn` (e.g. a typo'd import
+    // that the checker couldn't bind) would silently slip through.
     const celFnSymbol = checker.getSymbolAtLocation(init.expression);
-    if (celFnSymbol && !isFromCelscriptCore(celFnSymbol, checker)) continue;
+    if (!celFnSymbol || !isFromCelscriptCore(celFnSymbol, checker)) continue;
     const [arg] = init.arguments;
     if (!arg || !ts.isArrowFunction(arg)) continue;
     if (!ts.isIdentifier(decl.name)) continue;
-    return { markerCall: init, arrow: arg, name: decl.name.text };
+    return {
+      markerCall: init,
+      arrow: arg,
+      name: decl.name.text,
+      // Stable per-declaration identity: file path + declaration start
+      // offset. Cannot collide across modules even when two helpers share
+      // a name.
+      identity: `${decl.getSourceFile().fileName}:${String(decl.getStart())}`,
+    };
   }
   return null;
 }
@@ -2709,15 +2729,31 @@ function isFromCelscriptCore(symbol: ts.Symbol, checker: ts.TypeChecker): boolea
 }
 
 /**
- * True iff the symbol has a declaration in a different source file than the
- * zone being compiled. Used to decide whether to emit `CEL011 NON_CELFN_HELPER`
- * (an external function call without the marker) vs. the legacy
- * `CEL003 NON_WHITELISTED_CALL` (a same-file or unresolved identifier).
+ * True iff the symbol has a declaration in a *different user source file*
+ * than the one the call site lives in. Used to decide whether to emit
+ * `CEL011 NON_CELFN_HELPER` (a cross-module function call without the
+ * marker) vs. the legacy `CEL003 NON_WHITELISTED_CALL` (a same-file or
+ * unresolved identifier — where the author hasn't even reached the point
+ * of factoring code into a helper module).
+ *
+ * Ambient/lib declarations don't count — they're type-only and not
+ * something the author can wrap in `celFn`.
  */
-function symbolHasExternalDeclaration(symbol: ts.Symbol): boolean {
-  if (!symbol.declarations) return false;
-  return symbol.declarations.some((d) => {
+function symbolHasExternalDeclaration(
+  symbol: ts.Symbol,
+  currentFileName: string,
+  checker: ts.TypeChecker,
+): boolean {
+  // Imported symbols have their `declarations` pointing at the local
+  // ImportSpecifier — we need to follow the alias to the real value
+  // declaration before checking file paths.
+  const resolved = (symbol.flags & ts.SymbolFlags.Alias)
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
+  if (!resolved.declarations) return false;
+  return resolved.declarations.some((d) => {
     const fileName = d.getSourceFile().fileName;
+    if (fileName === currentFileName) return false;
     // Ambient and lib files are not user-defined helpers — they're
     // type-only declarations the resolver provides. Don't surface
     // NON_CELFN_HELPER for those.
@@ -2748,10 +2784,12 @@ function tryInlineCelFnCall(
 
   // Recursion guard — direct or mutual recursion in helpers isn't
   // supported (CEL has no recursion). Track the inlining stack on the
-  // context and bail when a helper is already being inlined.
+  // context, keyed by per-declaration identity (file + offset) so that
+  // helpers with the same exported name in different modules aren't
+  // confused for each other.
   ctx.inliningStack ??= new Set();
   const stack = ctx.inliningStack;
-  if (stack.has(helper.name)) {
+  if (stack.has(helper.identity)) {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
@@ -2797,7 +2835,7 @@ function tryInlineCelFnCall(
   // strip applies only to the outer zone's parameter — the helper's
   // parameters get the standard bound-identifier treatment instead.
   const bodySaveLen = ctx.diagnostics.length;
-  stack.add(helper.name);
+  stack.add(helper.identity);
   let result: string | null = null;
   try {
     const body = helper.arrow.body;
@@ -2807,18 +2845,30 @@ function tryInlineCelFnCall(
       ctx,
     );
   } finally {
-    stack.delete(helper.name);
+    stack.delete(helper.identity);
   }
 
   // Rewrite any body-level diagnostics so they point at the call site and
   // name the helper. Authors compile a zone, not a helper; surfacing diags
   // at the helper's source range (in a different file) leaves them with no
   // useful pointer. Rewriting concentrates the actionable info at the call.
+  //
+  // Transitive CEL012 diagnostics (from a nested helper call inside this
+  // helper's body) are ALSO rewritten so the range bubbles all the way up
+  // to the outermost zone call site. We preserve the previously-prefixed
+  // message verbatim so the chain of helper names is visible.
   const newDiags = ctx.diagnostics.splice(bodySaveLen);
   for (const d of newDiags) {
     if (d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID) {
-      // Diagnostic was emitted by a transitive celFn call; keep as-is.
-      ctx.diagnostics.push(d);
+      ctx.diagnostics.push({
+        code: DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        severity: d.severity,
+        // The inner message already names the inner helper; we don't
+        // re-wrap to avoid `Helper a body uses … (CEL012): Helper b
+        // body uses …`. The outermost rewrite gets the call-site range.
+        message: d.message,
+        range: { start: call.getStart(), end: call.getEnd() },
+      });
       continue;
     }
     ctx.diagnostics.push({
@@ -2878,7 +2928,13 @@ function validateHelperParameters(
       ok = false;
       continue;
     }
-    if (p.type && ts.isFunctionTypeNode(p.type)) {
+    // Function-typed parameters — match both inline annotations
+    // (`(p: () => boolean) => …`) AND type aliases (`type Pred = (n:
+    // number) => boolean; (p: Pred) => …`). We consult the TypeChecker
+    // for call-signature presence rather than only the inline annotation
+    // node, so the alias case isn't a back door around the rejection.
+    const paramType = ctx.checker.getTypeAtLocation(p);
+    if (paramType.getCallSignatures().length > 0) {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
