@@ -509,11 +509,17 @@ function groupCondition(
       ? renderExpr(l, ctxName)
       : `${discrText} === ${renderExpr(l, ctxName)}`;
   // Callers MUST pass at least one label — `nodeFromSwitch` filters out
-  // empty groups before invoking this. The non-null assertion below
-  // documents the invariant; silently rendering "false" would hide an
-  // unexpected empty group behind a wrong branch condition.
+  // empty groups before invoking this. An explicit throw surfaces an
+  // unexpected empty group as a real bug instead of silently rendering
+  // "false" as a branch condition.
   if (labels.length === 1) {
-    return labelText(labels[0]!);
+    const only = labels[0];
+    if (only === undefined) {
+      throw new Error(
+        "groupCondition: invariant violation — empty label group",
+      );
+    }
+    return labelText(only);
   }
   return `(${labels.map(labelText).join(" || ")})`;
 }
