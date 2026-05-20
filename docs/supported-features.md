@@ -359,6 +359,52 @@ cel.bind(user, user,
 - Destructured parameter in a macro callback (`arr.some(({a}) => …)`) → `CEL019` (destructure inside the callback body)
 - Destructured `for-of` / `for-in` loop variable → `CEL019` (destructure inside the loop body)
 
+## User-defined helpers (`celFn`)
+
+Wrap a reusable arrow function in `celFn(...)` from `@celscript/core` to let it be called from a zone. Every call site is inlined at compile time as a `cel.bind` chain — there's no runtime function call in the compiled CEL.
+
+```ts
+// policy-helpers.ts
+import { celFn } from "@celscript/core";
+
+export const isAdminOrEditor = celFn(
+  (user: { role: string }) =>
+    user.role === "admin" || user.role === "editor",
+);
+```
+
+```ts
+// policy.ts
+import { expr } from "@celscript/core";
+import { isAdminOrEditor } from "./policy-helpers";
+
+export type Context = {
+  user: { role: string };
+  req: { method: string };
+};
+
+export default expr<Context>((ctx) =>
+  isAdminOrEditor(ctx.user) && ctx.req.method === "GET"
+);
+```
+
+→
+
+```cel
+cel.bind(user, user, user.role == "admin" || user.role == "editor")
+  && req.method == "GET"
+```
+
+**Rules:**
+
+- The helper must be wrapped in `celFn(...)` from `@celscript/core`. A locally-named `celFn` is not sufficient — the marker resolves through TypeScript's symbol resolution.
+- Each parameter must be a plain identifier. Rest, default, destructured, and function-typed parameters all emit `CEL013 HELPER_PARAMETER_INVALID`.
+- The helper body must satisfy the celscript subset — same restrictions as a zone body. Violations emit `CEL012 HELPER_BODY_INVALID` *at the call site*, prefixed with the helper's name.
+- Direct and mutual recursion between helpers are rejected with `CEL012`. CEL has no recursion. (The tail-call recursion fold in [`spec/90-future-work.md § 90.3`](../spec/90-future-work.md#903-tail-call-recursion--iteration-fold) will be the successor path for tail-recursive shapes.)
+- Calling an external function that isn't a `celFn` helper emits `CEL011 NON_CELFN_HELPER` with a pointer at `celFn`.
+- Aliased imports (`import { isAdmin as adminCheck }`) inline correctly through the alias chain.
+- Transitive calls (a `celFn` body that calls another `celFn`) nest cleanly.
+
 ## Entry-point shape
 
 ```ts
@@ -414,6 +460,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@celscript/core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
 | 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |
 | 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |
 | 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,filter,map,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side lift since CEL macros on maps iterate keys natively. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |

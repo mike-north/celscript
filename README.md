@@ -82,6 +82,7 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | Type casts | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)` |
 | Bindings | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks |
 | Destructuring | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults |
+| User-defined helpers | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers and transitive calls; rejects recursion and non-`celFn` external calls |
 | Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
 | Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
@@ -165,6 +166,9 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL008` | `INVALID_ZONE_SHAPE` — missing `export default expr(…)` or malformed block body |
 | `CEL009` | `IN_OVER_ARRAY` — `val in [array literal]` |
 | `CEL010` | `STATIC_TYPE_MISMATCH` — `===` between statically disjoint operand types |
+| `CEL011` | `NON_CELFN_HELPER` — call to a cross-module function that isn't wrapped in `celFn(...)` |
+| `CEL012` | `HELPER_BODY_INVALID` — a `celFn(...)` helper's body uses unsupported syntax, or recursion |
+| `CEL013` | `HELPER_PARAMETER_INVALID` — a `celFn(...)` helper uses rest / default / destructured / function-typed parameters, or arg-count mismatch |
 | `CEL015` | `UNREACHABLE_CASE_FALLTHROUGH` — `case` labels falling through into `default` (where they're unreachable) |
 | `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` — `...rest` in an object or array destructuring pattern |
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` — nested binding pattern; use two flat `const`s |
