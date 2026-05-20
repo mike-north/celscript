@@ -3044,7 +3044,7 @@ function recognizeTailCallShape(
   // identifier reference matching the helper's name. False positives
   // are caught by the structural checks below; the call-site recursion
   // guard provides a second line of defense.
-  if (!bodyMentionsName(arrow.body, helper.name)) return null;
+  if (!bodyCallsByName(arrow.body, helper.name)) return null;
 
   // Phase 1: single-parameter helpers only. Multi-parameter (e.g. with
   // a function-typed predicate) is a follow-up.
@@ -3104,6 +3104,37 @@ function recognizeTailCallShape(
       kind: "reject",
       code: "CEL021",
       message: `Helper \`${helper.name}\` recurses but the predicate arm isn't \`if (<predicate>) return <bool>;\`.`,
+    };
+  }
+
+  // The predicate itself MUST NOT contain a self-call. A predicate like
+  // `if (P || SELF(tail)) return true;` has recursion in non-tail
+  // position (the OR consumes the result of SELF before the return), so
+  // the fold would silently produce wrong CEL — either reintroducing
+  // recursion in the macro callback or referencing the unbound `tail`.
+  if (bodyCallsByName(predicateArm.predicate, helper.name)) {
+    return {
+      kind: "reject",
+      code: "CEL020",
+      message: `Helper \`${helper.name}\` recurses but the recursive call appears in the predicate arm, not in tail position. Move the recursion to the trailing \`return ${helper.name}(${destructure.tailName});\`.`,
+    };
+  }
+
+  // The predicate also MUST NOT reference the iterable parameter or
+  // tail binding by name — both would dangle in the lowered macro
+  // callback (the iterable parameter has no CEL representation; the
+  // tail binding doesn't exist in the macro's scope). The macro
+  // callback's only bound name is `head`; the predicate must depend
+  // on `head` (and the surrounding zone's bound identifiers).
+  const stray = predicateMentionsForbiddenName(predicateArm.predicate, [
+    iterableName,
+    destructure.tailName,
+  ]);
+  if (stray !== null) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\`'s predicate references \`${stray}\`, which has no representation inside the lowered macro callback. The predicate may only depend on \`${destructure.headName}\` (and surrounding zone bindings).`,
     };
   }
 
@@ -3174,21 +3205,74 @@ function recognizeTailCallShape(
 }
 
 /**
- * True iff `body` syntactically references `name` as an identifier.
- * Used to detect helpers that recurse.
+ * True iff `node` syntactically calls a function named `name` anywhere in
+ * its subtree. Used to detect helpers that recurse.
+ *
+ * Only `CallExpression` callees with that text qualify — property names
+ * (`obj.foo`), object-literal keys, destructuring property-name nodes,
+ * and bare reference uses don't count. A helper named `find` is NOT
+ * misclassified as recursive just because the body says `xs.find(...)`.
  */
-function bodyMentionsName(body: ts.Node, name: string): boolean {
+function bodyCallsByName(node: ts.Node, name: string): boolean {
   let found = false;
-  function walk(node: ts.Node): void {
+  function walk(n: ts.Node): void {
     if (found) return;
-    if (ts.isIdentifier(node) && node.text === name) {
+    if (
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === name
+    ) {
       found = true;
       return;
     }
-    ts.forEachChild(node, walk);
+    ts.forEachChild(n, walk);
   }
-  walk(body);
+  walk(node);
   return found;
+}
+
+/**
+ * Walk a predicate expression and return the first forbidden name it
+ * references in a value position, or `null` if none. Used by the tail-
+ * call recognizer to surface predicates that would dangle inside the
+ * lowered macro callback (the iterable parameter has no representation
+ * once folded; the tail binding doesn't exist in the macro's scope).
+ *
+ * Property-name positions and object-key positions are skipped — an
+ * unrelated `obj.roles` member access doesn't count as "referencing
+ * `roles`" if `roles` is the iterable parameter's name.
+ */
+function predicateMentionsForbiddenName(
+  predicate: ts.Expression,
+  forbidden: readonly string[],
+): string | null {
+  let hit: string | null = null;
+  function walk(n: ts.Node, isValuePosition: boolean): void {
+    if (hit !== null) return;
+    if (isValuePosition && ts.isIdentifier(n)) {
+      const matched = forbidden.find((f) => f === n.text);
+      if (matched !== undefined) {
+        hit = matched;
+        return;
+      }
+    }
+    if (ts.isPropertyAccessExpression(n)) {
+      walk(n.expression, true);
+      // n.name is a property name — skip, never a value reference.
+      return;
+    }
+    if (ts.isPropertyAssignment(n)) {
+      // Object literal `{ name: VALUE }` — `name` is a key (skip),
+      // VALUE is a value-position reference.
+      walk(n.initializer, true);
+      return;
+    }
+    ts.forEachChild(n, (c) => {
+      walk(c, isValuePosition);
+    });
+  }
+  walk(predicate, true);
+  return hit;
 }
 
 interface LengthZeroGuard {
@@ -3253,6 +3337,15 @@ function matchHeadTailDestructure(
   if (ts.isOmittedExpression(first) || ts.isOmittedExpression(second)) return null;
   if (first.dotDotDotToken || !second.dotDotDotToken) return null;
   if (!ts.isIdentifier(first.name) || !ts.isIdentifier(second.name)) return null;
+  // Reject any non-identity extras on the binding elements: default
+  // initializers (`const [head = D, ...tail] = xs`) and property-name
+  // renames (`const [{x: head}, ...tail] = xs`). The fold emits the
+  // macro callback with `head` as the bound name verbatim, so these
+  // extras would change behavior in subtle ways (a default doesn't
+  // fire because the macro callback always receives a list element,
+  // a property rename doesn't apply because we're array-destructuring).
+  if (first.initializer || first.propertyName) return null;
+  if (second.initializer || second.propertyName) return null;
   return { headName: first.name.text, tailName: second.name.text };
 }
 
@@ -3299,13 +3392,13 @@ function matchSelfTailCall(
     // Trailing return isn't a call — recursion is embedded in the
     // returned expression (e.g. `return 1 + SELF(t);`), not in tail
     // position.
-    if (bodyMentionsName(expr, selfName)) return false;
+    if (bodyCallsByName(expr, selfName)) return false;
     return null;
   }
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== selfName) {
     // Tail-position call is to a different function — recursion
     // (if any) lives elsewhere and isn't in tail position.
-    if (bodyMentionsName(expr, selfName)) return false;
+    if (bodyCallsByName(expr, selfName)) return false;
     return null;
   }
   // Validate the single argument is TAIL.
