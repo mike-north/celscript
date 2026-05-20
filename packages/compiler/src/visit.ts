@@ -2787,13 +2787,29 @@ function tryInlineCelFnCall(
   const helper = findCelFnHelper(symbol, ctx.checker);
   if (!helper) return null;
 
+  // Tail-call recursion fold (issue #3, spec § Tail-call recursion fold).
+  // A helper whose body recurses MUST either match a recognized
+  // shrinking-list shape — in which case the call lowers to `.exists` /
+  // `.all` on the iterable arg — or be rejected. The fold runs before
+  // the recursion guard below so we don't spuriously reject the
+  // self-call as "direct recursion": the fold consumes the recursion
+  // entirely.
+  ctx.inliningStack ??= new Set();
+  const stack = ctx.inliningStack;
+  // Skip the fold attempt when we're already inside this helper's
+  // body (we got here via a transitive helper call from another
+  // celFn). In that case the recursion guard below catches the
+  // self-call cleanly and emits CEL012.
+  if (!stack.has(helper.identity)) {
+    const folded = tryFoldTailRecursion(helper, call, ctx);
+    if (folded !== null) return folded;
+  }
+
   // Recursion guard — direct or mutual recursion in helpers isn't
   // supported (CEL has no recursion). Track the inlining stack on the
   // context, keyed by per-declaration identity (file + offset) so that
   // helpers with the same exported name in different modules aren't
   // confused for each other.
-  ctx.inliningStack ??= new Set();
-  const stack = ctx.inliningStack;
   if (stack.has(helper.identity)) {
     ctx.diagnostics.push(
       diag(
@@ -2952,5 +2968,434 @@ function validateHelperParameters(
     }
   }
   return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Tail-call recursion fold (spec § Tail-call recursion fold, issue #3)
+//
+// A celFn helper whose body recurses on a shrinking-list shape can be
+// folded into a CEL iteration macro at the call site instead of being
+// inlined as a recursive expression (which CEL has no form for). The
+// recognizer matches three shapes:
+//
+//   .exists shape:
+//     if (xs.length === 0) return false;
+//     const [head, ...tail] = xs;
+//     if (P(head)) return true;
+//     return SELF(tail);
+//   → xs.exists(head, P(head))
+//
+//   .all shape (non-negated predicate):
+//     if (xs.length === 0) return true;
+//     const [head, ...tail] = xs;
+//     if (P(head)) return false;
+//     return SELF(tail);
+//   → xs.all(head, !P(head))
+//
+//   .all shape with !-unwrap:
+//     if (xs.length === 0) return true;
+//     const [head, ...tail] = xs;
+//     if (!P(head)) return false;
+//     return SELF(tail);
+//   → xs.all(head, P(head))   (! removed for the natural .all idiom)
+//
+// Phase 1: single-parameter (iterable-only) helpers. The function-typed
+// predicate parameter variant (e.g. `anyNodeMatching(xs, predicate)`) is
+// a planned follow-up.
+//
+// Helpers that recurse but don't match the shape are rejected with
+// CEL020 (recursion not in tail position) or CEL021 (recursion is in
+// tail position but the surrounding shape isn't foldable).
+// ---------------------------------------------------------------------------
+
+/** A successfully recognized tail-call shape, ready for emit. */
+interface TailCallShape {
+  /** The arrow's only parameter — the iterable being recursed on. */
+  readonly iterableParamName: string;
+  /** The destructured head binding name (the bound name inside the macro callback). */
+  readonly headName: string;
+  /** The predicate expression. Uses `headName` as a free variable. */
+  readonly predicate: ts.Expression;
+  /** Which CEL macro to emit. */
+  readonly macro: "exists" | "all";
+  /** True iff the predicate must be wrapped in `!` when emitted. */
+  readonly negatePredicate: boolean;
+}
+
+/**
+ * Recognize a tail-call shape on a celFn helper. Returns:
+ *  - `null` if the helper doesn't recurse at all (the regular inlining
+ *    path handles non-recursive helpers).
+ *  - `{ kind: "match" }` if the recursion matches a supported pattern.
+ *  - `{ kind: "reject" }` if the helper recurses but the shape isn't
+ *    foldable — the caller emits the diagnostic at the call site.
+ */
+function recognizeTailCallShape(
+  helper: CelFnHelper,
+):
+  | { kind: "match"; shape: TailCallShape }
+  | { kind: "reject"; code: "CEL020" | "CEL021"; message: string }
+  | null {
+  const arrow = helper.arrow;
+  if (!ts.isBlock(arrow.body)) return null;
+
+  // Skip helpers that don't recurse — those go through the regular
+  // inlining path. We detect recursion structurally by looking for any
+  // identifier reference matching the helper's name. False positives
+  // are caught by the structural checks below; the call-site recursion
+  // guard provides a second line of defense.
+  if (!bodyMentionsName(arrow.body, helper.name)) return null;
+
+  // Phase 1: single-parameter helpers only. Multi-parameter (e.g. with
+  // a function-typed predicate) is a follow-up.
+  if (arrow.parameters.length !== 1) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but takes ${String(arrow.parameters.length)} parameters; the tail-call fold currently supports only single-parameter (iterable-only) helpers. Multi-parameter recursion is a planned follow-up.`,
+    };
+  }
+
+  const iterableParam = arrow.parameters[0];
+  if (!iterableParam || !ts.isIdentifier(iterableParam.name)) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but its parameter isn't a plain identifier.`,
+    };
+  }
+  const iterableName = iterableParam.name.text;
+
+  // Statement shape: exactly 4 statements (length-zero guard, destructure,
+  // predicate arm, recursive return). Anything else is rejected.
+  const stmts = arrow.body.statements;
+  if (stmts.length !== 4) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but doesn't match the tail-call fold shape: expected 4 statements (length-zero guard, destructure, predicate arm, recursive return) but got ${String(stmts.length)}.`,
+    };
+  }
+
+  // Statement 0: `if (XS.length === 0) return BASE;`
+  const baseGuard = matchLengthZeroGuard(stmts[0], iterableName);
+  if (!baseGuard) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but doesn't start with \`if (${iterableName}.length === 0) return <bool>;\`.`,
+    };
+  }
+
+  // Statement 1: `const [HEAD, ...TAIL] = XS;`
+  const destructure = matchHeadTailDestructure(stmts[1], iterableName);
+  if (!destructure) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but the second statement isn't \`const [head, ...tail] = ${iterableName};\`.`,
+    };
+  }
+
+  // Statement 2: `if (P) return EARLY;` (optionally `if (!P) return EARLY;`)
+  const predicateArm = matchPredicateArm(stmts[2]);
+  if (!predicateArm) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but the predicate arm isn't \`if (<predicate>) return <bool>;\`.`,
+    };
+  }
+
+  // Statement 3: `return SELF(TAIL);` (the tail-position recursive call)
+  const tailCall = matchSelfTailCall(
+    stmts[3],
+    helper.name,
+    destructure.tailName,
+  );
+  if (tailCall === null) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` recurses but the trailing return isn't \`return ${helper.name}(${destructure.tailName});\`.`,
+    };
+  }
+  if (tailCall === false) {
+    return {
+      kind: "reject",
+      code: "CEL020",
+      message: `Helper \`${helper.name}\` recurses but the recursive call isn't in tail position. Only \`return ${helper.name}(${destructure.tailName})\` is foldable.`,
+    };
+  }
+
+  // Base + early returns must be opposite booleans so the lift is
+  // unambiguous (one direction maps to .exists, the other to .all).
+  if (baseGuard.returnValue === predicateArm.returnValue) {
+    return {
+      kind: "reject",
+      code: "CEL021",
+      message: `Helper \`${helper.name}\` has a base case and predicate arm that both return ${String(baseGuard.returnValue)}; the lift needs opposite booleans to map cleanly to .exists / .all.`,
+    };
+  }
+
+  // Classification:
+  //   base=false, early=true  → .exists, predicate is P (no negate)
+  //   base=true,  early=false → .all,    predicate is !P
+  //   …with !P early-arm    → .all,    predicate unwraps to P
+  const isExistsShape =
+    !baseGuard.returnValue && predicateArm.returnValue;
+  const macro: "exists" | "all" = isExistsShape ? "exists" : "all";
+  // For .all: the natural form is "every element satisfies the
+  // predicate". If the user wrote `if (P) return false;` they meant
+  // "if any element fails P, return false", which in .all terms is
+  // `!P`. If they wrote `if (!P) return false;` we unwrap the `!`
+  // and get the natural P-as-predicate form.
+  let predicate = predicateArm.predicate;
+  let negatePredicate = false;
+  if (macro === "all") {
+    const unwrapped = unwrapLeadingNot(predicate);
+    if (unwrapped) {
+      predicate = unwrapped;
+    } else {
+      negatePredicate = true;
+    }
+  }
+
+  return {
+    kind: "match",
+    shape: {
+      iterableParamName: iterableName,
+      headName: destructure.headName,
+      predicate,
+      macro,
+      negatePredicate,
+    },
+  };
+}
+
+/**
+ * True iff `body` syntactically references `name` as an identifier.
+ * Used to detect helpers that recurse.
+ */
+function bodyMentionsName(body: ts.Node, name: string): boolean {
+  let found = false;
+  function walk(node: ts.Node): void {
+    if (found) return;
+    if (ts.isIdentifier(node) && node.text === name) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(body);
+  return found;
+}
+
+interface LengthZeroGuard {
+  readonly returnValue: boolean;
+}
+
+/** Match `if (NAME.length === 0) return <bool>;`. */
+function matchLengthZeroGuard(
+  stmt: ts.Statement | undefined,
+  iterableName: string,
+): LengthZeroGuard | null {
+  if (!stmt || !ts.isIfStatement(stmt)) return null;
+  if (stmt.elseStatement) return null;
+  const cond = stmt.expression;
+  if (!ts.isBinaryExpression(cond)) return null;
+  if (cond.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) return null;
+  // LHS: NAME.length
+  if (!ts.isPropertyAccessExpression(cond.left)) return null;
+  if (
+    !ts.isIdentifier(cond.left.expression) ||
+    cond.left.expression.text !== iterableName
+  ) {
+    return null;
+  }
+  if (cond.left.name.text !== "length") return null;
+  // RHS: 0
+  if (!ts.isNumericLiteral(cond.right) || cond.right.text !== "0") return null;
+  // then: return <bool>;
+  const ret = unwrapSingleReturn(stmt.thenStatement);
+  if (!ret) return null;
+  const v = boolLiteralValue(ret);
+  if (v === undefined) return null;
+  return { returnValue: v };
+}
+
+interface HeadTailDestructure {
+  readonly headName: string;
+  readonly tailName: string;
+}
+
+/** Match `const [HEAD, ...TAIL] = NAME;`. */
+function matchHeadTailDestructure(
+  stmt: ts.Statement | undefined,
+  iterableName: string,
+): HeadTailDestructure | null {
+  if (!stmt || !ts.isVariableStatement(stmt)) return null;
+  const list = stmt.declarationList;
+  if (!(list.flags & ts.NodeFlags.Const)) return null;
+  if (list.declarations.length !== 1) return null;
+  const decl = list.declarations[0];
+  if (!decl?.initializer) return null;
+  if (
+    !ts.isIdentifier(decl.initializer) ||
+    decl.initializer.text !== iterableName
+  ) {
+    return null;
+  }
+  if (!ts.isArrayBindingPattern(decl.name)) return null;
+  if (decl.name.elements.length !== 2) return null;
+  const [first, second] = decl.name.elements;
+  if (!first || !second) return null;
+  if (ts.isOmittedExpression(first) || ts.isOmittedExpression(second)) return null;
+  if (first.dotDotDotToken || !second.dotDotDotToken) return null;
+  if (!ts.isIdentifier(first.name) || !ts.isIdentifier(second.name)) return null;
+  return { headName: first.name.text, tailName: second.name.text };
+}
+
+interface PredicateArm {
+  readonly predicate: ts.Expression;
+  readonly returnValue: boolean;
+}
+
+/** Match `if (PRED) return <bool>;`. */
+function matchPredicateArm(stmt: ts.Statement | undefined): PredicateArm | null {
+  if (!stmt || !ts.isIfStatement(stmt)) return null;
+  if (stmt.elseStatement) return null;
+  const ret = unwrapSingleReturn(stmt.thenStatement);
+  if (!ret) return null;
+  const v = boolLiteralValue(ret);
+  if (v === undefined) return null;
+  return { predicate: stmt.expression, returnValue: v };
+}
+
+/**
+ * Match `return SELF(TAIL);` where SELF is the helper's name and TAIL
+ * is the destructured tail binding's name.
+ *
+ * Returns:
+ *  - the matched call if the shape is correct
+ *  - `false` if the helper's name appears in the returned expression
+ *    but NOT in tail position (CEL020 NOT_TAIL_CALL)
+ *  - `null` for any other shape (CEL021 SHAPE_UNSUPPORTED)
+ */
+function matchSelfTailCall(
+  stmt: ts.Statement | undefined,
+  selfName: string,
+  tailName: string,
+): ts.CallExpression | false | null {
+  if (!stmt) return null;
+  if (!ts.isReturnStatement(stmt) || !stmt.expression) {
+    // The trailing statement isn't a return — but recursion appears
+    // somewhere in the helper body, so it must live in a non-tail
+    // position.
+    return false;
+  }
+  const expr = stmt.expression;
+  if (!ts.isCallExpression(expr)) {
+    // Trailing return isn't a call — recursion is embedded in the
+    // returned expression (e.g. `return 1 + SELF(t);`), not in tail
+    // position.
+    if (bodyMentionsName(expr, selfName)) return false;
+    return null;
+  }
+  if (!ts.isIdentifier(expr.expression) || expr.expression.text !== selfName) {
+    // Tail-position call is to a different function — recursion
+    // (if any) lives elsewhere and isn't in tail position.
+    if (bodyMentionsName(expr, selfName)) return false;
+    return null;
+  }
+  // Validate the single argument is TAIL.
+  if (expr.arguments.length !== 1) return null;
+  const arg = expr.arguments[0];
+  if (!arg || !ts.isIdentifier(arg) || arg.text !== tailName) return null;
+  return expr;
+}
+
+/** Unwrap a `then`-statement that's either `return X;` or `{ return X; }`. */
+function unwrapSingleReturn(stmt: ts.Statement): ts.Expression | null {
+  let cur: ts.Statement = stmt;
+  if (ts.isBlock(cur)) {
+    if (cur.statements.length !== 1) return null;
+    const inner = cur.statements[0];
+    if (!inner) return null;
+    cur = inner;
+  }
+  if (!ts.isReturnStatement(cur) || !cur.expression) return null;
+  return cur.expression;
+}
+
+/** Return the inner expression of `!X`, or null if `node` isn't a `!` prefix. */
+function unwrapLeadingNot(node: ts.Expression): ts.Expression | null {
+  if (!ts.isPrefixUnaryExpression(node)) return null;
+  if (node.operator !== ts.SyntaxKind.ExclamationToken) return null;
+  return node.operand;
+}
+
+/**
+ * Try to fold a helper call as a tail-call recursion. See
+ * `recognizeTailCallShape` for the recognized patterns.
+ *
+ * Returns:
+ *  - the lowered CEL string on a successful fold
+ *  - `""` after emitting CEL020/CEL021 when the helper recurses but
+ *    the shape isn't foldable
+ *  - `null` when the helper doesn't recurse — the caller falls through
+ *    to the regular inlining path
+ */
+function tryFoldTailRecursion(
+  helper: CelFnHelper,
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): string | null {
+  const result = recognizeTailCallShape(helper);
+  if (result === null) return null;
+  if (result.kind === "reject") {
+    const code =
+      result.code === "CEL020"
+        ? DIAGNOSTIC_CODES.RECURSION_NOT_TAIL_CALL
+        : DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED;
+    ctx.diagnostics.push(diag(code, result.message, call));
+    return "";
+  }
+
+  const shape = result.shape;
+
+  // Validate the call site has exactly one argument (the iterable).
+  if (call.arguments.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        `Helper \`${helper.name}\` expects 1 argument (the iterable) but the call provides ${String(call.arguments.length)}.`,
+        call,
+      ),
+    );
+    return "";
+  }
+  const iterableArg = call.arguments[0];
+  if (!iterableArg) return "";
+
+  // Emit the iterable in the OUTER scope (no head bound yet).
+  const iterableCel = emit(iterableArg, ctx);
+
+  // Emit the predicate in a sub-scope where `head` is bound. The
+  // predicate body references `head` (the destructured first element
+  // of the helper's iterable parameter), which inside the .exists/.all
+  // macro callback becomes the macro's bound name.
+  ctx.boundIdentifiers.add(shape.headName);
+  let predicateCel: string;
+  try {
+    predicateCel = emit(shape.predicate, ctx);
+  } finally {
+    ctx.boundIdentifiers.delete(shape.headName);
+  }
+
+  const finalPredicate = shape.negatePredicate
+    ? `!(${predicateCel})`
+    : predicateCel;
+  return `${iterableCel}.${shape.macro}(${shape.headName}, ${finalPredicate})`;
 }
 
