@@ -141,6 +141,8 @@ Minor — purely additive. Existing zones continue to work.
 
 ## 90.3 Tail-call recursion → iteration fold
 
+**Status: shipped (2026-05-20) — Phase 1.** The single-parameter (iterable-only) tail-call fold is now normative. The normative spec for the recognized shapes and lowering lives in [`10-subset.md § Tail-call recursion fold`](./10-subset.md#tail-call-recursion-fold) and [`20-lowering.md § Tail-call recursion fold`](./20-lowering.md#tail-call-recursion-fold); the diagnostic codes `CEL020` and `CEL021` are catalogued in [`30-authoring-surfaces.md`](./30-authoring-surfaces.md). **Phase 2** — function-typed predicate parameter support (e.g. `anyNodeMatching(xs, predicate)`) — is deferred to a follow-up; today, recursive helpers with more than one parameter emit `CEL021 RECURSION_SHAPE_UNSUPPORTED`. The remainder of this section is preserved for historical context and to document the Phase 2 work.
+
 ### Goal
 
 A small set of recursive helpers can be transformed into CEL iteration (`.exists` / `.all` / `.filter` / `.map` / explicit `cel.bind` chain) by the compiler. This makes "recursive predicate" code natural to write in TypeScript without forcing authors into the imperative loop shapes of [§ 10.5](./10-subset.md#105-pattern-lifts).

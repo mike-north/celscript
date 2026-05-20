@@ -235,12 +235,39 @@ A `celFn` helper:
 | Marker | Wrapped in `celFn(...)` from `@celscript/core`. A locally-named `celFn` is not sufficient — the call must resolve to the `@celscript/core` export. |
 | Body | A single arrow expression OR a block matching one of the [body shapes](#body-shapes). The body is compiled as a celscript sub-expression — every restriction that applies to zone bodies applies to helper bodies. |
 | Parameters | Each parameter MUST be a plain identifier. Rest (`...args`), default values (`(x = 0) => …`), destructuring (`({ a }) => …`), and function-typed parameters are all rejected with `HELPER_PARAMETER_INVALID` (`CEL013`). |
-| Recursion | Direct and mutual recursion between helpers are rejected with `HELPER_BODY_INVALID` (`CEL012`). CEL has no recursion; the planned tail-call fold (see [`90-future-work.md § 90.3`](./90-future-work.md#903-tail-call-recursion--iteration-fold)) is the successor path for recursive shapes. |
+| Recursion | Direct and mutual recursion between helpers are rejected with `HELPER_BODY_INVALID` (`CEL012`), **except** when the body matches the [tail-call recursion fold shape](#tail-call-recursion-fold) — those folds at the call site to a CEL iteration macro and consume the recursion entirely. |
 | Calls to non-`celFn` external functions | Rejected with `NON_CELFN_HELPER` (`CEL011`) — only `celFn`-marked helpers, whitelisted builtins, and array-macro callbacks can be called from a zone or helper body. |
 
 The marker is a type-level brand only; at runtime `celFn(f) === f`. JS local-eval of a wrapped `expr(...)` zone sees the helper invoked with its regular runtime behavior, matching the inlined CEL.
 
 The full lowering rules are in [`20-lowering.md` § celFn inlining](./20-lowering.md#celfn-inlining).
+
+### Tail-call recursion fold
+
+A `celFn` helper whose body recurses on a shrinking-list shape is folded into a CEL iteration macro at the call site instead of being inlined as a recursive expression. The fold runs before the regular helper-inlining path so that recursion in the recognized shape doesn't trigger the recursion rejection (`CEL012`).
+
+A foldable helper:
+
+| Constraint | Required |
+|---|---|
+| Single parameter | The arrow takes exactly one parameter — the list being recursed on. (Multi-parameter recursion — e.g. with a function-typed predicate — is a planned follow-up.) |
+| Block body with exactly four statements | (1) length-zero base-case guard, (2) head/tail destructure, (3) predicate arm, (4) recursive tail call. |
+| Length-zero guard | `if (XS.length === 0) return BASE;` where `XS` is the parameter name and `BASE` is a bool literal. |
+| Destructure | `const [HEAD, ...TAIL] = XS;` — array rest is uniquely accepted here (the recognizer consumes it; the lowered CEL never contains a slice). |
+| Predicate arm | `if (PRED) return EARLY;` (or `if (!PRED) return EARLY;`) where `EARLY` is a bool literal opposite to `BASE`. |
+| Tail call | `return SELF(TAIL);` — the helper's own name, taking the destructured tail as its sole argument. Recursion in any other position emits `RECURSION_NOT_TAIL_CALL` (`CEL020`). |
+
+Classification of the macro:
+
+| Base case | Early arm | Macro | Notes |
+|---|---|---|---|
+| `false` | `true` | `.exists` | `if (P) return true; return SELF(t);` → `xs.exists(head, P)` |
+| `true` | `false` (non-negated `P`) | `.all` | predicate is wrapped: `xs.all(head, !P)` |
+| `true` | `false` (negated `!P`) | `.all` | `!`-unwrapped: `xs.all(head, P)` (the natural form) |
+
+Helpers that recurse but don't match the shape MUST emit `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) with a message naming the specific structural failure (missing base guard, wrong destructure, etc.). The compiler MUST NOT silently fall back to regular inlining — that would produce CEL with unbounded recursion the runtime can't evaluate.
+
+The full lowering is in [`20-lowering.md § Tail-call recursion fold`](./20-lowering.md#tail-call-recursion-fold).
 
 ## Inherently rejected forms
 
