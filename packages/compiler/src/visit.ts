@@ -121,6 +121,20 @@ interface EmitContext {
    * allocated when the first helper is encountered.
    */
   inliningStack?: Set<string>;
+  /**
+   * Function-typed celFn parameter substitutions for Phase 2 of the
+   * tail-call recursion fold (issue #3). When the macro predicate
+   * contains a call to a function-typed helper parameter (`pred(head)`
+   * inside `anyNodeMatching(xs, predicate)`), we inline the call-site
+   * arrow's body in place of the parameter call. The map keys are
+   * helper parameter names (as bound inside the helper body); the
+   * values are the arrow functions to inline (either literal call-site
+   * arrows or arrow bodies extracted from celFn helpers).
+   *
+   * Scoped per predicate emit. Outside the predicate context the map
+   * is undefined; nested predicates push and pop their own entries.
+   */
+  functionParamSubstitutions?: Map<string, ts.ArrowFunction>;
 }
 
 export interface EmitResult {
@@ -2782,6 +2796,19 @@ function tryInlineCelFnCall(
   ctx: EmitContext,
 ): string | null {
   if (!ts.isIdentifier(call.expression)) return null;
+
+  // Phase 2 of the tail-call fold (issue #3): if the callee resolves to
+  // a function-typed helper parameter that's been substituted by the
+  // fold, inline the substituted arrow's body in place of the call.
+  // This fires BEFORE celFn helper resolution because the parameter's
+  // *symbol* points at the helper's declaration (not a celFn marker);
+  // letting the regular lookup run first would just see "no celFn" and
+  // fall through.
+  const substitution = ctx.functionParamSubstitutions?.get(call.expression.text);
+  if (substitution) {
+    return inlineSubstitutedFunctionParam(substitution, call, ctx);
+  }
+
   const symbol = ctx.checker.getSymbolAtLocation(call.expression);
   if (!symbol) return null;
   const helper = findCelFnHelper(symbol, ctx.checker);
@@ -3010,16 +3037,39 @@ function validateHelperParameters(
 
 /** A successfully recognized tail-call shape, ready for emit. */
 interface TailCallShape {
-  /** The arrow's only parameter — the iterable being recursed on. */
+  /** The arrow's first parameter — the iterable being recursed on. */
   readonly iterableParamName: string;
   /** The destructured head binding name (the bound name inside the macro callback). */
   readonly headName: string;
-  /** The predicate expression. Uses `headName` as a free variable. */
+  /** The predicate expression. Uses `headName` as a free variable, plus
+   *  any of the extra parameters in `extraParams`. */
   readonly predicate: ts.Expression;
   /** Which CEL macro to emit. */
   readonly macro: "exists" | "all";
   /** True iff the predicate must be wrapped in `!` when emitted. */
   readonly negatePredicate: boolean;
+  /** Helper parameters after the iterable, in source order. Each entry
+   *  is classified by how the predicate body uses it — Phase 2. */
+  readonly extraParams: readonly TailCallExtraParam[];
+}
+
+/**
+ * A non-iterable helper parameter, classified by syntactic use in the
+ * predicate body (Phase 2).
+ *
+ * Function-typed params (parameters whose name appears as a CallExpression
+ * callee inside the predicate) MUST be supplied at the call site as an
+ * inlinable callable — either a literal arrow function or an identifier
+ * resolving to a `celFn(...)`-marked declaration. The fold inlines the
+ * arrow's body at every `pred(args)` site inside the predicate.
+ *
+ * Value-typed params (parameters used only in value positions) are bound
+ * via `cel.bind` so the predicate inside the macro callback can reference
+ * them by name.
+ */
+interface TailCallExtraParam {
+  readonly name: string;
+  readonly isCallable: boolean;
 }
 
 /**
@@ -3046,25 +3096,48 @@ function recognizeTailCallShape(
   // guard provides a second line of defense.
   if (!bodyCallsByName(arrow.body, helper.name)) return null;
 
-  // Phase 1: single-parameter helpers only. Multi-parameter (e.g. with
-  // a function-typed predicate) is a follow-up.
-  if (arrow.parameters.length !== 1) {
+  // The helper takes at least one parameter (the iterable). Extra
+  // parameters are allowed in Phase 2 — they're either function-typed
+  // (inlined at the call site) or value-typed (bound via cel.bind).
+  if (arrow.parameters.length < 1) {
     return {
       kind: "reject",
       code: "CEL021",
-      message: `Helper \`${helper.name}\` recurses but takes ${String(arrow.parameters.length)} parameters; the tail-call fold currently supports only single-parameter (iterable-only) helpers. Multi-parameter recursion is a planned follow-up.`,
+      message: `Helper \`${helper.name}\` recurses but has no parameters; the tail-call fold needs at least one parameter (the iterable being recursed on).`,
     };
   }
 
-  const iterableParam = arrow.parameters[0];
-  if (!iterableParam || !ts.isIdentifier(iterableParam.name)) {
+  // Each helper parameter MUST be a plain identifier (no rest, default,
+  // destructuring). The standard celFn parameter validator runs after the
+  // fold, so we enforce the parts the fold itself relies on here.
+  const paramNames: string[] = [];
+  for (const p of arrow.parameters) {
+    if (!ts.isIdentifier(p.name)) {
+      return {
+        kind: "reject",
+        code: "CEL021",
+        message: `Helper \`${helper.name}\` recurses but parameter \`${p.name.getText()}\` isn't a plain identifier.`,
+      };
+    }
+    if (p.dotDotDotToken || p.initializer) {
+      return {
+        kind: "reject",
+        code: "CEL021",
+        message: `Helper \`${helper.name}\` recurses but parameter \`${p.name.text}\` has a rest or default modifier; helpers must declare plain identifier parameters.`,
+      };
+    }
+    paramNames.push(p.name.text);
+  }
+  const [iterableName, ...extraNames] = paramNames;
+  if (iterableName === undefined) {
+    // Unreachable given the length check above; explicit for the
+    // type-narrowing path.
     return {
       kind: "reject",
       code: "CEL021",
-      message: `Helper \`${helper.name}\` recurses but its parameter isn't a plain identifier.`,
+      message: `Helper \`${helper.name}\` recurses but has no iterable parameter.`,
     };
   }
-  const iterableName = iterableParam.name.text;
 
   // Statement shape: exactly 4 statements (length-zero guard, destructure,
   // predicate arm, recursive return). Anything else is rejected.
@@ -3120,12 +3193,13 @@ function recognizeTailCallShape(
     };
   }
 
-  // The predicate also MUST NOT reference the iterable parameter or
+  // The predicate MUST NOT reference the iterable parameter or the
   // tail binding by name — both would dangle in the lowered macro
   // callback (the iterable parameter has no CEL representation; the
   // tail binding doesn't exist in the macro's scope). The macro
-  // callback's only bound name is `head`; the predicate must depend
-  // on `head` (and the surrounding zone's bound identifiers).
+  // callback's only bound name is `head`; the predicate may reference
+  // `head`, any extra helper parameter (those get bound separately or
+  // inlined), and surrounding zone bindings.
   const stray = predicateMentionsForbiddenName(predicateArm.predicate, [
     iterableName,
     destructure.tailName,
@@ -3134,15 +3208,16 @@ function recognizeTailCallShape(
     return {
       kind: "reject",
       code: "CEL021",
-      message: `Helper \`${helper.name}\`'s predicate references \`${stray}\`, which has no representation inside the lowered macro callback. The predicate may only depend on \`${destructure.headName}\` (and surrounding zone bindings).`,
+      message: `Helper \`${helper.name}\`'s predicate references \`${stray}\`, which has no representation inside the lowered macro callback. The predicate may only depend on \`${destructure.headName}\`, the helper's extra parameters, and surrounding zone bindings.`,
     };
   }
 
-  // Statement 3: `return SELF(TAIL);` (the tail-position recursive call)
+  // Statement 3: `return SELF(TAIL, …);` (the tail-position recursive call)
   const tailCall = matchSelfTailCall(
     stmts[3],
     helper.name,
     destructure.tailName,
+    extraNames,
   );
   if (tailCall === null) {
     return {
@@ -3192,6 +3267,15 @@ function recognizeTailCallShape(
     }
   }
 
+  // Classify each extra parameter by syntactic use in the predicate:
+  // function-typed iff it appears as a CallExpression callee, otherwise
+  // value-typed. Callable params will be inlined at call sites; value-
+  // typed params are bound via cel.bind around the macro call.
+  const extraParams: TailCallExtraParam[] = extraNames.map((name) => ({
+    name,
+    isCallable: bodyCallsByName(predicateArm.predicate, name),
+  }));
+
   return {
     kind: "match",
     shape: {
@@ -3200,6 +3284,7 @@ function recognizeTailCallShape(
       predicate,
       macro,
       negatePredicate,
+      extraParams,
     },
   };
 }
@@ -3379,6 +3464,7 @@ function matchSelfTailCall(
   stmt: ts.Statement | undefined,
   selfName: string,
   tailName: string,
+  extraParamNames: readonly string[],
 ): ts.CallExpression | false | null {
   if (!stmt) return null;
   if (!ts.isReturnStatement(stmt) || !stmt.expression) {
@@ -3401,10 +3487,22 @@ function matchSelfTailCall(
     if (bodyCallsByName(expr, selfName)) return false;
     return null;
   }
-  // Validate the single argument is TAIL.
-  if (expr.arguments.length !== 1) return null;
-  const arg = expr.arguments[0];
-  if (!arg || !ts.isIdentifier(arg) || arg.text !== tailName) return null;
+  // Validate arg shape:
+  //   position 0: the destructured tail binding
+  //   positions 1..N: the helper's extra parameters, passed unchanged
+  //
+  // Anything else (mutated extras, swapped order, missing args) means
+  // the recursion can't be folded — only the iterable position changes
+  // across iterations, which is what `.exists` / `.all` model.
+  const expected = 1 + extraParamNames.length;
+  if (expr.arguments.length !== expected) return null;
+  const first = expr.arguments[0];
+  if (!first || !ts.isIdentifier(first) || first.text !== tailName) return null;
+  for (let i = 0; i < extraParamNames.length; i++) {
+    const arg = expr.arguments[i + 1];
+    const expectedName = extraParamNames[i];
+    if (!arg || !ts.isIdentifier(arg) || arg.text !== expectedName) return null;
+  }
   return expr;
 }
 
@@ -3456,13 +3554,17 @@ function tryFoldTailRecursion(
   }
 
   const shape = result.shape;
+  const expectedArgs = 1 + shape.extraParams.length;
 
-  // Validate the call site has exactly one argument (the iterable).
-  if (call.arguments.length !== 1) {
+  // Validate the call site has the right argument count. The recognizer
+  // already validated that the recursive call inside the helper matches
+  // the helper's parameter count; this check catches a different bug:
+  // a caller invoking the helper with the wrong arity.
+  if (call.arguments.length !== expectedArgs) {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
-        `Helper \`${helper.name}\` expects 1 argument (the iterable) but the call provides ${String(call.arguments.length)}.`,
+        `Helper \`${helper.name}\` expects ${String(expectedArgs)} argument(s) (the iterable and ${String(shape.extraParams.length)} extra parameter(s)) but the call provides ${String(call.arguments.length)}.`,
         call,
       ),
     );
@@ -3471,24 +3573,168 @@ function tryFoldTailRecursion(
   const iterableArg = call.arguments[0];
   if (!iterableArg) return "";
 
-  // Emit the iterable in the OUTER scope (no head bound yet).
+  // Resolve each extra-parameter argument:
+  //   callable param → must be an inlineable arrow (literal arrow or
+  //     a celFn helper resolved via the TypeChecker). Stored in a per-
+  //     predicate substitution map and inlined when the emitter sees
+  //     a call to this parameter.
+  //   value param    → bound via cel.bind around the macro call so the
+  //     name is visible inside the macro callback.
+  const substitutions = new Map<string, ts.ArrowFunction>();
+  const valueBindings: ConstBinding[] = [];
+  for (let i = 0; i < shape.extraParams.length; i++) {
+    const slot = shape.extraParams[i];
+    const arg = call.arguments[i + 1];
+    if (!slot || !arg) return "";
+    if (slot.isCallable) {
+      const arrow = resolveCallableArg(arg, ctx.checker);
+      if (!arrow) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+            `Helper \`${helper.name}\` calls its parameter \`${slot.name}\` as a function. The call-site argument must be an arrow function or a \`celFn(...)\`-marked helper so the compiler can inline its body.`,
+            arg,
+          ),
+        );
+        return "";
+      }
+      substitutions.set(slot.name, arrow);
+    } else {
+      valueBindings.push({ name: slot.name, source: arg });
+    }
+  }
+
+  // Emit the iterable in the OUTER scope (no head bound yet, no
+  // substitutions in effect — the iterable expression is a regular
+  // celscript sub-expression).
   const iterableCel = emit(iterableArg, ctx);
 
-  // Emit the predicate in a sub-scope where `head` is bound. The
-  // predicate body references `head` (the destructured first element
-  // of the helper's iterable parameter), which inside the .exists/.all
-  // macro callback becomes the macro's bound name.
+  // Build the macro call. Value-typed extra params are bound via
+  // cel.bind around the macro call; the predicate runs inside the
+  // macro callback with `head` bound and the substitution map active
+  // for any callable-param calls.
+  const result_cel = emitWithBindingsAround(
+    valueBindings,
+    () => emitTailCallMacro(shape, iterableCel, substitutions, ctx),
+    ctx,
+  );
+  return result_cel ?? "";
+}
+
+/**
+ * Emit the `.exists` / `.all` macro call for a recognized tail-call
+ * shape. `iterableCel` is already emitted in the outer scope; this
+ * function takes care of binding `head`, activating the function-typed
+ * parameter substitution map, and emitting the predicate.
+ */
+function emitTailCallMacro(
+  shape: TailCallShape,
+  iterableCel: string,
+  substitutions: Map<string, ts.ArrowFunction>,
+  ctx: EmitContext,
+): string {
+  // Activate the substitution map for the predicate emit. Nesting is
+  // supported: if we're already inside a fold's predicate and recurse
+  // into another fold, the inner activation pushes its own map and
+  // the outer one restores on unwind.
+  const prevSubs = ctx.functionParamSubstitutions;
+  ctx.functionParamSubstitutions = substitutions;
   ctx.boundIdentifiers.add(shape.headName);
   let predicateCel: string;
   try {
     predicateCel = emit(shape.predicate, ctx);
   } finally {
     ctx.boundIdentifiers.delete(shape.headName);
+    ctx.functionParamSubstitutions = prevSubs;
   }
-
   const finalPredicate = shape.negatePredicate
     ? `!(${predicateCel})`
     : predicateCel;
   return `${iterableCel}.${shape.macro}(${shape.headName}, ${finalPredicate})`;
+}
+
+/**
+ * Resolve a call-site argument to an arrow function whose body can be
+ * inlined for a function-typed helper parameter. Two forms are accepted:
+ *
+ *  1. A literal arrow function passed inline:
+ *       anyNodeMatching(xs, (n) => n.kind === "leaf")
+ *
+ *  2. An identifier resolving to a `celFn(...)`-marked declaration:
+ *       const isLeaf = celFn((n: Node) => n.kind === "leaf");
+ *       anyNodeMatching(xs, isLeaf)
+ *
+ * Anything else (a runtime value, an external function reference) returns
+ * null — the caller emits `CEL013 HELPER_PARAMETER_INVALID`.
+ */
+function resolveCallableArg(
+  arg: ts.Expression,
+  checker: ts.TypeChecker,
+): ts.ArrowFunction | null {
+  if (ts.isArrowFunction(arg)) return arg;
+  if (ts.isIdentifier(arg)) {
+    const symbol = checker.getSymbolAtLocation(arg);
+    if (!symbol) return null;
+    const helper = findCelFnHelper(symbol, checker);
+    return helper?.arrow ?? null;
+  }
+  return null;
+}
+
+/**
+ * Inline a function-typed celFn parameter call. The parameter's name is
+ * in `call.expression.text`; the substituted arrow lives in
+ * `ctx.functionParamSubstitutions`. We emit the arrow's body with each
+ * parameter bound (via cel.bind) to the corresponding call argument.
+ *
+ * Mirrors the celFn inlining path structurally, but doesn't go through
+ * helper resolution — the arrow comes from the substitution map
+ * directly.
+ */
+function inlineSubstitutedFunctionParam(
+  arrow: ts.ArrowFunction,
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): string {
+  // The arrow's parameters must be plain identifiers — the call-site
+  // resolver only accepts inlineable arrows, so this is a sanity check.
+  const paramBindings: ConstBinding[] = [];
+  if (arrow.parameters.length !== call.arguments.length) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        `Inlined predicate expects ${String(arrow.parameters.length)} argument(s) but the call site provides ${String(call.arguments.length)}.`,
+        call,
+      ),
+    );
+    return "";
+  }
+  for (let i = 0; i < arrow.parameters.length; i++) {
+    const p = arrow.parameters[i];
+    const a = call.arguments[i];
+    if (!p || !a) return "";
+    if (!ts.isIdentifier(p.name)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+          `Inlined predicate has a non-identifier parameter; only plain identifiers are supported.`,
+          p,
+        ),
+      );
+      return "";
+    }
+    paramBindings.push({ name: p.name.text, source: a });
+  }
+
+  // The arrow's body is a celscript sub-expression. Emit it with the
+  // arrow's parameters bound — same machinery as regular celFn helper
+  // inlining via emitWithBindingsAround.
+  const body = arrow.body;
+  const result = emitWithBindingsAround(
+    paramBindings,
+    () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
+    ctx,
+  );
+  return result ?? "";
 }
 
