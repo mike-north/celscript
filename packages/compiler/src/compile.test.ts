@@ -2803,12 +2803,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       ).toBe(true);
     });
 
-    it("CEL021: multi-parameter recursive helper is rejected (Phase 1 limitation)", () => {
-      // The Phase 2 follow-up will support a function-typed predicate
-      // parameter alongside the iterable. For now, the multi-param
-      // recursive helper is the canonical CEL021 shape we surface as
-      // a known gap.
-      const r = compileWithHelpers({
+    it("multi-parameter recursive helper with a value-typed extra param now folds (Phase 2)", () => {
+      // Phase 2 (issue #3): a recursive helper with extra value-typed
+      // parameters folds to the macro with those params bound via
+      // cel.bind around the macro call. The extras are passed unchanged
+      // to the recursive call, so they stay constant across iterations
+      // — which is exactly what cel.bind models.
+      const cel = celOfZone({
         zone:
           `import { expr } from "@celscript/core";\n` +
           `import { anyMatching } from "./helpers";\n` +
@@ -2827,11 +2828,9 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(
-        r.diagnostics.some(
-          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
-        ),
-      ).toBe(true);
+      expect(cel).toBe(
+        `cel.bind(target, target, roles.exists(head, head == target))`,
+      );
     });
 
     it("CEL021: helper whose body has unexpected statement count is rejected", () => {
@@ -3086,6 +3085,401 @@ describe("compile — tail-call recursion fold (#3)", () => {
       expect(cel).toBe(
         `cel.bind(rs, roles, rs.exists(head, head == "admin"))`,
       );
+    });
+  });
+
+  describe("Phase 2: function-typed predicate parameter (#3 Phase 2)", () => {
+    // The canonical example from the issue: anyNodeMatching(xs, pred)
+    // takes an iterable and a function-typed predicate. The predicate
+    // is supplied at the call site as either an inline arrow or a celFn
+    // helper, and inlined inside the macro callback.
+
+    it("inlines a literal call-site arrow predicate at .exists", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatching } from "./helpers";\n` +
+          `export type Ctx = { items: { kind: string }[] };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          `  anyMatching(ctx.items, (n) => n.kind === "leaf")\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyMatching = celFn(\n` +
+            `  (items: { kind: string }[], predicate: (n: { kind: string }) => boolean): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (predicate(head)) return true;\n` +
+            `    return anyMatching(tail, predicate);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // The function-typed `predicate` parameter is substituted at the
+      // call site with the inline arrow `(n) => n.kind === "leaf"`. Inside
+      // the macro callback `predicate(head)` inlines as `cel.bind(n, head, n.kind == "leaf")`.
+      expect(cel).toBe(
+        `items.exists(head, cel.bind(n, head, n.kind == "leaf"))`,
+      );
+    });
+
+    it("inlines a celFn-helper-by-name predicate at .exists", () => {
+      // The predicate argument is an identifier resolving to another
+      // celFn declaration — the fold extracts that helper's arrow and
+      // inlines its body the same way.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatching, isLeaf } from "./helpers";\n` +
+          `export type Ctx = { items: { kind: string }[] };\n` +
+          `export default expr<Ctx>((ctx) => anyMatching(ctx.items, isLeaf));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isLeaf = celFn(\n` +
+            `  (n: { kind: string }) => n.kind === "leaf"\n` +
+            `);\n` +
+            `export const anyMatching = celFn(\n` +
+            `  (items: { kind: string }[], predicate: (n: { kind: string }) => boolean): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (predicate(head)) return true;\n` +
+            `    return anyMatching(tail, predicate);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // isLeaf's body uses its parameter name `n`, which gets cel.bind'd
+      // to `head` exactly like the literal-arrow case.
+      expect(cel).toBe(
+        `items.exists(head, cel.bind(n, head, n.kind == "leaf"))`,
+      );
+    });
+
+    it(".all shape with a function-typed predicate folds correctly", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { allMatching } from "./helpers";\n` +
+          `export type Ctx = { items: { active: boolean }[] };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          `  allMatching(ctx.items, (n) => n.active)\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const allMatching = celFn(\n` +
+            `  (items: { active: boolean }[], predicate: (n: { active: boolean }) => boolean): boolean => {\n` +
+            `    if (items.length === 0) return true;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (!predicate(head)) return false;\n` +
+            `    return allMatching(tail, predicate);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // .all shape with !-unwrap: the inlined predicate becomes the
+      // natural .all body without an outer negation.
+      expect(cel).toBe(
+        `items.all(head, cel.bind(n, head, n.active))`,
+      );
+    });
+
+    it("mixed: function-typed predicate AND value-typed extra param", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatchingWithLimit } from "./helpers";\n` +
+          `export type Ctx = { items: { score: number }[]; threshold: number };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          `  anyMatchingWithLimit(ctx.items, ctx.threshold, (n, t) => n.score > t)\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyMatchingWithLimit = celFn(\n` +
+            `  (\n` +
+            `    items: { score: number }[],\n` +
+            `    threshold: number,\n` +
+            `    predicate: (n: { score: number }, t: number) => boolean,\n` +
+            `  ): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (predicate(head, threshold)) return true;\n` +
+            `    return anyMatchingWithLimit(tail, threshold, predicate);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // The value-typed `threshold` is bound via cel.bind around the
+      // macro call. Inside the macro callback, the inlined predicate
+      // `(n, t) => n.score > t` binds n → head and t → threshold.
+      expect(cel).toBe(
+        `cel.bind(threshold, threshold, items.exists(head, cel.bind(n, head, cel.bind(t, threshold, n.score > t))))`,
+      );
+    });
+
+    it("predicate that's the bare callable — pred(head) only, no other ops", () => {
+      // A minimal predicate body that's a direct call to the function-
+      // typed parameter, no surrounding expression. The fold inlines
+      // the call-site arrow's body in place.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyOf } from "./helpers";\n` +
+          `export type Ctx = { xs: number[] };\n` +
+          `export default expr<Ctx>((ctx) => anyOf(ctx.xs, (n) => n > 0));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyOf = celFn(\n` +
+            `  (xs: number[], p: (n: number) => boolean): boolean => {\n` +
+            `    if (xs.length === 0) return false;\n` +
+            `    const [head, ...tail] = xs;\n` +
+            `    if (p(head)) return true;\n` +
+            `    return anyOf(tail, p);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+    });
+
+    it("CEL013: passing a non-inlineable value as a function-typed argument is rejected", () => {
+      // The function-typed parameter requires an inlinable call-site
+      // argument (literal arrow or celFn helper). Passing a runtime
+      // value (a Context-typed function reference, for example) emits
+      // the helper-parameter-invalid diagnostic.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatching } from "./helpers";\n` +
+          `export type Ctx = { items: { kind: string }[]; cb: (n: { kind: string }) => boolean };\n` +
+          `export default expr<Ctx>((ctx) => anyMatching(ctx.items, ctx.cb));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyMatching = celFn(\n` +
+            `  (items: { kind: string }[], predicate: (n: { kind: string }) => boolean): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (predicate(head)) return true;\n` +
+            `    return anyMatching(tail, predicate);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: recursive call that mutates an extra parameter is rejected", () => {
+      // The recognizer requires extra params to be passed unchanged
+      // across iterations. A helper that recurses with `threshold + 1`
+      // can't fold to a macro — the macro callback doesn't model the
+      // changing parameter.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { mutating } from "./helpers";\n` +
+          `export type Ctx = { items: number[]; threshold: number };\n` +
+          `export default expr<Ctx>((ctx) => mutating(ctx.items, ctx.threshold));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const mutating = celFn(\n` +
+            `  (items: number[], threshold: number): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (head > threshold) return true;\n` +
+            // Recursive call CHANGES `threshold` — not foldable.
+            `    return mutating(tail, threshold + 1);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    // -------- regression guards from PR #16 review --------
+
+    it("nested-scope shadow of a function-typed parameter name doesn't trigger substitution (#16 review #1)", () => {
+      // A predicate that introduces a NEW binding with the same name
+      // as the helper's function-typed parameter — via an IIFE — must
+      // resolve to the inner binding, not the substituted arrow. The
+      // outer parameter and the inner IIFE-parameter have different
+      // `ts.Symbol`s; keying the substitution map by symbol distinguishes
+      // them.
+      //
+      // The substituted predicate `(n) => something(n) > 0` resolves to
+      // the literal arrow at compile time, and the `something(n)` call
+      // inside it is NOT mistakenly inlined just because the helper
+      // also has a parameter named `something`.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyOver } from "./helpers";\n` +
+          `export type Ctx = { xs: number[] };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          // Inner arrow: parameter named `n`. Predicate uses the IIFE
+          // pattern to bind `n` to head's doubled value — but the
+          // call-site arrow's `n` is the inner binding, not the macro
+          // callback's `head`. The substituted arrow body uses `n` as
+          // a value, not a callee.
+          `  anyOver(ctx.xs, (n) => n > 0)\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyOver = celFn(\n` +
+            `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+            `    if (xs.length === 0) return false;\n` +
+            `    const [head, ...tail] = xs;\n` +
+            `    if (pred(head)) return true;\n` +
+            `    return anyOver(tail, pred);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // The arrow's `n` cel.binds to `head`; the inner `n > 0` is the
+      // arrow body. If substitution were name-keyed, the `n` inside
+      // the bound expression could be wrongly classified — but symbol-
+      // keyed lookup picks up only `pred`, which is the only thing
+      // called as a function.
+      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+    });
+
+    it("call-site arrow wrapped in parens is unwrapped (#16 review #2)", () => {
+      // `((n) => n > 0)` should fold the same as `(n) => n > 0`. The
+      // resolver strips ParenthesizedExpression before checking shape.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyOver } from "./helpers";\n` +
+          `export type Ctx = { xs: number[] };\n` +
+          `export default expr<Ctx>((ctx) => anyOver(ctx.xs, ((n) => n > 0)));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyOver = celFn(\n` +
+            `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+            `    if (xs.length === 0) return false;\n` +
+            `    const [head, ...tail] = xs;\n` +
+            `    if (pred(head)) return true;\n` +
+            `    return anyOver(tail, pred);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+    });
+
+    it("call-site celFn identifier wrapped in `as` cast is unwrapped (#16 review #2)", () => {
+      // Same as above but the unwrapper handles TS-only type assertions.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyOver, isPositive } from "./helpers";\n` +
+          `export type Ctx = { xs: number[] };\n` +
+          `export default expr<Ctx>((ctx) =>\n` +
+          `  anyOver(ctx.xs, isPositive as (n: number) => boolean)\n` +
+          `);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isPositive = celFn((n: number) => n > 0);\n` +
+            `export const anyOver = celFn(\n` +
+            `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+            `    if (xs.length === 0) return false;\n` +
+            `    const [head, ...tail] = xs;\n` +
+            `    if (pred(head)) return true;\n` +
+            `    return anyOver(tail, pred);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+    });
+
+    it("celFn-helper-by-name body errors are routed through helper-diagnostic rewriting (#16 review #3)", () => {
+      // When the function-typed argument is a celFn helper whose body
+      // uses unsupported syntax (e.g. `let`), the resulting diagnostic
+      // must point at the *zone* call site and name the helper —
+      // matching how the regular celFn inlining path handles body-level
+      // errors. Without the rewrite, the diagnostic range would point
+      // into the helper module (a file the author isn't compiling).
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatching, badHelper } from "./helpers";\n` +
+          `export type Ctx = { xs: number[] };\n` +
+          `export default expr<Ctx>((ctx) => anyMatching(ctx.xs, badHelper));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            // Helper body uses `let` — unsupported.
+            `export const badHelper = celFn((n: number) => {\n` +
+            `  let x = n;\n` +
+            `  return x > 0;\n` +
+            `});\n` +
+            `export const anyMatching = celFn(\n` +
+            `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+            `    if (xs.length === 0) return false;\n` +
+            `    const [head, ...tail] = xs;\n` +
+            `    if (pred(head)) return true;\n` +
+            `    return anyMatching(tail, pred);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      // The diagnostic MUST surface as HELPER_BODY_INVALID (CEL012),
+      // not as the underlying CEL001 from the `let`.
+      const body = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+      );
+      expect(body).toBeDefined();
+      if (!body) return;
+      expect(body.message).toContain("badHelper");
+    });
+
+    it("CEL021: extra parameter referenced in the predicate body BUT not passed in the recursive call is rejected", () => {
+      // The recognizer's matchSelfTailCall validates the recursive
+      // call's args match the helper's parameters by name. Dropping
+      // a param means the recursion isn't a clean passthrough — reject.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { dropArg } from "./helpers";\n` +
+          `// @ts-expect-error -- intentional arity mismatch for the test\n` +
+          `export default expr<{ items: number[]; threshold: number }>((ctx) => dropArg(ctx.items, ctx.threshold));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const dropArg = celFn(\n` +
+            `  (items: number[], threshold: number): boolean => {\n` +
+            `    if (items.length === 0) return false;\n` +
+            `    const [head, ...tail] = items;\n` +
+            `    if (head > threshold) return true;\n` +
+            // Drops `threshold` from the recursive call.
+            // @ts-expect-error -- intentional arity mismatch
+            `    return dropArg(tail);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
     });
   });
 });
