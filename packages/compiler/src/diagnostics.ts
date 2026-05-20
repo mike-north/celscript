@@ -59,6 +59,16 @@ export const DIAGNOSTIC_CODES = {
    *  CEL field access requires a static string; use bracket-access on a
    *  bound name instead. */
   DESTRUCTURE_COMPUTED_KEY: "CEL018",
+  /** A `celFn(...)` helper that recurses, but not in tail position — the
+   *  recursive call appears inside an arithmetic or composite expression
+   *  rather than as the direct return. CEL has no recursion, and only
+   *  tail-position recursion is foldable to `.exists` / `.all`. */
+  RECURSION_NOT_TAIL_CALL: "CEL020",
+  /** A `celFn(...)` helper recurses in tail position but the surrounding
+   *  shape isn't one the compiler can fold to a CEL iteration macro.
+   *  Tail-call recursion is only foldable for the shrinking-list shape
+   *  documented in spec/20-lowering.md § Tail-call recursion fold. */
+  RECURSION_SHAPE_UNSUPPORTED: "CEL021",
   /** A destructured parameter inside a `.some` / `.every` / `.filter` /
    *  `.map` callback. CEL macros bind a single name; bind the destructure
    *  in the callback body via `const { … } = name` instead. */

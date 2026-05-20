@@ -320,7 +320,7 @@ Helper resolution rules:
 - The call-site identifier MUST resolve to a single `VariableDeclaration` whose initializer is a `celFn(...)` call.
 - The `celFn` identifier inside the helper module MUST itself resolve to the `@celscript/core` export — a locally-named `celFn` is not sufficient.
 - Aliased imports (`import { isAdmin as adminCheck } from "./helpers"`) resolve through the alias chain.
-- Direct and mutual recursion are rejected (CEL has no recursion). Recursion detection MUST track the inlining stack across helper boundaries.
+- Direct and mutual recursion are rejected (CEL has no recursion), **except** when the body matches the [Tail-call recursion fold](#tail-call-recursion-fold) shape — those are folded at the call site to a CEL macro instead of being inlined. Recursion detection MUST track the inlining stack across helper boundaries.
 
 Diagnostics emitted while compiling a helper body (e.g. a `let` in the body) MUST be rewritten to point at the call site and prefixed with the helper's name and the original code, so authors get an actionable error in the file they're compiling rather than at a position they can't see.
 
@@ -333,6 +333,29 @@ Helper parameter validation (`HELPER_PARAMETER_INVALID`, `CEL013`):
 | `({ a })` (destructured) | Yes — each parameter must be a single identifier |
 | `(fn: (n: number) => boolean)` (function-typed) | Yes — CEL has no first-class functions |
 | Argument count mismatch at the call site | Yes — same diagnostic family |
+
+### Tail-call recursion fold
+
+A `celFn` helper whose body matches the recognized tail-call shape lowers to a CEL iteration macro at the call site instead of being inlined as a recursive expression. The recognized shapes (see [`10-subset.md § Tail-call recursion fold`](./10-subset.md#tail-call-recursion-fold) for the structural constraints):
+
+| Helper body | CEL at call site `helper(<ARG>)` |
+|---|---|
+| `if (xs.length === 0) return false; const [h, ...t] = xs; if (P) return true; return SELF(t);` | `<ARG>.exists(h, P)` |
+| `if (xs.length === 0) return true; const [h, ...t] = xs; if (P) return false; return SELF(t);` | `<ARG>.all(h, !P)` |
+| `if (xs.length === 0) return true; const [h, ...t] = xs; if (!P) return false; return SELF(t);` | `<ARG>.all(h, P)` (the leading `!` on the early-arm condition is unwrapped) |
+
+The predicate `P` is compiled in the calling zone's emit context with `h` (the destructured head) added to scope as a bound identifier — the same way macro-callback bound names are tracked elsewhere in the compiler. The macro receiver `<ARG>` is the call-site argument expression compiled in the outer scope (before `h` is bound).
+
+The destructured `t` (rest) binding is consumed by the recognizer: the rest pattern is uniquely accepted in this position despite the general `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) rule, because the fold never actually emits a CEL list-slice. The recognizer matches the syntactic shape and emits the macro instead.
+
+Rejection paths (the compiler MUST surface, not silently fall back to recursive inlining):
+
+| Failure | Diagnostic |
+|---|---|
+| Recursion appears in the body but not in tail position (e.g. inside an arithmetic expression or as one operand of `&&` / `\|\|`) | `RECURSION_NOT_TAIL_CALL` (`CEL020`) |
+| Recursion is in tail position but the surrounding shape doesn't match (missing base guard, wrong destructure, base and early arms returning the same bool, multi-parameter recursion, etc.) | `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) |
+
+The fold runs before the standard helper-inlining path; specifically, before the recursion guard in `tryInlineCelFnCall`. Without that ordering the self-call inside the helper body would trigger `HELPER_BODY_INVALID` (`CEL012`) before the recognizer got a chance to fire.
 
 ## 20.6 Type-only annotations (erasure)
 

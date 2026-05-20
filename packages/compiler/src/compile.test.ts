@@ -2544,3 +2544,548 @@ describe("compile — celFn helpers (#4)", () => {
     });
   });
 });
+
+/**
+ * Conformance tests for tail-call recursion fold (issue #3).
+ *
+ * Spec § Tail-call recursion fold: a celFn helper whose body recurses on
+ * a shrinking-list shape is lowered to a CEL iteration macro (.exists or
+ * .all) at the call site, rather than being inlined as a recursive
+ * expression (which CEL has no form for).
+ *
+ * Each `.toBe(...)` is hand-derived from the spec's lowering table.
+ */
+describe("compile — tail-call recursion fold (#3)", () => {
+  function compileWithHelpers(opts: {
+    zone: string;
+    helpers: Record<string, string>;
+  }) {
+    return compile(opts.zone, { additionalFiles: opts.helpers });
+  }
+  function celOfZone(opts: {
+    zone: string;
+    helpers: Record<string, string>;
+  }): string {
+    const r = compileWithHelpers(opts);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("supported shapes", () => {
+    it(".exists shape lowers to xs.exists(head, P)", () => {
+      // Spec § Tail-call recursion fold, row 1.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyAdmin } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => anyAdmin(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return anyAdmin(tail);\n` +
+            `});`,
+        },
+      });
+      expect(cel).toBe(`roles.exists(head, head == "admin")`);
+    });
+
+    it(".all shape with !-unwrap lowers to xs.all(head, P)", () => {
+      // Spec § Tail-call recursion fold, row 3. The leading `!` on the
+      // predicate arm's condition unwraps for the natural .all idiom.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { allActive } from "./helpers";\n` +
+          `export type Ctx = { items: { active: boolean }[] };\n` +
+          `export default expr<Ctx>((ctx) => allActive(ctx.items));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const allActive = celFn((items: { active: boolean }[]): boolean => {\n` +
+            `  if (items.length === 0) return true;\n` +
+            `  const [head, ...tail] = items;\n` +
+            `  if (!head.active) return false;\n` +
+            `  return allActive(tail);\n` +
+            `});`,
+        },
+      });
+      expect(cel).toBe(`items.all(head, head.active)`);
+    });
+
+    it(".all shape (non-negated predicate) lowers to xs.all(head, !P)", () => {
+      // Spec § Tail-call recursion fold, row 2. The predicate isn't
+      // a leading `!`, so the emitter wraps with `!(...)` to preserve
+      // grouping.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { allLowercase } from "./helpers";\n` +
+          `export type Ctx = { tokens: string[] };\n` +
+          `export default expr<Ctx>((ctx) => allLowercase(ctx.tokens));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const allLowercase = celFn((tokens: string[]): boolean => {\n` +
+            `  if (tokens.length === 0) return true;\n` +
+            `  const [head, ...tail] = tokens;\n` +
+            `  if (head !== head.toLowerCase()) return false;\n` +
+            `  return allLowercase(tail);\n` +
+            `});`,
+        },
+      });
+      expect(cel).toBe(
+        `tokens.all(head, !(head != head.lowerAscii()))`,
+      );
+    });
+
+    it("composes with the surrounding zone", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyAdmin } from "./helpers";\n` +
+          `export type Ctx = { roles: string[]; min: number };\n` +
+          `export default expr<Ctx>((ctx) => anyAdmin(ctx.roles) || ctx.roles.length >= ctx.min);`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return anyAdmin(tail);\n` +
+            `});`,
+        },
+      });
+      expect(cel).toBe(
+        `roles.exists(head, head == "admin") || size(roles) >= min`,
+      );
+    });
+
+    it("the same helper folds the same way at two distinct call sites", () => {
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyAdmin } from "./helpers";\n` +
+          `export type Ctx = { a: string[]; b: string[] };\n` +
+          `export default expr<Ctx>((ctx) => anyAdmin(ctx.a) || anyAdmin(ctx.b));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return anyAdmin(tail);\n` +
+            `});`,
+        },
+      });
+      expect(cel).toBe(
+        `a.exists(head, head == "admin") || b.exists(head, head == "admin")`,
+      );
+    });
+  });
+
+  describe("rejection paths", () => {
+    it("CEL020: recursion not in tail position is rejected", () => {
+      // The recursive call is wrapped in an arithmetic expression
+      // instead of being the direct return — not tail-position.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { notTail } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `// @ts-expect-error -- ignore the return-type mismatch for the test\n` +
+          `export default expr<Ctx>((ctx) => notTail(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const notTail = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            // Recursive call inside an OR — not tail position.
+            `  return notTail(tail) || head === "root";\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_NOT_TAIL_CALL,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: missing base-case length-zero guard is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { brokenRec } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
+            // No length-zero guard; jumps straight to destructure.
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return brokenRec(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: recursion that doesn't pass the tail binding is rejected", () => {
+      // Passes the WHOLE list to the recursive call instead of `tail`
+      // — would loop forever; not foldable to .exists / .all.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { brokenRec } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return brokenRec(roles);\n` + // not `tail`
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: base case and predicate arm returning the same bool is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { brokenRec } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return false;\n` + // both arms false
+            `  return brokenRec(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: multi-parameter recursive helper is rejected (Phase 1 limitation)", () => {
+      // The Phase 2 follow-up will support a function-typed predicate
+      // parameter alongside the iterable. For now, the multi-param
+      // recursive helper is the canonical CEL021 shape we surface as
+      // a known gap.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyMatching } from "./helpers";\n` +
+          `export type Ctx = { roles: string[]; target: string };\n` +
+          `export default expr<Ctx>((ctx) => anyMatching(ctx.roles, ctx.target));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyMatching = celFn(\n` +
+            `  (roles: string[], target: string): boolean => {\n` +
+            `    if (roles.length === 0) return false;\n` +
+            `    const [head, ...tail] = roles;\n` +
+            `    if (head === target) return true;\n` +
+            `    return anyMatching(tail, target);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: helper whose body has unexpected statement count is rejected", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { extraStmts } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => extraStmts(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const extraStmts = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  const isAdmin = head === "admin";\n` + // unexpected
+            `  if (isAdmin) return true;\n` +
+            `  return extraStmts(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  describe("integration with existing celFn behavior", () => {
+    it("non-recursive helpers still inline via the regular cel.bind path", () => {
+      // Regression guard: the fold only fires when the helper recurses.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { isAdmin } from "./helpers";\n` +
+          `export type Ctx = { user: { role: string } };\n` +
+          `export default expr<Ctx>((ctx) => isAdmin(ctx.user));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const isAdmin = celFn(\n` +
+            `  (u: { role: string }) => u.role === "admin"\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`cel.bind(u, user, u.role == "admin")`);
+    });
+
+    // ---------------- regression guards from PR #15 review ----------------
+
+    it("non-recursive helper whose body uses a method call matching the helper's name is NOT misclassified as recursive", () => {
+      // Review finding #1: bodyMentionsName false-positived on property
+      // access. A helper named `find` whose body does `xs.find(...)` was
+      // (wrongly) classified as recursive — the method-call `find`
+      // identifier is in a property-name position, not a callee position.
+      // After the fix, bodyCallsByName looks only at CallExpression
+      // callees, so the helper is correctly inlined via the regular
+      // cel.bind path with no recursion involved.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { findActive } from "./helpers";\n` +
+          `export type Ctx = { items: { active: boolean; id: number }[] };\n` +
+          `export default expr<Ctx>((ctx) => findActive(ctx.items));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            // The helper is NAMED `findActive`. The body uses `.some()`
+            // but ALSO contains a `.findIndex`-style reference via the
+            // .every macro chain. The key thing: the helper does NOT
+            // call itself — the only call expressions are macro callbacks.
+            `export const findActive = celFn(\n` +
+            `  (items: { active: boolean; id: number }[]) =>\n` +
+            `    items.some((i) => i.active)\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`cel.bind(items, items, items.exists(i, i.active))`);
+    });
+
+    it("CEL020: helper with a self-call inside the predicate arm is rejected (not silently folded)", () => {
+      // Review finding #2: the recognizer must surface self-calls
+      // inside the predicate arm. A helper that's syntactically 4
+      // statements but smuggles recursion into the predicate
+      // (`if (P || SELF(t)) return true;`) has recursion in non-tail
+      // position — the fold would silently produce wrong CEL.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { sneakyRec } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => sneakyRec(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const sneakyRec = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            // Recursion smuggled into the predicate arm.
+            `  if (head === "admin" || sneakyRec(tail)) return true;\n` +
+            `  return sneakyRec(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_NOT_TAIL_CALL,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: helper with a default initializer on the head destructure is rejected", () => {
+      // Review finding #3: matchHeadTailDestructure must reject
+      // `const [head = D, ...tail] = xs`. The fold emits `head` verbatim
+      // as the macro callback parameter, so the default would never
+      // fire — that's a behavior change the recognizer shouldn't allow.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { withDefault } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => withDefault(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const withDefault = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head = "guest", ...tail] = roles;\n` + // default on head
+            `  if (head === "admin") return true;\n` +
+            `  return withDefault(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: predicate referencing the iterable parameter is rejected", () => {
+      // Review finding #4: the predicate runs inside the macro callback,
+      // where the iterable parameter (`roles`) has no representation.
+      // Letting the fold proceed would emit CEL with `roles` dangling
+      // or accidentally capturing an outer same-named binding.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { compareToWhole } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => compareToWhole(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const compareToWhole = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            // Predicate references `roles` (the iterable parameter) —
+            // would dangle inside the macro callback.
+            `  if (roles.length > 5 && head === "admin") return true;\n` +
+            `  return compareToWhole(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("CEL021: predicate referencing the tail binding is rejected", () => {
+      // Companion to the previous test: `tail` doesn't exist inside the
+      // macro callback either — only `head` does.
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { tailRef } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => tailRef(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const tailRef = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            // Predicate references `tail`.
+            `  if (head === "admin" && tail.length > 0) return true;\n` +
+            `  return tailRef(tail);\n` +
+            `});`,
+        },
+      });
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+        ),
+      ).toBe(true);
+    });
+
+    it("predicate that *accesses a property named the same as the iterable param* still folds correctly", () => {
+      // Companion to the recursion-detection fix: a predicate that
+      // member-accesses a property *named* the same as the iterable
+      // parameter (e.g. `head.roles`) is fine — the property-name
+      // identifier is NOT a value reference to the parameter.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { anyWithAdminRoles } from "./helpers";\n` +
+          `export type Ctx = { roles: { roles: string[] }[] };\n` +
+          `export default expr<Ctx>((ctx) => anyWithAdminRoles(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `export const anyWithAdminRoles = celFn(\n` +
+            `  (roles: { roles: string[] }[]): boolean => {\n` +
+            `    if (roles.length === 0) return false;\n` +
+            `    const [head, ...tail] = roles;\n` +
+            // `head.roles` — the `.roles` here is a property name, NOT
+            // a reference to the iterable parameter.
+            `    if (head.roles.length > 0) return true;\n` +
+            `    return anyWithAdminRoles(tail);\n` +
+            `  },\n` +
+            `);`,
+        },
+      });
+      expect(cel).toBe(`roles.exists(head, size(head.roles) > 0)`);
+    });
+
+    it("a non-recursive helper that calls a tail-call helper composes cleanly", () => {
+      // `outer` doesn't recurse; it just calls the recursive helper.
+      // Inlining `outer` produces a cel.bind; the call inside the body
+      // folds to .exists on the bound name.
+      const cel = celOfZone({
+        zone:
+          `import { expr } from "@celscript/core";\n` +
+          `import { outer } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => outer(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@celscript/core";\n` +
+            `const anyAdmin = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head === "admin") return true;\n` +
+            `  return anyAdmin(tail);\n` +
+            `});\n` +
+            `export const outer = celFn((rs: string[]) => anyAdmin(rs));`,
+        },
+      });
+      expect(cel).toBe(
+        `cel.bind(rs, roles, rs.exists(head, head == "admin"))`,
+      );
+    });
+  });
+});

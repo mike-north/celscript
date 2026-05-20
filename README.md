@@ -82,7 +82,8 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | Type casts | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)` |
 | Bindings | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks |
 | Destructuring | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults |
-| User-defined helpers | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers and transitive calls; rejects recursion and non-`celFn` external calls |
+| User-defined helpers | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers, transitive calls, and the tail-call recursion fold (below); rejects non-tail recursion and non-`celFn` external calls |
+| Tail-call recursion fold | Single-parameter `celFn` helpers whose body matches `if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);` lower at the call site to `xs.exists(h, P)` or `xs.all(h, …)`. Recursion outside the recognized shape rejects with `CEL020` / `CEL021`. |
 | Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
 | Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
@@ -170,6 +171,8 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL012` | `HELPER_BODY_INVALID` — a `celFn(...)` helper's body uses unsupported syntax, or recursion |
 | `CEL013` | `HELPER_PARAMETER_INVALID` — a `celFn(...)` helper uses rest / default / destructured / function-typed parameters, or arg-count mismatch |
 | `CEL015` | `UNREACHABLE_CASE_FALLTHROUGH` — `case` labels falling through into `default` (where they're unreachable) |
+| `CEL020` | `RECURSION_NOT_TAIL_CALL` — a `celFn(...)` helper recurses in non-tail position (inside an expression) |
+| `CEL021` | `RECURSION_SHAPE_UNSUPPORTED` — a `celFn(...)` helper recurses in tail position but the surrounding shape isn't the foldable shrinking-list pattern |
 | `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` — `...rest` in an object or array destructuring pattern |
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` — nested binding pattern; use two flat `const`s |
 | `CEL018` | `DESTRUCTURE_COMPUTED_KEY` — computed key in an object destructuring pattern |

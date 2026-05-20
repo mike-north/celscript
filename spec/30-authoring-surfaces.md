@@ -71,13 +71,15 @@ The diagnostic catalog is normative. Adding a new code is a minor-version bump; 
 | `CEL009` | `IN_OVER_ARRAY` | error | `val in [array literal]` — JS index-property semantics diverge from CEL value-membership. | P1 |
 | `CEL010` | `STATIC_TYPE_MISMATCH` | error | `===` / `!==` between two operands whose TS types share no common values (e.g. `ctx.n === "x"` with `n: number`). | P5 |
 | `CEL011` | `NON_CELFN_HELPER` | error | A call to a function defined in another module that isn't wrapped in `celFn(...)`. Cross-module calls require the marker so the compiler knows the body is itself celscript-subset. | P2 |
-| `CEL012` | `HELPER_BODY_INVALID` | error | A `celFn(...)` helper whose body uses forms outside the celscript subset, or that recurses (direct or mutual). Reported at the call site, prefixed with the helper's name and the underlying code. | P4 |
+| `CEL012` | `HELPER_BODY_INVALID` | error | A `celFn(...)` helper whose body uses forms outside the celscript subset, or that recurses (direct or mutual) outside the tail-call recursion fold shape. Reported at the call site, prefixed with the helper's name and the underlying code. | P4 |
 | `CEL013` | `HELPER_PARAMETER_INVALID` | error | A `celFn(...)` helper whose parameters use disallowed shapes — rest, default, destructured, function-typed — or an arg-count mismatch at the call site. | P2 |
 | `CEL015` | `UNREACHABLE_CASE_FALLTHROUGH` | error | A `switch` `case` clause has no statements and falls through into `default`; the labels are unreachable because `default` already matches them. Usually a forgotten `return` or labels misattached to the wrong arm. | P4 |
 | `CEL016` | `DESTRUCTURE_REST_UNSUPPORTED` | error | `...rest` in an object or array destructuring pattern. CEL has no portable list-slice or object-exclude primitive. | P2 |
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` | error | A nested binding pattern like `const { a: { b } } = obj`. Use two flat `const` declarations. | P4 |
 | `CEL018` | `DESTRUCTURE_COMPUTED_KEY` | error | A computed key in an object destructuring pattern: `{ [k]: v } = obj`. CEL field access requires a static string. | P2 |
 | `CEL019` | `DESTRUCTURE_IN_MACRO_CALLBACK` | error | Destructured parameter in `.some/.every/.filter/.map` callback, or a destructured `for-of`/`for-in` loop variable. CEL macros bind a single name. | P2 |
+| `CEL020` | `RECURSION_NOT_TAIL_CALL` | error | A `celFn(...)` helper recurses, but the recursive call appears in non-tail position (inside an arithmetic, logical, or composite expression). Only tail-position recursion is foldable to `.exists` / `.all`. | P2 |
+| `CEL021` | `RECURSION_SHAPE_UNSUPPORTED` | error | A `celFn(...)` helper recurses in tail position but the surrounding shape doesn't match the foldable shrinking-list pattern documented in `spec/20-lowering.md § Tail-call recursion fold`. | P4 |
 | `CEL999` | `INTERNAL_UNHANDLED` | error | An AST node kind the emitter didn't recognize. Indicates a compiler bug — never an author error. | — |
 
 ### Diagnostic delivery
