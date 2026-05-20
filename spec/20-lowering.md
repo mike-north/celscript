@@ -365,7 +365,7 @@ Worked examples:
 |---|---|
 | `anyMatching(items, target)` where `anyMatching = celFn((items, target) => { if (items.length === 0) return false; const [h, ...t] = items; if (h === target) return true; return anyMatching(t, target); })` | `cel.bind(target, <target-arg>, <items-arg>.exists(h, h == target))` |
 | `anyMatching(items, (n) => n.kind === "leaf")` where the helper takes a function-typed `predicate` | `<items-arg>.exists(h, cel.bind(n, h, n.kind == "leaf"))` |
-| `anyMatching(items, isLeaf)` where `isLeaf = celFn((n) => n.kind === "leaf")` | Same shape as above — the identifier resolves through `findCelFnHelper`, the celFn's arrow is the inliningtarget. |
+| `anyMatching(items, isLeaf)` where `isLeaf = celFn((n) => n.kind === "leaf")` | Same shape as above — the identifier resolves through `findCelFnHelper`, the celFn's arrow is the inlining target. |
 
 Rejection paths (the compiler MUST surface, not silently fall back to recursive inlining):
 

@@ -126,16 +126,40 @@ interface EmitContext {
    * tail-call recursion fold (issue #3). When the macro predicate
    * contains a call to a function-typed helper parameter (`pred(head)`
    * inside `anyNodeMatching(xs, predicate)`), we inline the call-site
-   * arrow's body in place of the parameter call. The map keys are
-   * helper parameter names (as bound inside the helper body); the
-   * values are the arrow functions to inline (either literal call-site
-   * arrows or arrow bodies extracted from celFn helpers).
+   * arrow's body in place of the parameter call.
+   *
+   * **Keyed by `ts.Symbol`, not by name.** A nested IIFE / macro
+   * callback inside the predicate may legally introduce its own
+   * parameter named `predicate` — keying by name would inline the
+   * wrong arrow when the callee resolves to that inner binding. The
+   * checker's symbol-resolution distinguishes the outer helper
+   * parameter from any inner shadow.
    *
    * Scoped per predicate emit. Outside the predicate context the map
    * is undefined; nested predicates push and pop their own entries.
    */
-  functionParamSubstitutions?: Map<string, ts.ArrowFunction>;
+  functionParamSubstitutions?: Map<ts.Symbol, SubstitutedCallable>;
 }
+
+/**
+ * The substituted target for a function-typed helper parameter (Phase 2).
+ *
+ * Two forms have different diagnostic behavior:
+ *
+ *  - **`arrow`**: a literal arrow function passed at the call site
+ *    (e.g. `anyMatching(xs, (n) => n.kind === "leaf")`). The arrow's
+ *    source range lives in the zone, so any diagnostics emitted while
+ *    compiling its body already point at a place the author can see.
+ *
+ *  - **`helper`**: an identifier resolving to a `celFn(...)`-marked
+ *    declaration (e.g. `anyMatching(xs, isLeaf)`). The helper's body
+ *    lives in a different file; we route through the regular helper-
+ *    inlining diagnostic-rewrite path so body-level errors surface at
+ *    the zone call site, named with the helper.
+ */
+type SubstitutedCallable =
+  | { readonly kind: "arrow"; readonly arrow: ts.ArrowFunction }
+  | { readonly kind: "helper"; readonly helper: CelFnHelper };
 
 export interface EmitResult {
   readonly cel: string;
@@ -2797,19 +2821,21 @@ function tryInlineCelFnCall(
 ): string | null {
   if (!ts.isIdentifier(call.expression)) return null;
 
+  const symbol = ctx.checker.getSymbolAtLocation(call.expression);
+
   // Phase 2 of the tail-call fold (issue #3): if the callee resolves to
   // a function-typed helper parameter that's been substituted by the
   // fold, inline the substituted arrow's body in place of the call.
-  // This fires BEFORE celFn helper resolution because the parameter's
-  // *symbol* points at the helper's declaration (not a celFn marker);
-  // letting the regular lookup run first would just see "no celFn" and
-  // fall through.
-  const substitution = ctx.functionParamSubstitutions?.get(call.expression.text);
-  if (substitution) {
-    return inlineSubstitutedFunctionParam(substitution, call, ctx);
+  // Keyed by `ts.Symbol`, so an inner same-named binding (e.g. an IIFE
+  // parameter named `predicate` inside the predicate) doesn't trigger
+  // substitution — its symbol differs from the outer helper parameter's.
+  if (symbol) {
+    const substitution = ctx.functionParamSubstitutions?.get(symbol);
+    if (substitution) {
+      return inlineSubstitutedFunctionParam(substitution, call, ctx);
+    }
   }
 
-  const symbol = ctx.checker.getSymbolAtLocation(call.expression);
   if (!symbol) return null;
   const helper = findCelFnHelper(symbol, ctx.checker);
   if (!helper) return null;
@@ -3574,21 +3600,29 @@ function tryFoldTailRecursion(
   if (!iterableArg) return "";
 
   // Resolve each extra-parameter argument:
-  //   callable param → must be an inlineable arrow (literal arrow or
-  //     a celFn helper resolved via the TypeChecker). Stored in a per-
-  //     predicate substitution map and inlined when the emitter sees
-  //     a call to this parameter.
+  //   callable param → must be an inlineable callable (a literal arrow
+  //     or a celFn helper resolved via the TypeChecker). Stored in a
+  //     per-predicate substitution map and inlined when the emitter
+  //     sees a call to this parameter.
   //   value param    → bound via cel.bind around the macro call so the
   //     name is visible inside the macro callback.
-  const substitutions = new Map<string, ts.ArrowFunction>();
+  //
+  // The substitution map is keyed by the helper parameter's `ts.Symbol`
+  // — `predicate` referenced inside the predicate body resolves to that
+  // symbol via the TypeChecker; an inner shadow (e.g. an IIFE param
+  // also named `predicate`) gets a different symbol and bypasses the
+  // substitution.
+  const substitutions = new Map<ts.Symbol, SubstitutedCallable>();
   const valueBindings: ConstBinding[] = [];
+  const helperParams = helper.arrow.parameters;
   for (let i = 0; i < shape.extraParams.length; i++) {
     const slot = shape.extraParams[i];
     const arg = call.arguments[i + 1];
-    if (!slot || !arg) return "";
+    const helperParam = helperParams[i + 1];
+    if (!slot || !arg || !helperParam) return "";
     if (slot.isCallable) {
-      const arrow = resolveCallableArg(arg, ctx.checker);
-      if (!arrow) {
+      const callable = resolveCallableArg(arg, ctx.checker);
+      if (!callable) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.HELPER_PARAMETER_INVALID,
@@ -3598,7 +3632,18 @@ function tryFoldTailRecursion(
         );
         return "";
       }
-      substitutions.set(slot.name, arrow);
+      const paramSymbol = ctx.checker.getSymbolAtLocation(helperParam.name);
+      if (!paramSymbol) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED,
+            `Helper \`${helper.name}\` parameter \`${slot.name}\` has no resolvable symbol; the fold can't safely substitute it.`,
+            arg,
+          ),
+        );
+        return "";
+      }
+      substitutions.set(paramSymbol, callable);
     } else {
       valueBindings.push({ name: slot.name, source: arg });
     }
@@ -3613,12 +3658,12 @@ function tryFoldTailRecursion(
   // cel.bind around the macro call; the predicate runs inside the
   // macro callback with `head` bound and the substitution map active
   // for any callable-param calls.
-  const result_cel = emitWithBindingsAround(
+  const resultCel = emitWithBindingsAround(
     valueBindings,
     () => emitTailCallMacro(shape, iterableCel, substitutions, ctx),
     ctx,
   );
-  return result_cel ?? "";
+  return resultCel ?? "";
 }
 
 /**
@@ -3630,7 +3675,7 @@ function tryFoldTailRecursion(
 function emitTailCallMacro(
   shape: TailCallShape,
   iterableCel: string,
-  substitutions: Map<string, ts.ArrowFunction>,
+  substitutions: Map<ts.Symbol, SubstitutedCallable>,
   ctx: EmitContext,
 ): string {
   // Activate the substitution map for the predicate emit. Nesting is
@@ -3670,32 +3715,62 @@ function emitTailCallMacro(
 function resolveCallableArg(
   arg: ts.Expression,
   checker: ts.TypeChecker,
-): ts.ArrowFunction | null {
-  if (ts.isArrowFunction(arg)) return arg;
-  if (ts.isIdentifier(arg)) {
-    const symbol = checker.getSymbolAtLocation(arg);
+): SubstitutedCallable | null {
+  // Unwrap TS-only wrappers and parentheses so callers can pass
+  // `(isLeaf)`, `isLeaf as Pred`, `(n) => … satisfies Pred`, etc.
+  // The regular emit() path strips these everywhere else; the fold's
+  // call-site resolver should behave consistently.
+  let unwrapped: ts.Expression = arg;
+  for (;;) {
+    if (ts.isParenthesizedExpression(unwrapped)) {
+      unwrapped = unwrapped.expression;
+    } else if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+    } else {
+      break;
+    }
+  }
+  if (ts.isArrowFunction(unwrapped)) {
+    return { kind: "arrow", arrow: unwrapped };
+  }
+  if (ts.isIdentifier(unwrapped)) {
+    const symbol = checker.getSymbolAtLocation(unwrapped);
     if (!symbol) return null;
     const helper = findCelFnHelper(symbol, checker);
-    return helper?.arrow ?? null;
+    if (!helper) return null;
+    return { kind: "helper", helper };
   }
   return null;
 }
 
 /**
- * Inline a function-typed celFn parameter call. The parameter's name is
- * in `call.expression.text`; the substituted arrow lives in
- * `ctx.functionParamSubstitutions`. We emit the arrow's body with each
- * parameter bound (via cel.bind) to the corresponding call argument.
+ * Inline a function-typed celFn parameter call. The substituted callable
+ * lives in `ctx.functionParamSubstitutions` and was resolved earlier by
+ * the tail-call fold. Two forms:
  *
- * Mirrors the celFn inlining path structurally, but doesn't go through
- * helper resolution — the arrow comes from the substitution map
- * directly.
+ *  - **arrow**: a literal arrow function the caller passed inline. Its
+ *    body lives in the zone, so diagnostics emitted while compiling it
+ *    already point at a source range the author can see — no rewrite
+ *    needed.
+ *
+ *  - **helper**: an identifier that resolved to a celFn(...)-marked
+ *    declaration. The helper's body lives in a different file; we
+ *    route through the same diagnostic-rewrite path that
+ *    `tryInlineCelFnCall` uses so body-level errors surface at the
+ *    *zone* call site (the outer fold rewrites again over that), named
+ *    with the helper.
  */
 function inlineSubstitutedFunctionParam(
-  arrow: ts.ArrowFunction,
+  callable: SubstitutedCallable,
   call: ts.CallExpression,
   ctx: EmitContext,
 ): string {
+  const arrow = callable.kind === "arrow" ? callable.arrow : callable.helper.arrow;
+
   // The arrow's parameters must be plain identifiers — the call-site
   // resolver only accepts inlineable arrows, so this is a sanity check.
   const paramBindings: ConstBinding[] = [];
@@ -3726,15 +3801,43 @@ function inlineSubstitutedFunctionParam(
     paramBindings.push({ name: p.name.text, source: a });
   }
 
-  // The arrow's body is a celscript sub-expression. Emit it with the
-  // arrow's parameters bound — same machinery as regular celFn helper
-  // inlining via emitWithBindingsAround.
+  // Capture the body's diagnostic prefix so the helper-by-name path can
+  // rewrite to the call site (matching tryInlineCelFnCall's pattern).
   const body = arrow.body;
+  const bodySaveLen = ctx.diagnostics.length;
   const result = emitWithBindingsAround(
     paramBindings,
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
     ctx,
   );
+
+  if (callable.kind === "helper") {
+    // Rewrite body-level diagnostics so the range points at the
+    // function-typed-param invocation (e.g. `predicate(head)` inside
+    // the predicate). The outer fold then re-rewrites this range up
+    // to the zone call site when its own diagnostic rewrite runs,
+    // matching the rest of the helper-inlining behavior.
+    const helperName = callable.helper.name;
+    const newDiags = ctx.diagnostics.splice(bodySaveLen);
+    for (const d of newDiags) {
+      if (d.code === DIAGNOSTIC_CODES.HELPER_BODY_INVALID) {
+        ctx.diagnostics.push({
+          code: DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+          severity: d.severity,
+          message: d.message,
+          range: { start: call.getStart(), end: call.getEnd() },
+        });
+        continue;
+      }
+      ctx.diagnostics.push({
+        code: DIAGNOSTIC_CODES.HELPER_BODY_INVALID,
+        severity: d.severity,
+        message: `Helper \`${helperName}\` body uses unsupported syntax (${d.code}): ${d.message}`,
+        range: { start: call.getStart(), end: call.getEnd() },
+      });
+    }
+  }
+
   return result ?? "";
 }
 
