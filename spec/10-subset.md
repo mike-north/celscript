@@ -250,12 +250,12 @@ A foldable helper:
 
 | Constraint | Required |
 |---|---|
-| Single parameter | The arrow takes exactly one parameter — the list being recursed on. (Multi-parameter recursion — e.g. with a function-typed predicate — is a planned follow-up.) |
+| Parameters | At least one parameter — the iterable being recursed on, in position 0. Additional parameters (position 1+) are accepted and classified by usage: a parameter that appears as a `CallExpression` callee inside the predicate is treated as **function-typed**; any other parameter is treated as **value-typed**. Each parameter MUST be a plain identifier (no rest, default, or destructuring). |
 | Block body with exactly four statements | (1) length-zero base-case guard, (2) head/tail destructure, (3) predicate arm, (4) recursive tail call. |
-| Length-zero guard | `if (XS.length === 0) return BASE;` where `XS` is the parameter name and `BASE` is a bool literal. |
-| Destructure | `const [HEAD, ...TAIL] = XS;` — array rest is uniquely accepted here (the recognizer consumes it; the lowered CEL never contains a slice). |
-| Predicate arm | `if (PRED) return EARLY;` (or `if (!PRED) return EARLY;`) where `EARLY` is a bool literal opposite to `BASE`. |
-| Tail call | `return SELF(TAIL);` — the helper's own name, taking the destructured tail as its sole argument. Recursion in any other position emits `RECURSION_NOT_TAIL_CALL` (`CEL020`). |
+| Length-zero guard | `if (XS.length === 0) return BASE;` where `XS` is the first parameter name and `BASE` is a bool literal. |
+| Destructure | `const [HEAD, ...TAIL] = XS;` — array rest is uniquely accepted here (the recognizer consumes it; the lowered CEL never contains a slice). The binding elements MUST NOT carry default initializers or property-name renames. |
+| Predicate arm | `if (PRED) return EARLY;` (or `if (!PRED) return EARLY;`) where `EARLY` is a bool literal opposite to `BASE`. PRED may reference `HEAD`, any helper parameter except the iterable and `TAIL`, and surrounding zone bindings. |
+| Tail call | `return SELF(TAIL, P1, P2, …);` — the helper's own name, taking the destructured tail in position 0 and each extra helper parameter in the same position it was declared. Mutating an extra parameter (`SELF(tail, threshold + 1)`) breaks the passthrough requirement and emits `CEL021`. Recursion outside this position emits `RECURSION_NOT_TAIL_CALL` (`CEL020`). |
 
 Classification of the macro:
 
@@ -265,7 +265,14 @@ Classification of the macro:
 | `true` | `false` (non-negated `P`) | `.all` | predicate is wrapped: `xs.all(head, !P)` |
 | `true` | `false` (negated `!P`) | `.all` | `!`-unwrapped: `xs.all(head, P)` (the natural form) |
 
-Helpers that recurse but don't match the shape MUST emit `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) with a message naming the specific structural failure (missing base guard, wrong destructure, etc.). The compiler MUST NOT silently fall back to regular inlining — that would produce CEL with unbounded recursion the runtime can't evaluate.
+**Extra parameters.** For each helper parameter beyond the iterable:
+
+| Classification | Call-site argument | Lowering |
+|---|---|---|
+| Value-typed (parameter not used as a callee in the predicate) | Any celscript-subset expression | Bound via `cel.bind` around the macro call so the name is visible inside the callback. |
+| Function-typed (parameter appears as a `CallExpression` callee in the predicate) | MUST be an inline arrow function OR an identifier resolving to a `celFn(...)`-marked helper. Anything else emits `HELPER_PARAMETER_INVALID` (`CEL013`). | The arrow's body is inlined at every `pred(args)` call site inside the predicate. The arrow's own parameters bind to the call's arguments via `cel.bind`. |
+
+Helpers that recurse but don't match the shape MUST emit `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) with a message naming the specific structural failure (missing base guard, wrong destructure, mutated extra parameter, etc.). The compiler MUST NOT silently fall back to regular inlining — that would produce CEL with unbounded recursion the runtime can't evaluate.
 
 The full lowering is in [`20-lowering.md § Tail-call recursion fold`](./20-lowering.md#tail-call-recursion-fold).
 

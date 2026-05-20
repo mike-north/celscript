@@ -348,12 +348,32 @@ The predicate `P` is compiled in the calling zone's emit context with `h` (the d
 
 The destructured `t` (rest) binding is consumed by the recognizer: the rest pattern is uniquely accepted in this position despite the general `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) rule, because the fold never actually emits a CEL list-slice. The recognizer matches the syntactic shape and emits the macro instead.
 
+#### Multi-parameter helpers (Phase 2)
+
+Helpers with extra parameters beyond the iterable are folded the same way; the recognizer classifies each extra parameter by syntactic use in the predicate body and emits each accordingly.
+
+| Extra parameter | Call-site argument | Where it appears in the lowered CEL |
+|---|---|---|
+| **Value-typed** (used only in value positions) | Any celscript-subset expression | `cel.bind(<param>, <arg>, <macro-call>)` wraps the macro call, so the name is in scope inside the callback. |
+| **Function-typed** (used as a `CallExpression` callee) | Inline arrow OR identifier resolving to a `celFn(...)`-marked helper | The arrow's body is inlined at each `pred(args)` call site inside the predicate. The arrow's parameters bind to the call's arguments via `cel.bind`. |
+
+Recursive-call signature: every extra parameter MUST appear in the recursive call **at the same position** as it was declared, with **no transformation** — `return SELF(tail, p1, p2);` is fine; `return SELF(tail, p1 + 1, p2);` emits `CEL021` (the parameter would change across iterations, which the macro callback can't model).
+
+Worked examples:
+
+| TS | CEL |
+|---|---|
+| `anyMatching(items, target)` where `anyMatching = celFn((items, target) => { if (items.length === 0) return false; const [h, ...t] = items; if (h === target) return true; return anyMatching(t, target); })` | `cel.bind(target, <target-arg>, <items-arg>.exists(h, h == target))` |
+| `anyMatching(items, (n) => n.kind === "leaf")` where the helper takes a function-typed `predicate` | `<items-arg>.exists(h, cel.bind(n, h, n.kind == "leaf"))` |
+| `anyMatching(items, isLeaf)` where `isLeaf = celFn((n) => n.kind === "leaf")` | Same shape as above — the identifier resolves through `findCelFnHelper`, the celFn's arrow is the inliningtarget. |
+
 Rejection paths (the compiler MUST surface, not silently fall back to recursive inlining):
 
 | Failure | Diagnostic |
 |---|---|
 | Recursion appears in the body but not in tail position (e.g. inside an arithmetic expression or as one operand of `&&` / `\|\|`) | `RECURSION_NOT_TAIL_CALL` (`CEL020`) |
-| Recursion is in tail position but the surrounding shape doesn't match (missing base guard, wrong destructure, base and early arms returning the same bool, multi-parameter recursion, etc.) | `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) |
+| Recursion is in tail position but the surrounding shape doesn't match (missing base guard, wrong destructure, base and early arms returning the same bool, extra param mutated across the recursive call, etc.) | `RECURSION_SHAPE_UNSUPPORTED` (`CEL021`) |
+| A function-typed parameter receives a non-inlineable call-site argument (a runtime value, an external function reference) | `HELPER_PARAMETER_INVALID` (`CEL013`) |
 
 The fold runs before the standard helper-inlining path; specifically, before the recursion guard in `tryInlineCelFnCall`. Without that ordering the self-call inside the helper body would trigger `HELPER_BODY_INVALID` (`CEL012`) before the recognizer got a chance to fire.
 

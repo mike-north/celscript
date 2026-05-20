@@ -407,7 +407,7 @@ cel.bind(user, user, user.role == "admin" || user.role == "editor")
 
 ## Tail-call recursion fold
 
-A `celFn` helper that recurses on a shrinking list — with no other parameters — folds at every call site to a CEL iteration macro. The author writes a familiar recursive predicate; the compiler emits `.exists` / `.all` instead of recursive CEL (which doesn't exist).
+A `celFn` helper that recurses on a shrinking list folds at every call site to a CEL iteration macro. The author writes a familiar recursive predicate; the compiler emits `.exists` / `.all` instead of recursive CEL (which doesn't exist).
 
 ```ts
 // policy-helpers.ts
@@ -442,13 +442,54 @@ export default expr<Context>((ctx) => anyAdminInChain(ctx.roles));
 
 **Constraints:**
 
-- The helper must take **exactly one parameter** — the iterable. Multi-parameter recursion (e.g. with a function-typed predicate) is a planned Phase 2 follow-up; today it emits `CEL021`.
+- At least one parameter — the iterable in position 0. Extra parameters (position 1+) are accepted; each is classified by usage in the predicate (see Multi-parameter helpers below).
 - The body must be exactly 4 statements: length-zero guard, head/tail destructure, predicate arm, recursive return.
-- The recursive call must be in **tail position** (`return SELF(tail);`). A call wrapped in any expression (e.g. `return SELF(tail) || X;`) emits `CEL020 RECURSION_NOT_TAIL_CALL`.
-- The recursive call's argument must be exactly the destructured `tail` binding. Passing the original parameter (which would loop forever) emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`.
+- The recursive call must be in **tail position** (`return SELF(tail, …);`). A call wrapped in any expression (e.g. `return SELF(tail) || X;`) emits `CEL020 RECURSION_NOT_TAIL_CALL`.
+- The recursive call's first argument must be exactly the destructured `tail` binding; positions 1+ must pass each extra helper parameter unchanged. Passing the original list (`SELF(roles)` instead of `SELF(tail)`) or mutating an extra parameter emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`.
 - Base case and predicate arm must return **opposite booleans** — otherwise there's no way to map to `.exists` vs `.all`.
 
 The array-rest destructure (`[head, ...tail]`) is **uniquely accepted** inside the tail-call shape. The recognizer matches it syntactically and consumes it — the lowered CEL never emits a list slice. Outside the tail-call shape, array rest still emits `CEL016 DESTRUCTURE_REST_UNSUPPORTED` (CEL has no portable list-slice).
+
+### Multi-parameter helpers
+
+Extra parameters beyond the iterable are classified by syntactic use in the predicate body:
+
+- **Value-typed** (the parameter never appears as a callee) — bound via `cel.bind` around the macro call so the name is in scope inside the callback. The call-site argument may be any celscript-subset expression.
+
+```ts
+export const anyAbove = celFn(
+  (items: number[], threshold: number): boolean => {
+    if (items.length === 0) return false;
+    const [head, ...tail] = items;
+    if (head > threshold) return true;
+    return anyAbove(tail, threshold);
+  },
+);
+
+// anyAbove(ctx.scores, ctx.min)
+// → cel.bind(threshold, min, scores.exists(head, head > threshold))
+```
+
+- **Function-typed** (the parameter appears as a `CallExpression` callee) — the call-site argument must be an inline arrow OR an identifier resolving to a `celFn(...)` helper. The arrow's body is inlined at each `pred(args)` call site inside the predicate.
+
+```ts
+export const anyMatching = celFn(
+  (items: Item[], predicate: (i: Item) => boolean): boolean => {
+    if (items.length === 0) return false;
+    const [head, ...tail] = items;
+    if (predicate(head)) return true;
+    return anyMatching(tail, predicate);
+  },
+);
+
+// anyMatching(ctx.items, (n) => n.kind === "leaf")
+// → items.exists(head, cel.bind(n, head, n.kind == "leaf"))
+
+// anyMatching(ctx.items, isLeaf) where isLeaf = celFn((n) => …)
+// → same shape; isLeaf's arrow is the inlining target
+```
+
+Passing a non-inlineable value (a runtime function reference from the Context, an external function from a non-`celFn` module) for a function-typed parameter emits `CEL013 HELPER_PARAMETER_INVALID`.
 
 ## Entry-point shape
 
@@ -505,7 +546,8 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
-| 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. Phase 2 (function-typed predicate parameter) is a planned follow-up. |
+| 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
+| 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
 | 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@celscript/core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
 | 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |
 | 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |

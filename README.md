@@ -83,7 +83,7 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | Bindings | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks |
 | Destructuring | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults |
 | User-defined helpers | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers, transitive calls, and the tail-call recursion fold (below); rejects non-tail recursion and non-`celFn` external calls |
-| Tail-call recursion fold | Single-parameter `celFn` helpers whose body matches `if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);` lower at the call site to `xs.exists(h, P)` or `xs.all(h, …)`. Recursion outside the recognized shape rejects with `CEL020` / `CEL021`. |
+| Tail-call recursion fold | `celFn` helpers whose body matches `if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t, …);` lower at the call site to `xs.exists(h, P)` or `xs.all(h, …)`. Supports extra value-typed parameters (bound via `cel.bind` around the macro) and function-typed parameters (the inline arrow or `celFn` helper passed at the call site is inlined inside the predicate). Recursion outside the recognized shape rejects with `CEL020` / `CEL021`. |
 | Spread | `[…, ...arr]`, `{…, ...obj}` — flattened statically when the operand is a literal, lowered to `+` concat/merge when it's a variable |
 | Type-only annotations | `x as T`, `<T>x`, `x satisfies T` are stripped from the CEL output |
 
