@@ -89,6 +89,37 @@ declare module "@celscript/core" {
   export function celFn<Args extends readonly unknown[], R>(
     fn: (...args: Args) => R
   ): CelFn<Args, R>;
+
+  // Branded value types for CEL primitives that have no native TS form
+  // (issue #6). The brand fields are type-level only; at runtime each
+  // constructor is the identity function on its string argument.
+  //
+  // Comparing a Timestamp / Duration / Bytes to a plain string is
+  // statically nonsensical — the brand makes the types disjoint so the
+  // existing CEL010 STATIC_TYPE_MISMATCH check fires.
+  export type Timestamp = string & {
+    readonly __timestampBrand: "Timestamp";
+    getFullYear(): number;
+    getMonth(): number;
+    getDate(): number;
+    getHours(): number;
+    getMinutes(): number;
+    getSeconds(): number;
+    getMilliseconds(): number;
+    getDayOfWeek(): number;
+    getDayOfYear(): number;
+  };
+  export type Duration = string & {
+    readonly __durationBrand: "Duration";
+    getHours(): number;
+    getMinutes(): number;
+    getSeconds(): number;
+    getMilliseconds(): number;
+  };
+  export type Bytes = string & { readonly __bytesBrand: "Bytes" };
+  export function timestamp(iso: string): Timestamp;
+  export function duration(d: string): Duration;
+  export function bytes(b: string): Bytes;
 }
 `;
 
