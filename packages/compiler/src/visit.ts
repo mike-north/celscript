@@ -132,6 +132,12 @@ const DURATION_ACCESSOR_MAP: Record<string, string> = {
 };
 
 /**
+ * `Object.keys(m)` is only lowerable when the following method can be mapped
+ * onto CEL's native map-key iteration or key membership operations.
+ */
+const OBJECT_KEYS_RECEIVER_METHODS = new Set(["some", "every", "filter", "map", "includes"]);
+
+/**
  * Reference-counted multiset of bound identifier names.
  *
  * Modeled as a `Set<string>` look-alike (the existing callers use `.add`,
@@ -692,8 +698,18 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
     // .map) iterate keys natively, and `v in m` checks key membership, so
     // every supported Object.keys idiom routes through the existing
     // method dispatchers below without further special handling.
-    const target =
-      objectKeysArgument(node.expression.expression) ?? node.expression.expression;
+    const objectKeysTarget = objectKeysArgument(node.expression.expression);
+    if (objectKeysTarget && !OBJECT_KEYS_RECEIVER_METHODS.has(method)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+          `\`Object.keys(m).${method}()\` isn't supported. Use one of the supported Object.keys idioms: \`.length\`, \`.some(p)\`, \`.every(p)\`, \`.filter(p)\`, \`.map(p)\`, or \`.includes(k)\`.`,
+          node
+        )
+      );
+      return "";
+    }
+    const target = objectKeysTarget ?? node.expression.expression;
 
     // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
     if (ts.isIdentifier(target) && target.text === "Math") {

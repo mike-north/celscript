@@ -1354,6 +1354,18 @@ describe("compile — Object.keys patterns", () => {
     );
     expect(d?.message).toContain("supported idioms");
   });
+  it("rejects unsupported Object.keys(m) receiver methods", () => {
+    for (const expr of [
+      "Object.keys(ctx.labels).concat(['extra'])",
+      "Object.keys(ctx.labels).slice(0, 1)",
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL)
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects other Object.X methods", () => {
     const r = compileExpr("Object.values(ctx.labels)");
     expect(
