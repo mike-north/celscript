@@ -38,7 +38,7 @@ import type { Template } from "../lib/templates";
  * Which authoring view is active in the body pane.
  * - `"code"` — Monaco editor (existing behavior).
  * - `"chips"` — Read-only chip view rendering `sampleAst` from
- *   `@celscript/chip-ast`. Live wiring to the actual body text comes in PR 4.
+ *   `@mike-north/celscript-chip-ast`. Live wiring to the actual body text comes in PR 4.
  */
 type ChipView = "code" | "chips";
 
@@ -306,7 +306,7 @@ export function Playground({
         }
         subtitle={
           view === "chips"
-            ? "Read-only chip render of sampleAst from @celscript/chip-ast. Live wiring ships in PR 4."
+            ? "Read-only chip render of sampleAst from @mike-north/celscript-chip-ast. Live wiring ships in PR 4."
             : mode === "expression"
               ? "Single expression. No `return`, no `const`, no statements."
               : "Statements ending in `return …;`. `const` declarations are supported."

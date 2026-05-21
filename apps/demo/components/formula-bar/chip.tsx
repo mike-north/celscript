@@ -13,7 +13,7 @@
  * editing ships in PR 8.
  */
 
-import type { RenderToken } from "@celscript/chip-ast";
+import type { RenderToken } from "@mike-north/celscript-chip-ast";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -52,7 +52,11 @@ export interface ChipProps {
  */
 function chipClasses(
   tok: RenderToken,
-  selected: boolean,
+  // Selection state renders via `data-selected` / `aria-pressed` on the
+  // element (the accent ring is painted off the data attribute), not via
+  // a class. The parameter is kept for symmetry with the call site; the
+  // `_` prefix satisfies `noUnusedParameters`.
+  _selected: boolean,
   activeGroup: string | null,
 ): string {
   const inActiveGroup =

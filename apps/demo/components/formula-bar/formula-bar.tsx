@@ -12,7 +12,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { type ChipNode, flattenForRender } from "@celscript/chip-ast";
+import { type ChipNode, flattenForRender } from "@mike-north/celscript-chip-ast";
 import { Chip } from "./chip";
 import "./formula-bar.css";
 import "./chips-tokens.css";
