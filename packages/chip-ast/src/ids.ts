@@ -24,6 +24,7 @@ import {
   type ArrayNode,
   type ArrowNode,
   type BindingNode,
+  type LocalBindingNode,
   type BlockNode,
   type BoolNode,
   type BuiltinCallNode,
@@ -110,6 +111,8 @@ function assignNode(node: ChipNode, id: string): ChipNode {
       return cloneLeaf(node, id) satisfies IdentNode;
     case "binding":
       return cloneLeaf(node, id) satisfies BindingNode;
+    case "localBinding":
+      return cloneLeaf(node, id) satisfies LocalBindingNode;
     case "param":
       return cloneLeaf(node, id) satisfies ParamNode;
     case "string":
@@ -302,13 +305,16 @@ function assignArray(node: ArrayNode, id: string): ArrayNode {
 function assignObject(node: ObjectNode, id: string): ObjectNode {
   // Object properties are addressed by key, not index — that gives PR 8's
   // chip editor a stable id when the user reorders or inserts a property.
+  //
+  // Duplicate keys are valid JS/TS (`{ a: 1, a: 2 }` evaluates to `{a: 2}`)
+  // but would collide on the same id. Disambiguate by appending `~N` to
+  // subsequent occurrences (`a`, `a~1`, `a~2`, …) — the first occurrence
+  // keeps the bare key so the common case stays readable.
   const propsRoot = pathId(id, "properties");
   return {
     ...node,
     id,
-    properties: node.properties.map(
-      (p) => assignNode(p, keyedId(propsRoot, p.key)) as ObjPropNode,
-    ),
+    properties: assignKeyedList(node.properties, propsRoot, (p) => p.key) as ObjPropNode[],
   };
 }
 
@@ -321,14 +327,36 @@ function assignObjProp(node: ObjPropNode, id: string): ObjPropNode {
 }
 
 function assignObjPat(node: ObjPatNode, id: string): ObjPatNode {
+  // Same duplicate-key story as `assignObject`. A pattern like
+  // `const { a, a: b } = obj;` is unusual but legal in TS — the renamed
+  // second occurrence must not collide with the first.
   const propsRoot = pathId(id, "properties");
   return {
     ...node,
     id,
-    properties: node.properties.map(
-      (p) => assignNode(p, keyedId(propsRoot, p.key)) as ObjPatPropNode,
-    ),
+    properties: assignKeyedList(node.properties, propsRoot, (p) => p.key) as ObjPatPropNode[],
   };
+}
+
+/**
+ * Assign ids to a list of items keyed by some `key(item)` projection,
+ * disambiguating duplicate keys with a `~N` suffix on subsequent
+ * occurrences. The first occurrence of any key is left bare so the common
+ * (unique) case produces tidy ids.
+ */
+function assignKeyedList<T extends ChipNode>(
+  items: readonly T[],
+  root: string,
+  key: (item: T) => string,
+): readonly ChipNode[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const k = key(item);
+    const count = seen.get(k) ?? 0;
+    seen.set(k, count + 1);
+    const segment = count === 0 ? k : `${k}~${String(count)}`;
+    return assignNode(item, keyedId(root, segment));
+  });
 }
 
 function assignArrPat(node: ArrPatNode, id: string): ArrPatNode {
@@ -336,8 +364,8 @@ function assignArrPat(node: ArrPatNode, id: string): ArrPatNode {
   return {
     ...node,
     id,
-    elements: node.elements.map(
-      (e, i) => assignNode(e, keyedId(elementsRoot, i)) as BindingNode | ParamNode,
+    elements: node.elements.map((e, i) =>
+      e === null ? null : (assignNode(e, keyedId(elementsRoot, i)) as LocalBindingNode),
     ),
   };
 }
@@ -398,9 +426,7 @@ function assignForOf(node: ForOfNode, id: string): ForOfNode {
   return {
     ...node,
     id,
-    binding: assignNode(node.binding, pathId(id, "binding")) as
-      | BindingNode
-      | ParamNode,
+    binding: assignNode(node.binding, pathId(id, "binding")) as LocalBindingNode,
     iterable: assignNode(node.iterable, pathId(id, "iterable")),
     body: assignNode(node.body, pathId(id, "body")) as BlockNode,
   };
@@ -410,9 +436,7 @@ function assignForIn(node: ForInNode, id: string): ForInNode {
   return {
     ...node,
     id,
-    binding: assignNode(node.binding, pathId(id, "binding")) as
-      | BindingNode
-      | ParamNode,
+    binding: assignNode(node.binding, pathId(id, "binding")) as LocalBindingNode,
     object: assignNode(node.object, pathId(id, "object")),
     body: assignNode(node.body, pathId(id, "body")) as BlockNode,
   };

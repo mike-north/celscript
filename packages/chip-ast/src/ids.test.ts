@@ -69,7 +69,9 @@ function collectIds(node: ChipNode, out: string[] = []): string[] {
       for (const p of node.properties) out.push(p.id);
       break;
     case "arrPat":
-      for (const e of node.elements) collectIds(e, out);
+      for (const e of node.elements) {
+        if (e !== null) collectIds(e, out);
+      }
       break;
     case "const":
       collectIds(node.binding, out);
@@ -110,6 +112,7 @@ function collectIds(node: ChipNode, out: string[] = []): string[] {
     case "ctx":
     case "ident":
     case "binding":
+    case "localBinding":
     case "param":
     case "string":
     case "number":
@@ -207,5 +210,43 @@ describe("computeIds", () => {
     };
     computeIds(input);
     expect(input.id).toBe("");
+  });
+
+  // Regression: duplicate object-literal keys must produce distinct ids.
+  // `{ a: 1, a: 2 }` is legal JS — `assignObject` previously keyed both
+  // properties by `properties[a]`, colliding the id (and breaking React's
+  // key invariant). First occurrence keeps the bare key; subsequent
+  // occurrences get a `~N` suffix.
+  it("disambiguates duplicate object-literal keys", () => {
+    const input: ChipNode = {
+      id: "",
+      kind: "object",
+      groupId: "g",
+      range: { start: 0, end: 0 },
+      properties: [
+        {
+          id: "",
+          kind: "objProp",
+          key: "a",
+          computed: false,
+          value: { id: "", kind: "number", value: 1, raw: "1", range: { start: 0, end: 0 } },
+          range: { start: 0, end: 0 },
+        },
+        {
+          id: "",
+          kind: "objProp",
+          key: "a",
+          computed: false,
+          value: { id: "", kind: "number", value: 2, raw: "2", range: { start: 0, end: 0 } },
+          range: { start: 0, end: 0 },
+        },
+      ],
+    };
+    const out = computeIds(input);
+    if (out.kind !== "object") throw new Error("expected object");
+    const ids = out.properties.map((p) => p.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toBe("$.properties[a]");
+    expect(ids[1]).toBe("$.properties[a~1]");
   });
 });

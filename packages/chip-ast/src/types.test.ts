@@ -27,6 +27,7 @@ function describeKind(node: ChipNode): string {
     case "ctx":
     case "ident":
     case "binding":
+    case "localBinding":
     case "param":
     case "string":
     case "number":

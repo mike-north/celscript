@@ -66,6 +66,11 @@ function lower(node: ChipNode): string {
     case "binding":
       // Top-level destructured ctx keys read as `ctx.<key>` in CEL.
       return `ctx.${node.text}`;
+    case "localBinding":
+      // A fresh local introduced by a pattern or loop variable. The name
+      // is bound in the surrounding scope; CEL sees the bare identifier
+      // without any `ctx.` prefix.
+      return node.text;
     case "param":
       return node.text;
     case "string":
@@ -112,7 +117,10 @@ function lower(node: ChipNode): string {
         ? `${node.key}: ${node.alias}`
         : node.key;
     case "arrPat":
-      return `[${node.elements.map(lower).join(", ")}]`;
+      // Pattern elements bind fresh locals — render as the bare name
+      // (matching `LocalBindingNode`'s lowering). Holes show as the empty
+      // string between commas, mirroring source spelling: `[a, , c]`.
+      return `[${node.elements.map((e) => (e === null ? "" : e.text)).join(", ")}]`;
     case "const":
       return lowerConst(node);
     case "return":

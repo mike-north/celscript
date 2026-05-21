@@ -137,4 +137,34 @@ describe("lowerToCelPreview", () => {
       }),
     ).toContain("unsupported callee");
   });
+
+  // Regression: pattern-local bindings (LocalBindingNode) must lower to
+  // bare names, NOT `ctx.<name>`. ArrPatNode.elements was previously typed
+  // as BindingNode[], whose lowering emits `ctx.<name>` — so a destructure
+  // like `const [a, b] = arr` previewed as `[ctx.a, ctx.b]`.
+  it("lowers a localBinding to the bare identifier (no ctx prefix)", () => {
+    expect(
+      lowerToCelPreview({
+        id: "$",
+        kind: "localBinding",
+        text: "label",
+        range: { start: 0, end: 5 },
+      }),
+    ).toBe("label");
+  });
+
+  it("lowers an arrPat with localBinding elements and holes", () => {
+    expect(
+      lowerToCelPreview({
+        id: "$",
+        kind: "arrPat",
+        range: { start: 0, end: 12 },
+        elements: [
+          { id: "$.a", kind: "localBinding", text: "a", range: { start: 1, end: 2 } },
+          null,
+          { id: "$.c", kind: "localBinding", text: "c", range: { start: 5, end: 6 } },
+        ],
+      }),
+    ).toBe("[a, , c]");
+  });
 });

@@ -260,6 +260,45 @@ describe("flattenForRender — token counts and text round-trip", () => {
       stripWhitespace(sampleAltAstSource),
     );
   });
+
+  // Regression: optional index segments must encode the `?.` marker on
+  // the `connector` field, not duplicated into `text`. Previously
+  // `text: "?.[", connector: "?."` produced double-rendered `?.?.[`
+  // when a renderer prepended the connector.
+  it("optional index segment carries `?.` once — connector only, not text", () => {
+    const ast: ChipNode = {
+      id: "",
+      kind: "path",
+      range: { start: 0, end: 10 },
+      root: {
+        id: "",
+        kind: "binding",
+        text: "arr",
+        range: { start: 0, end: 3 },
+      },
+      segments: [
+        {
+          id: "$.segments[0]",
+          kind: "indexSeg",
+          optional: true,
+          range: { start: 3, end: 6 },
+          index: {
+            id: "$.segments[0].index",
+            kind: "number",
+            value: 0,
+            raw: "0",
+            range: { start: 5, end: 6 },
+          },
+        },
+      ],
+    };
+    const tokens = flattenForRender(ast);
+    const open = tokens.find((t) => t.id.endsWith(":open"));
+    expect(open?.text).toBe("[");
+    expect(open?.connector).toBe("?.");
+    // Joined source (whitespace stripped): `arr?.[0]` — single `?.`.
+    expect(stripWhitespace(joinTokenText(tokens))).toBe("arr?.[0]");
+  });
 });
 
 function stripWhitespace(s: string): string {

@@ -184,6 +184,21 @@ function emit(node: ChipNode, ctx: FlattenCtx): void {
       out.push({ id: node.id, kind: "ident", text: node.text, depth, groupIds });
       return;
 
+    case "localBinding":
+      // Pattern-local bindings render with the same chip styling as
+      // destructured-ctx bindings — authors don't visually distinguish
+      // "ctx key" from "pattern local" while skimming the strip. The
+      // semantic difference shows up only in the inspector tooltip and
+      // in the CEL lowering preview (which omits the `ctx.` prefix).
+      out.push({
+        id: node.id,
+        kind: "binding",
+        text: node.text,
+        depth,
+        groupIds,
+      });
+      return;
+
     case "binding":
       out.push({
         id: node.id,
@@ -330,8 +345,9 @@ function emit(node: ChipNode, ctx: FlattenCtx): void {
       return;
 
     case "arrPat":
-      // The renderer never sees `arrPat` standalone in PR 1 (no template
-      // exercises it). Emit a bracketed list for completeness.
+      // Emit a bracketed list. Holes (null entries) emit nothing between
+      // their flanking commas, matching the source spelling
+      // `const [a, , c] = arr`.
       out.push({
         id: node.id + ":open",
         kind: "paren",
@@ -351,7 +367,7 @@ function emit(node: ChipNode, ctx: FlattenCtx): void {
             groupIds,
           });
         }
-        emit(el, ctx);
+        if (el !== null) emit(el, ctx);
       }
       out.push({
         id: node.id + ":close",
@@ -433,17 +449,24 @@ function emitPath(node: PathNode, ctx: FlattenCtx): void {
     } else {
       const openId = seg.id + ":open";
       const closeId = seg.id + ":close";
+      // The optional-chain marker is carried by `connector` so renderers can
+      // paint it with the same affordance as `?.member` segments. `text`
+      // stays as the literal opening bracket — emitting `?.[` here would
+      // collide with a `connector` prefix and double-render the marker.
+      // `connector` is conditionally spread because `exactOptionalPropertyTypes`
+      // forbids assigning `undefined` to an optional property; omitting the
+      // key when there's no connector keeps the token shape clean.
       out.push({
         id: openId,
         kind: "paren",
-        text: seg.optional ? "?.[" : "[",
+        text: "[",
         depth,
         groupIds,
         paren: "open",
         pairId: closeId,
         ownerKind: "index",
         optional: seg.optional,
-        connector: seg.optional ? "?." : "",
+        ...(seg.optional ? { connector: "?." } : {}),
       });
       emit(seg.index, { ...ctx, depth: depth + 1 });
       out.push({

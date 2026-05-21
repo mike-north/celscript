@@ -105,6 +105,27 @@ export interface ParamNode extends NodeBase {
   readonly text: string;
 }
 
+/**
+ * A locally-bound name introduced by a destructuring pattern (the elements
+ * of `const [a, b] = arr;`) or a `for-of`/`for-in` loop variable.
+ *
+ * Distinct from `BindingNode` because the lowering rules differ:
+ *
+ * - `BindingNode` represents a top-level destructured Context key and
+ *   lowers to `ctx.<name>` — the synthesizer's destructure is a sugar over
+ *   the canonical `ctx.<key>` access.
+ * - `LocalBindingNode` represents a fresh local name introduced by a
+ *   pattern. It has no `ctx.` prefix; CEL sees the bare identifier.
+ *
+ * Visually the two are indistinguishable in the chip strip (same color,
+ * same shape) — but the inspector and the CEL preview both depend on
+ * knowing which is which.
+ */
+export interface LocalBindingNode extends NodeBase {
+  readonly kind: "localBinding";
+  readonly text: string;
+}
+
 /** A string literal. `value` is the unescaped content. */
 export interface StringNode extends NodeBase {
   readonly kind: "string";
@@ -406,10 +427,17 @@ export interface ObjPatNode extends NodeBase {
   readonly properties: readonly ObjPatPropNode[];
 }
 
-/** An array-destructuring pattern: `const [a, b] = expr;`. */
+/**
+ * An array-destructuring pattern: `const [a, b] = expr;`.
+ *
+ * Elements are `LocalBindingNode` for normal bindings or `null` for holes
+ * (`const [a, , c] = arr;` has `[localBinding, null, localBinding]`). The
+ * `null` sentinel preserves positional alignment so a hole at index 1
+ * does not shift later elements' positions.
+ */
 export interface ArrPatNode extends NodeBase {
   readonly kind: "arrPat";
-  readonly elements: readonly (BindingNode | ParamNode)[];
+  readonly elements: readonly (LocalBindingNode | null)[];
 }
 
 /** Pattern position in a `const` declaration. */
@@ -478,10 +506,14 @@ export interface SwitchNode extends NodeBase, Tier3Marker {
   readonly cases: readonly SwitchCase[];
 }
 
-/** A `for (const x of iter) { body }` statement. */
+/**
+ * A `for (const x of iter) { body }` statement. The loop variable is a
+ * fresh local (`LocalBindingNode`) — `BindingNode` would imply a
+ * destructured Context key, which it isn't.
+ */
 export interface ForOfNode extends NodeBase, Tier3Marker {
   readonly kind: "forOf";
-  readonly binding: BindingNode | ParamNode;
+  readonly binding: LocalBindingNode;
   readonly iterable: ChipNode;
   readonly body: BlockNode;
 }
@@ -489,7 +521,7 @@ export interface ForOfNode extends NodeBase, Tier3Marker {
 /** A `for (const k in obj) { body }` statement. */
 export interface ForInNode extends NodeBase, Tier3Marker {
   readonly kind: "forIn";
-  readonly binding: BindingNode | ParamNode;
+  readonly binding: LocalBindingNode;
   readonly object: ChipNode;
   readonly body: BlockNode;
 }
@@ -546,6 +578,7 @@ export type ChipNode =
   | CtxNode
   | IdentNode
   | BindingNode
+  | LocalBindingNode
   | ParamNode
   | StringNode
   | NumberNode
