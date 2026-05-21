@@ -3615,6 +3615,44 @@ describe("compile — branded types (#6)", () => {
       ).toBe(`payload == bytes(b"hello")`);
     });
 
+    it("bytes(literal) UTF-8 encodes codepoints >= 0x80 instead of emitting >2-digit hex escapes", () => {
+      // Regression guard for PR #22 review feedback: the previous
+      // emitter used `charCodeAt` and emitted `\x100`-style invalid
+      // escapes for codepoints >= 0x100 (and broken surrogate-pair
+      // halves for codepoints >= 0x10000). The fix UTF-8 encodes each
+      // codepoint so every emitted byte fits in `\xHH`.
+      expect(
+        celOfTyped(
+          `{ payload: Bytes }`,
+          // "é" = U+00E9 → UTF-8 \xc3\xa9
+          `ctx.payload === bytes("é")`,
+        ),
+      ).toBe(`payload == bytes(b"\\xc3\\xa9")`);
+    });
+
+    it("bytes(literal) encodes a 3-byte UTF-8 codepoint as three \\xHH escapes", () => {
+      // U+20AC (€) → UTF-8 \xe2\x82\xac. Three-byte codepoints
+      // exercise the middle branch of utf8EncodeCodepoint.
+      expect(
+        celOfTyped(
+          `{ payload: Bytes }`,
+          `ctx.payload === bytes("€")`,
+        ),
+      ).toBe(`payload == bytes(b"\\xe2\\x82\\xac")`);
+    });
+
+    it("bytes(literal) encodes a 4-byte UTF-8 codepoint (surrogate pair) correctly", () => {
+      // U+1F600 (😀) is encoded in TS source as a surrogate pair;
+      // `for ... of` over the string yields the single codepoint,
+      // which we UTF-8 encode to \xf0\x9f\x98\x80.
+      expect(
+        celOfTyped(
+          `{ payload: Bytes }`,
+          `ctx.payload === bytes("😀")`,
+        ),
+      ).toBe(`payload == bytes(b"\\xf0\\x9f\\x98\\x80")`);
+    });
+
     it("timestamp() with a non-literal arg passes through to runtime parsing", () => {
       // Non-literal args skip compile-time validation; the CEL runtime
       // raises an error if the value is malformed.
