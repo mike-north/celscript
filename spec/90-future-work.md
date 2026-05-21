@@ -16,52 +16,13 @@ This document is the canonical spec-level view of pending work. Some of the same
 
 ## 90.1 Sourcemap support
 
-### Goal
+**Status: shipped (2026-05-21).** This section is preserved for historical context; the normative spec for sourcemaps now lives in [`20-lowering.md § 20.7`](./20-lowering.md#207-determinism-contract) (per-lowering anchor rules and determinism) and [`30-authoring-surfaces.md`](./30-authoring-surfaces.md#sourcemap-surface) (the public `SourceMap` API and cross-file attribution policy). The implementation entry-points are [`packages/compiler/src/sourcemap.ts`](../packages/compiler/src/sourcemap.ts) (the map module and Source Map v3 serializer) and [`packages/compiler/src/visit.ts`](../packages/compiler/src/visit.ts) (the Fragment-based emit refactor that records entries during lowering).
 
-Every error a CEL host raises against compiled output should be traceable back to a position in the user's TypeScript source. Today the compiler emits CEL strings with no positional metadata, so a runtime "no such field 'roel'" lands the host in the CEL source with no path back to the offending TypeScript.
+The shipped surface diverges from the original sketch in three ways worth calling out:
 
-### Use cases
-
-| Where the mapping matters | Today | With sourcemaps |
-|---|---|---|
-| CEL runtime errors during policy evaluation in production | Host gets a CEL source position; the offending `.ts` is opaque | Host can surface a stack-trace-like pointer back into the `.ts` |
-| Diagnostics in tooling that compares CEL output to TS source (e.g. a "what's in this policy" inspector) | Hand alignment | Inverse mapping (CEL position → TS position) |
-| The decision-tree visualizer in [`apps/demo`](../apps/demo) | Re-walks the AST | Could highlight the contributing TS span when hovering a node |
-
-### Spec impact
-
-A new top-level key on `CompileResult`:
-
-```ts
-export interface CompileResult {
-  readonly zones: readonly CompiledZone[];
-  readonly diagnostics: readonly Diagnostic[];
-  // NEW
-  readonly sourceMap: SourceMap;
-}
-
-export interface SourceMap {
-  /** For each character offset in the compiled CEL string, the
-   *  corresponding offset range in the original TypeScript source. */
-  readonly celToTs: ReadonlyMap<number, SourceRange>;
-  /** Inverse — for each TS source range we lowered, the CEL substring
-   *  it produced. Useful for "show me the CEL for this expression"
-   *  hover affordances. */
-  readonly tsToCel: ReadonlyMap<SourceRange, { celStart: number; celEnd: number }>;
-}
-```
-
-Wire format follows the Source Map v3 spec where possible so existing tools can read it.
-
-### Open questions
-
-- Do we emit a single sourcemap covering all zones in a file, or one per zone? Per-zone is closer to the celscript model (each zone is independent) but multi-zone files would need to combine for IDE consumption.
-- For lifted forms (e.g. `for-of` → `.exists`), what's the "source position" of the synthesized macro callback? The whole loop block, the loop variable identifier, or none?
-- Lossy mapping in the const-bind chain — the `cel.bind` name's "position" is the `const NAME = …` declaration in the source. Is one source range per bind enough?
-
-### Version impact
-
-Minor — adds a field; existing implementations that don't yet emit sourcemaps just leave it empty.
+- **Per-zone, not per-file.** Each `CompiledZone` carries its own `SourceMap`. Multi-zone files have N independent maps. This matches celscript's zone-independent compilation model and avoids the offset-collision question.
+- **`findCelSpans(loc)` replaces `tsToCel`.** The original `ReadonlyMap<SourceRange, …>` was object-identity-keyed and would have been unusable in practice; the method form covers the same use case (find every CEL span derived from a TS range) without the broken Map keying.
+- **Cross-file attribution preserves helper-file positions.** When a `celFn` helper body inlines into a zone across a module boundary, sourcemap entries point at the *helper's* actual TS positions (not the call site). This diverges from the diagnostic-range hoisting in `tryInlineCelFnCall`, deliberately — sourcemaps serve runtime-error attribution and devtools navigation, where the helper file is the more useful target.
 
 ---
 

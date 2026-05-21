@@ -88,9 +88,45 @@ Each surface MUST surface diagnostics in its native idiom:
 
 | Surface | Delivery |
 |---|---|
-| Compiler | `Diagnostic[]` in the `compile()` return value. Each diagnostic has `{ code, message, severity, range: { start, end } }` (byte offsets into the source). |
+| Compiler | `Diagnostic[]` in the `compile()` return value. Each diagnostic has `{ code, message, severity, range: { start, end } }` (byte offsets into the source). Each `CompiledZone` also carries `sourceMap: SourceMap` (see *Sourcemap surface* below). |
 | TS-server plugin | `ts.DiagnosticWithLocation` reported via the language service. Code mapped to `CEL_CODE_BASE + parseInt(code.replace(/^CEL/, ''))` — e.g. `CEL010` becomes `9010` in TS's diagnostic-code namespace. Source = `"celscript"`. The plugin also augments `getQuickInfoAtPosition` for any source position inside a zone to show the compiled CEL on hover. |
 | ESLint plugin | `RuleContext.report({ messageId, node })` from a rule named `celscript/valid-cel-expression` (compiler diagnostics passthrough) or a domain-specific rule name like `celscript/no-object-assign` (where autofix is appropriate). The rule's `messageId` MUST correspond 1:1 to the compiler diagnostic code. |
+
+## Sourcemap surface
+
+Each `CompiledZone` exposes a `SourceMap` whose contract is:
+
+```ts
+interface SourceLocation {
+  readonly start: number;
+  readonly end: number;
+  readonly file: string;       // absolute path; may differ from the zone's file
+                                // when celFn helper inlining crosses a module boundary
+}
+
+interface SourceMapEntry {
+  readonly celStart: number;
+  readonly celEnd: number;
+  readonly ts: SourceLocation;
+  readonly synthetic: boolean; // true for lifted/synthesized CEL with no 1:1 TS source character
+}
+
+interface SourceMap {
+  readonly sources: readonly string[];
+  readonly entries: readonly SourceMapEntry[];
+  lookup(celOffset: number): SourceMapEntry | undefined;
+  findCelSpans(loc: SourceLocation): readonly SourceMapEntry[];
+  toV3(): SourceMapV3;
+}
+```
+
+The map is per-zone — multi-zone files produce N independent maps. Zone N's `toV3().file` is `"zone-N.cel"`. Sourcemap determinism, the per-lowering anchor rules, and the `lookup` tiebreaker semantics are all normative in [`20-lowering.md § 20.7`](./20-lowering.md#207-determinism-contract).
+
+`SourceMap.entries` may include nested entries that share a CEL offset (an outer `wrap` over an inner emit). `lookup` returns the most-specific one (smallest CEL span; ties broken by smallest TS span). Consumers that want every overlapping span — for "highlight every CEL fragment derived from this TS expression" — use `findCelSpans(loc)`.
+
+Cross-file attribution diverges intentionally from diagnostic-range hoisting: when a `celFn` helper body is inlined, the **diagnostic** range for body-level errors is rewritten to point at the call site (so authors see one file in their editor), but **sourcemap entries** for the inlined body's CEL preserve the helper file's actual positions (so runtime-error attribution and devtools navigation point at the line of helper code that produced the misbehaving CEL fragment). Both `sources` are listed in the sourcemap; tooling consumes both.
+
+The wire format follows the [Source Map v3 spec](https://sourcemaps.info/spec.html). `toV3()` returns a JSON-serializable object suitable for `JSON.stringify`; browser devtools, `@jridgewell/trace-mapping`, and IDE consumers all read it.
 
 ## Autofixes
 
