@@ -117,6 +117,12 @@ importers:
 
   packages/cel-eval-wasm: {}
 
+  packages/chip-ast:
+    dependencies:
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   packages/compiler:
     dependencies:
       '@jridgewell/sourcemap-codec':
