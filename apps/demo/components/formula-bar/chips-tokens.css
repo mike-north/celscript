@@ -1,0 +1,102 @@
+/**
+ * Chip color-token mapping.
+ *
+ * Maps the chip-specific custom properties (--ctx-bg, --member-bg, etc.) onto
+ * values that integrate with the demo's existing PANEL_PALETTE theme system.
+ * All themes are dark (Cobalt2, Dracula, Monokai, Night Owl, Nord, Solarized
+ * Dark, Tomorrow Night) so the chip colors here are calibrated for dark
+ * backgrounds — they mirror the "dark" overrides from the original
+ * `~/Downloads/Formula editor/styles.css` with palette-aware adjustments.
+ *
+ * These properties are consumed only inside `.formula-bar-root`. Scoping
+ * prevents leakage into Monaco panes or other parts of the playground.
+ *
+ * If the demo ever ships a light theme, add a `[data-theme="light"]` block
+ * here that overrides the dark defaults.
+ */
+
+.formula-bar-root {
+  /* Context parameter */
+  --chip-ctx-fg: #c7b7ff;
+  --chip-ctx-bg: #2c2249;
+
+  /* Binding (destructured ctx key) */
+  --chip-binding-fg: #c7b7ff;
+  --chip-binding-bg: #2c2249;
+
+  /* Free identifier */
+  --chip-ident-fg: #f5c77a;
+  --chip-ident-bg: #3a2e11;
+
+  /* Member access segment */
+  --chip-member-fg: #9bb6ff;
+  --chip-member-bg: #1f2a4a;
+
+  /* Method call */
+  --chip-method-fg: #82dcc8;
+  --chip-method-bg: #103530;
+
+  /* Array macro (.some, .every, .map, .filter) */
+  --chip-macro-fg: #f5a8c0;
+  --chip-macro-bg: #3d1a2c;
+
+  /* String literal */
+  --chip-string-fg: #f2b07e;
+  --chip-string-bg: #3a1f0e;
+
+  /* Number literal */
+  --chip-number-fg: #8ad3e2;
+  --chip-number-bg: #0e2f37;
+
+  /* Boolean / null literal */
+  --chip-bool-fg: #c6cdd6;
+  --chip-bool-bg: #272a33;
+
+  /* Arrow-function parameter */
+  --chip-param-fg: #e6cf94;
+  --chip-param-bg: #322a14;
+
+  /* Builtin call (timestamp, Math.abs, String, etc.) */
+  --chip-builtin-fg: #8ce2b0;
+  --chip-builtin-bg: #14352a;
+
+  /* Error / unknown */
+  --chip-error-fg: #fca5a5;
+  --chip-error-bg: #3f1a1a;
+
+  /* Placeholder (Tier 3 collapsed) */
+  --chip-placeholder-fg: #9b948a;
+  --chip-placeholder-bg: #232118;
+
+  /* Operators, parens, punctuation */
+  --chip-op-fg: #ece7d9;
+  --chip-paren-fg: #a39b89;
+  --chip-optchain-fg: #f1b65a;
+  --chip-nullish-fg: #95aeff;
+  --chip-arrow-fg: #b4ac9a;
+
+  /* Depth-tinted parens */
+  --chip-paren-depth-0: #a39b89;
+  --chip-paren-depth-1: #c9a84c;
+  --chip-paren-depth-2: #4db89a;
+  --chip-paren-depth-3: #c084fc;
+
+  /* Accent ring for selections — drawn from the page-level theme vars */
+  --chip-accent: var(--panel-header-text, #7eb2dd);
+  --chip-accent-ring: color-mix(in srgb, var(--panel-header-text, #7eb2dd) 40%, transparent);
+  --chip-accent-soft: color-mix(in srgb, var(--panel-header-text, #7eb2dd) 15%, transparent);
+
+  /* Surface colors — drawn from PANEL_PALETTE vars set by applyThemeChrome() */
+  --chip-surface: var(--panel-bg, #193549);
+  --chip-surface-2: var(--panel-header-bg, #142b3d);
+  --chip-border: var(--panel-border, #1f4662);
+  --chip-border-strong: color-mix(in srgb, var(--panel-border, #1f4662) 70%, white);
+  --chip-text: var(--btn-text, #e1efff);
+  --chip-text-mute: color-mix(in srgb, var(--btn-text, #e1efff) 60%, transparent);
+  --chip-text-faint: color-mix(in srgb, var(--btn-text, #e1efff) 35%, transparent);
+
+  /* Depth bands */
+  --chip-depth-band-1: rgba(255, 245, 220, 0.025);
+  --chip-depth-band-2: rgba(255, 245, 220, 0.055);
+  --chip-depth-band-3: rgba(255, 245, 220, 0.085);
+}
