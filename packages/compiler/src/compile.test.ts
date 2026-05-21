@@ -66,6 +66,13 @@ describe("compile — literals", () => {
   it("emits object literals with double-quoted keys", () => {
     expect(celOf('({ a: 1, b: "x" })')).toBe('({"a": 1, "b": "x"})');
   });
+  it("emits numeric object-literal keys as string keys", () => {
+    // JS object literal property names are strings even when written as
+    // numeric tokens. CEL map keys must preserve that value identity.
+    expect(celOf('({ 1: "one", 2.5: "two-point-five" })')).toBe(
+      '({"1": "one", "2.5": "two-point-five"})'
+    );
+  });
 });
 
 describe("compile — numeric literal forms (Tier 1 batch A)", () => {
@@ -74,6 +81,12 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
     expect(celOf("0xff")).toBe("255");
     expect(celOf("0x10")).toBe("16");
   });
+  it("normalizes large hex literals without losing precision", () => {
+    // Spec § 20.1 requires non-decimal literals to normalize to their exact
+    // decimal value. This value is above Number.MAX_SAFE_INTEGER but within
+    // CEL's int64 range, so it must not pass through JS number parsing.
+    expect(celOf("0x20000000000001")).toBe("9007199254740993");
+  });
   it("normalizes octal literals to decimal", () => {
     expect(celOf("0o17")).toBe("15");
     expect(celOf("0O10")).toBe("8");
@@ -81,6 +94,11 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
   it("normalizes binary literals to decimal", () => {
     expect(celOf("0b101")).toBe("5");
     expect(celOf("0B11111111")).toBe("255");
+  });
+  it("normalizes large binary literals without losing precision", () => {
+    expect(
+      celOf("0b100000000000000000000000000000000000000000000000000001")
+    ).toBe("9007199254740993");
   });
   it("strips numeric separators", () => {
     expect(celOf("1_000_000")).toBe("1000000");

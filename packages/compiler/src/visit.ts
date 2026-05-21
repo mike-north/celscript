@@ -260,7 +260,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isNumericLiteral(node)) {
-    return normalizeNumericLiteral(node.text);
+    return normalizeNumericLiteral(node);
   }
   if (ts.isBigIntLiteral(node)) {
     ctx.diagnostics.push(
@@ -2041,7 +2041,7 @@ function extractCaseReturn(
  */
 function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
   if (ts.isStringLiteralLike(label)) return JSON.stringify(label.text);
-  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label.text);
+  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label);
   if (label.kind === ts.SyntaxKind.TrueKeyword) return "true";
   if (label.kind === ts.SyntaxKind.FalseKeyword) return "false";
   if (label.kind === ts.SyntaxKind.NullKeyword) return "null";
@@ -2052,7 +2052,7 @@ function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
     label.operator === ts.SyntaxKind.MinusToken &&
     ts.isNumericLiteral(label.operand)
   ) {
-    return `-${normalizeNumericLiteral(label.operand.text)}`;
+    return `-${normalizeNumericLiteral(label.operand)}`;
   }
   ctx.diagnostics.push(
     diag(
@@ -2794,11 +2794,7 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
           segments.push({ kind: "spread", expr: emit(prop.expression, ctx) });
         }
       } else if (ts.isPropertyAssignment(prop)) {
-        const key = ts.isIdentifier(prop.name)
-          ? JSON.stringify(prop.name.text)
-          : ts.isStringLiteral(prop.name)
-            ? JSON.stringify(prop.name.text)
-            : emit(prop.name as ts.Expression, ctx);
+        const key = emitObjectLiteralKey(prop.name, ctx);
         lit.push(`${key}: ${emit(prop.initializer, ctx)}`);
       } else {
         ctx.diagnostics.push(
@@ -2838,14 +2834,22 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
  * - Decimal / exponent forms are emitted as-is; CEL accepts `1e6` and
  *   `0.5e-2` natively.
  *
- * Precision: values larger than `Number.MAX_SAFE_INTEGER` (2^53 - 1) lose
- * precision through JS `parseInt`. CEL `int` is 2^63 - 1, so very large
- * hex/octal/binary literals would compile with a wrong value. Tier 2 (or a
- * follow-up) can switch to `BigInt` for precision; for typical policy values
- * this isn't worth the cost.
+ * Precision: TypeScript's `NumericLiteral.text` is already rounded for
+ * non-decimal literals above `Number.MAX_SAFE_INTEGER`, so prefixed tokens
+ * must be converted from their raw source text with `BigInt`.
  */
-function normalizeNumericLiteral(text: string): string {
-  const clean = text.replace(/_/g, "");
+function normalizeNumericLiteral(node: ts.NumericLiteral): string {
+  const raw = node.getText().replace(/_/g, "");
+  const clean = node.text.replace(/_/g, "");
+  if (/^0[xX]/.test(raw)) {
+    return BigInt(raw).toString(10);
+  }
+  if (/^0[oO]/.test(raw)) {
+    return BigInt(raw).toString(10);
+  }
+  if (/^0[bB]/.test(raw)) {
+    return BigInt(raw).toString(10);
+  }
   if (/^0[xX]/.test(clean)) {
     return parseInt(clean.slice(2), 16).toString();
   }
@@ -2856,6 +2860,28 @@ function normalizeNumericLiteral(text: string): string {
     return parseInt(clean.slice(2), 2).toString();
   }
   return clean;
+}
+
+/**
+ * Emit a CEL map key for a JS object-literal property assignment.
+ *
+ * JavaScript coerces identifier, string, and numeric object-literal property
+ * names to strings; CEL map keys are typed values, so `1: v` must become the
+ * string key `"1"`, not the int key `1`. Computed property names are rejected
+ * because their runtime coercion has no static CEL map-literal equivalent.
+ */
+function emitObjectLiteralKey(name: ts.PropertyName, ctx: EmitContext): string {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+    return JSON.stringify(name.text);
+  }
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Computed object-literal keys aren't supported — CEL map literal keys must be static.",
+      name
+    )
+  );
+  return "";
 }
 
 // ---------------------------------------------------------------------------
