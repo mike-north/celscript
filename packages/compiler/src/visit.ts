@@ -2796,7 +2796,10 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
         }
       } else if (ts.isPropertyAssignment(prop)) {
         const key = emitObjectLiteralKey(prop.name, ctx);
-        lit.push(`${key}: ${emit(prop.initializer, ctx)}`);
+        const value = emit(prop.initializer, ctx);
+        if (key !== null) {
+          lit.push(`${key}: ${value}`);
+        }
       } else {
         ctx.diagnostics.push(
           diag(
@@ -2832,8 +2835,8 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
  * - `0x…` / `0o…` / `0b…` literals are converted to decimal because CEL parser
  *   support for those bases varies across implementations (cel-go accepts
  *   `0x`, cel-cpp historically didn't). Decimal output works everywhere.
- * - Decimal / exponent forms are emitted as-is; CEL accepts `1e6` and
- *   `0.5e-2` natively.
+ * - Decimal / exponent forms use TypeScript's normalized literal text, so
+ *   exponents are expanded (`1e6` → `1000000`, `0.5e-2` → `0.005`).
  *
  * Precision: values larger than `Number.MAX_SAFE_INTEGER` (2^53 - 1) lose
  * precision through JS `parseInt`. CEL `int` is 2^63 - 1, so very large
@@ -2863,7 +2866,7 @@ function normalizeNumericLiteral(text: string): string {
  * string key `"1"`, not the int key `1`. Computed property names are rejected
  * because their runtime coercion has no static CEL map-literal equivalent.
  */
-function emitObjectLiteralKey(name: ts.PropertyName, ctx: EmitContext): string {
+function emitObjectLiteralKey(name: ts.PropertyName, ctx: EmitContext): string | null {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
     return JSON.stringify(name.text);
   }
@@ -2874,7 +2877,7 @@ function emitObjectLiteralKey(name: ts.PropertyName, ctx: EmitContext): string {
       name
     )
   );
-  return "";
+  return null;
 }
 
 // ---------------------------------------------------------------------------
