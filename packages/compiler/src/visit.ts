@@ -7,6 +7,16 @@ import {
 } from "./diagnostics.js";
 import type { CelZone } from "./extract.js";
 import { ARRAY_MACRO_MAP, isWhitelistedBuiltin } from "./builtins.js";
+import {
+  type Fragment,
+  type SourceLocation,
+  type SourceMap,
+  EMPTY_FRAGMENT,
+  buildSourceMap,
+  compose,
+  frag,
+  wrap,
+} from "./sourcemap.js";
 
 /**
  * JS method names on string/array targets that lower directly to a CEL method
@@ -184,6 +194,14 @@ interface EmitContext {
    */
   bindCounter: { value: number };
   /**
+   * Source text per file path, populated as helper files are visited.
+   * Used by the final SourceMap's toV3() to emit sourcesContent. The file
+   * an entry attributes to is always read from its `ts.Node.getSourceFile()`;
+   * this map exists only to make the helper source text available for the
+   * v3 envelope, not to drive attribution.
+   */
+  readonly sources: Map<string, string>;
+  /**
    * Names of celFn helpers currently being inlined. Used to reject direct
    * and mutual recursion (CEL has no recursion). Populated lazily — only
    * allocated when the first helper is encountered.
@@ -232,9 +250,15 @@ type SubstitutedCallable =
 export interface EmitResult {
   readonly cel: string;
   readonly diagnostics: Diagnostic[];
+  readonly sourceMap: SourceMap;
 }
 
-export function emitCel(zone: CelZone, checker: ts.TypeChecker): EmitResult {
+export function emitCel(
+  zone: CelZone,
+  checker: ts.TypeChecker,
+  zoneIndex: number,
+): EmitResult {
+  const zoneSourceFile = zone.body.getSourceFile();
   const ctx: EmitContext = {
     contextParamName: zone.contextParam?.name && ts.isIdentifier(zone.contextParam.name)
       ? zone.contextParam.name.text
@@ -243,30 +267,43 @@ export function emitCel(zone: CelZone, checker: ts.TypeChecker): EmitResult {
     diagnostics: [],
     checker,
     bindCounter: { value: 0 },
+    sources: new Map([[zoneSourceFile.fileName, zoneSourceFile.text]]),
   };
 
   const body = zone.body;
-  if (ts.isBlock(body)) {
-    const cel = lowerBlock(body, ctx) ?? "";
-    return { cel, diagnostics: ctx.diagnostics };
-  }
-  const cel = emit(body as ts.Expression, ctx);
-  return { cel, diagnostics: ctx.diagnostics };
+  const fragment = ts.isBlock(body)
+    ? (lowerBlock(body, ctx) ?? EMPTY_FRAGMENT)
+    : emit(body as ts.Expression, ctx);
+  const sourceMap = buildSourceMap(fragment, ctx.sources, zoneIndex);
+  return { cel: fragment.cel, diagnostics: ctx.diagnostics, sourceMap };
 }
 
-function emit(node: ts.Expression, ctx: EmitContext): string {
+/**
+ * Build a `SourceLocation` for `node`. The node's own `SourceFile` is the
+ * authoritative source of the file path — even when we're emitting inside
+ * an inlined helper, the node we're attributing knows its own file.
+ */
+function locOf(node: ts.Node): SourceLocation {
+  return {
+    start: node.getStart(),
+    end: node.getEnd(),
+    file: node.getSourceFile().fileName,
+  };
+}
+
+function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   if (ts.isParenthesizedExpression(node)) {
     const inner = emit(node.expression, ctx);
     // Avoid double-wrapping when the inner emission is itself a single
     // balanced-paren expression — happens when an author writes outer parens
     // around a spread expression whose emitter already adds parens for
     // precedence safety.
-    if (isFullyWrapped(inner)) return inner;
-    return `(${inner})`;
+    if (isFullyWrapped(inner.cel)) return inner;
+    return compose("(", inner, ")");
   }
 
   if (ts.isNumericLiteral(node)) {
-    return normalizeNumericLiteral(node.text);
+    return frag(normalizeNumericLiteral(node.text), locOf(node));
   }
   if (ts.isBigIntLiteral(node)) {
     ctx.diagnostics.push(
@@ -276,14 +313,14 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-    return JSON.stringify(node.text);
+    return frag(JSON.stringify(node.text), locOf(node));
   }
-  if (node.kind === ts.SyntaxKind.TrueKeyword) return "true";
-  if (node.kind === ts.SyntaxKind.FalseKeyword) return "false";
-  if (node.kind === ts.SyntaxKind.NullKeyword) return "null";
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return frag("true", locOf(node));
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return frag("false", locOf(node));
+  if (node.kind === ts.SyntaxKind.NullKeyword) return frag("null", locOf(node));
 
   if (ts.isTemplateExpression(node)) {
     return emitTemplate(node, ctx);
@@ -297,18 +334,18 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   if (ts.isIdentifier(node)) {
     if (node.text === ctx.contextParamName) {
-      return "";
+      return EMPTY_FRAGMENT;
     }
     if (ctx.boundIdentifiers.has(node.text)) {
-      return node.text;
+      return frag(node.text, locOf(node));
     }
     if (isWhitelistedBuiltin(node.text)) {
-      return node.text;
+      return frag(node.text, locOf(node));
     }
     ctx.diagnostics.push(
       diag(
@@ -317,7 +354,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return node.text;
+    return frag(node.text, locOf(node));
   }
 
   if (ts.isPropertyAccessExpression(node)) {
@@ -331,12 +368,20 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
       const objKeysArg = objectKeysArgument(node.expression);
       const target = emit(objKeysArg ?? node.expression, ctx);
       if (objKeysArg || typeHasSizeLength(ctx.checker, node.expression)) {
-        return `size(${target})`;
+        return wrap(compose("size(", target, ")"), locOf(node));
       }
-      return target === "" ? member : `${target}.${member}`;
+      const nameFrag = frag(member, locOf(node.name));
+      return wrap(
+        target.cel === "" ? nameFrag : compose(target, ".", nameFrag),
+        locOf(node),
+      );
     }
     const target = emit(node.expression, ctx);
-    return target === "" ? member : `${target}.${member}`;
+    const nameFrag = frag(member, locOf(node.name));
+    return wrap(
+      target.cel === "" ? nameFrag : compose(target, ".", nameFrag),
+      locOf(node),
+    );
   }
 
   if (ts.isElementAccessExpression(node)) {
@@ -345,22 +390,30 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     }
     const target = emit(node.expression, ctx);
     const idx = emit(node.argumentExpression, ctx);
-    return target === "" ? `[${idx}]` : `${target}[${idx}]`;
+    return wrap(
+      target.cel === ""
+        ? compose("[", idx, "]")
+        : compose(target, "[", idx, "]"),
+      locOf(node),
+    );
   }
 
   if (ts.isPrefixUnaryExpression(node)) {
     if (node.operator === ts.SyntaxKind.ExclamationToken) {
-      return `!${emit(node.operand, ctx)}`;
+      return wrap(compose("!", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.MinusToken) {
-      return `-${emit(node.operand, ctx)}`;
+      return wrap(compose("-", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.PlusToken) {
-      return `+${emit(node.operand, ctx)}`;
+      return wrap(compose("+", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.TildeToken) {
       // Bitwise NOT via the CEL math extension.
-      return `math.bitNot(${emit(node.operand, ctx)})`;
+      return wrap(
+        compose("math.bitNot(", emit(node.operand, ctx), ")"),
+        locOf(node),
+      );
     }
     // Remaining prefix unary operators in PrefixUnaryOperator are `++` and `--`;
     // both mutate the operand and have no CEL analogue.
@@ -372,7 +425,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   if (ts.isBinaryExpression(node)) {
@@ -383,7 +436,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     const cond = emit(node.condition, ctx);
     const t = emit(node.whenTrue, ctx);
     const f = emit(node.whenFalse, ctx);
-    return `${cond} ? ${t} : ${f}`;
+    return wrap(compose(cond, " ? ", t, " : ", f), locOf(node));
   }
 
   if (ts.isArrayLiteralExpression(node)) {
@@ -415,7 +468,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   // JS-only constructs with no CEL equivalent — reject with a targeted message
@@ -428,7 +481,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   if (ts.isDeleteExpression(node)) {
     ctx.diagnostics.push(
@@ -438,7 +491,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   if (ts.isVoidExpression(node)) {
     ctx.diagnostics.push(
@@ -448,7 +501,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   if (ts.isNewExpression(node)) {
     ctx.diagnostics.push(
@@ -458,7 +511,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   if (ts.isPostfixUnaryExpression(node)) {
     const op = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--";
@@ -469,7 +522,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   // SpreadElement reaching this point means it's in a position other than an
@@ -484,7 +537,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   ctx.diagnostics.push(
@@ -494,10 +547,10 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
       node
     )
   );
-  return "";
+  return EMPTY_FRAGMENT;
 }
 
-function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
+function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
   const op = node.operatorToken.kind;
   switch (op) {
     case ts.SyntaxKind.EqualsEqualsToken:
@@ -509,7 +562,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case ts.SyntaxKind.EqualsEqualsEqualsToken:
     case ts.SyntaxKind.ExclamationEqualsEqualsToken: {
       // `typeof X === "string"` → CEL `type(X) == string`. The TS source uses
@@ -519,7 +572,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
       // never gets rejected as a "JS-runtime operator".
       const tof = matchTypeOfEquality(node);
       if (tof) {
-        const result = emitTypeOfCheck(tof, op === ts.SyntaxKind.EqualsEqualsEqualsToken, ctx);
+        const result = emitTypeOfCheck(tof, op === ts.SyntaxKind.EqualsEqualsEqualsToken, node, ctx);
         if (result !== null) return result;
       }
 
@@ -541,15 +594,24 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
             node.operatorToken
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const celOp = op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "==" : "!=";
-      return `${emit(node.left, ctx)} ${celOp} ${emit(node.right, ctx)}`;
+      return wrap(
+        compose(emit(node.left, ctx), ` ${celOp} `, emit(node.right, ctx)),
+        locOf(node),
+      );
     }
     case ts.SyntaxKind.AmpersandAmpersandToken:
-      return `${emit(node.left, ctx)} && ${emit(node.right, ctx)}`;
+      return wrap(
+        compose(emit(node.left, ctx), " && ", emit(node.right, ctx)),
+        locOf(node),
+      );
     case ts.SyntaxKind.BarBarToken:
-      return `${emit(node.left, ctx)} || ${emit(node.right, ctx)}`;
+      return wrap(
+        compose(emit(node.left, ctx), " || ", emit(node.right, ctx)),
+        locOf(node),
+      );
     case ts.SyntaxKind.PlusToken:
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
@@ -559,20 +621,42 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
     case ts.SyntaxKind.LessThanEqualsToken:
     case ts.SyntaxKind.GreaterThanToken:
     case ts.SyntaxKind.GreaterThanEqualsToken:
-      return `${emit(node.left, ctx)} ${node.operatorToken.getText()} ${emit(node.right, ctx)}`;
+      return wrap(
+        compose(
+          emit(node.left, ctx),
+          ` ${node.operatorToken.getText()} `,
+          emit(node.right, ctx),
+        ),
+        locOf(node),
+      );
     // Bitwise operators — JS-syntactic shorthand for the CEL math extension's
     // bit primitives. The math extension is enabled alongside `strings` and
     // `bindings` on every supported runtime (cel-go, cel-cpp, cel-java).
     case ts.SyntaxKind.AmpersandToken:
-      return `math.bitAnd(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+      return wrap(
+        compose("math.bitAnd(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
+        locOf(node),
+      );
     case ts.SyntaxKind.BarToken:
-      return `math.bitOr(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+      return wrap(
+        compose("math.bitOr(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
+        locOf(node),
+      );
     case ts.SyntaxKind.CaretToken:
-      return `math.bitXor(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+      return wrap(
+        compose("math.bitXor(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
+        locOf(node),
+      );
     case ts.SyntaxKind.LessThanLessThanToken:
-      return `math.bitShiftLeft(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+      return wrap(
+        compose("math.bitShiftLeft(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
+        locOf(node),
+      );
     case ts.SyntaxKind.GreaterThanGreaterThanToken:
-      return `math.bitShiftRight(${emit(node.left, ctx)}, ${emit(node.right, ctx)})`;
+      return wrap(
+        compose("math.bitShiftRight(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
+        locOf(node),
+      );
     case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken:
       // JS `>>>` is unsigned right shift, treating the operand as a uint32.
       // CEL's `math.bitShiftRight` is signed. Reject to avoid silent
@@ -585,7 +669,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case ts.SyntaxKind.EqualsToken:
     case ts.SyntaxKind.PlusEqualsToken:
     case ts.SyntaxKind.MinusEqualsToken:
@@ -602,7 +686,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case ts.SyntaxKind.InstanceOfKeyword:
       ctx.diagnostics.push(
         diag(
@@ -611,7 +695,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case ts.SyntaxKind.QuestionQuestionToken: {
       // Batch P seam optimization: when the LHS is an optional chain, fold
       // the `??` fallback directly into each `?.` step's null branch and
@@ -624,13 +708,30 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
         isOutermostOptionalChain(left)
       ) {
         const fallback = emit(node.right, ctx);
-        return emitOptionalChainWithFallback(left, fallback, ctx);
+        return emitOptionalChainWithFallback(left, fallback, node, ctx);
       }
       const name = freshBindName(ctx);
-      return `cel.bind(${name}, ${emit(node.left, ctx)}, ${name} == null ? ${emit(
-        node.right,
-        ctx
-      )} : ${name})`;
+      const leftCel = emit(node.left, ctx);
+      const rightCel = emit(node.right, ctx);
+      // Standalone nullish coalescing — the synthesized cel.bind scaffolding
+      // is anchored to the `??` BinaryExpression as a synthetic entry.
+      return wrap(
+        compose(
+          "cel.bind(",
+          name,
+          ", ",
+          leftCel,
+          ", ",
+          name,
+          " == null ? ",
+          rightCel,
+          " : ",
+          name,
+          ")",
+        ),
+        locOf(node),
+        { synthetic: true },
+      );
     }
     case ts.SyntaxKind.AsteriskAsteriskToken:
       ctx.diagnostics.push(
@@ -640,7 +741,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case ts.SyntaxKind.InKeyword:
       if (ts.isArrayLiteralExpression(node.right)) {
         ctx.diagnostics.push(
@@ -650,7 +751,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
             node.operatorToken
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       // Tier 2 lift: `"field" in obj` where the type checker knows `obj` has
       // `field` as a declared (non-index-signature) property → CEL
@@ -667,9 +768,21 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
         !ts.isObjectLiteralExpression(node.right) &&
         hasStaticField(ctx.checker, node.right, node.left.text)
       ) {
-        return `has(${emit(node.right, ctx)}.${node.left.text})`;
+        return wrap(
+          compose(
+            "has(",
+            emit(node.right, ctx),
+            ".",
+            frag(node.left.text, locOf(node.left)),
+            ")",
+          ),
+          locOf(node),
+        );
       }
-      return `${emit(node.left, ctx)} in ${emit(node.right, ctx)}`;
+      return wrap(
+        compose(emit(node.left, ctx), " in ", emit(node.right, ctx)),
+        locOf(node),
+      );
     default:
       ctx.diagnostics.push(
         diag(
@@ -678,11 +791,11 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
           node.operatorToken
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
   }
 }
 
-function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
+function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
   // Tier 3 IIFE lift: `((x, y) => body)(a, b)` → `cel.bind(x, a, cel.bind(y, b, body))`.
   // Pattern detection: a CallExpression whose callee (after stripping any
   // surrounding parens) is an ArrowFunction.
@@ -707,7 +820,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           node
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
     const target = objectKeysTarget ?? node.expression.expression;
 
@@ -726,10 +839,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
-      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
-      return `math.${celName}(${args})`;
+      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      return wrap(compose(`math.${celName}(`, args, ")"), locOf(node));
     }
 
     // `.slice(start, end?)` — JS slice with non-negative indices is
@@ -750,12 +863,15 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
               arg
             )
           );
-          return "";
+          return EMPTY_FRAGMENT;
         }
       }
       const targetCel = emit(target, ctx);
-      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
-      return `${targetCel}.substring(${args})`;
+      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      return wrap(
+        compose(targetCel, ".substring(", args, ")"),
+        locOf(node),
+      );
     }
 
     // `.substr(start, length)` — deprecated in JS and not in CEL.
@@ -767,7 +883,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           node
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
 
     // `Object.assign` — rejected wholesale. The signature is
@@ -785,7 +901,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       if (method === "keys") {
         // `Object.keys(m)` in isolation returns a list of map keys; CEL
@@ -802,7 +918,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       ctx.diagnostics.push(
         diag(
@@ -811,7 +927,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           node
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
 
     // `Array.isArray(x)` → `type(x) == list` (CEL's type-of check).
@@ -825,11 +941,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
               node
             )
           );
-          return "";
+          return EMPTY_FRAGMENT;
         }
         const [arg] = node.arguments;
-        if (!arg) return "";
-        return `type(${emit(arg, ctx)}) == list`;
+        if (!arg) return EMPTY_FRAGMENT;
+        return wrap(
+          compose("type(", emit(arg, ctx), ") == list"),
+          locOf(node),
+        );
       }
       ctx.diagnostics.push(
         diag(
@@ -838,7 +957,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           node
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
 
     // `arr.concat(other, ...)` → `arr + other + ...`. CEL's `+` operator
@@ -852,10 +971,11 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
-      const parts = [emit(target, ctx), ...node.arguments.map((a) => emit(a, ctx))];
-      return parts.join(" + ");
+      const parts: Fragment[] = [emit(target, ctx), ...node.arguments.map((a) => emit(a, ctx))];
+      const joined = interleaveJoin(parts, " + ");
+      return wrap(joined, locOf(node));
     }
 
     // `.includes(val)` — JS overloads this method across `Array` and `String`,
@@ -876,10 +996,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const [val] = node.arguments;
-      if (!val) return "";
+      if (!val) return EMPTY_FRAGMENT;
       if (ts.isArrowFunction(val)) {
         ctx.diagnostics.push(
           diag(
@@ -888,13 +1008,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             val
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const receiverType = ctx.checker.getTypeAtLocation(target);
       if (isAssignableToString(receiverType)) {
-        return `${emit(target, ctx)}.contains(${emit(val, ctx)})`;
+        return wrap(
+          compose(emit(target, ctx), ".contains(", emit(val, ctx), ")"),
+          locOf(node),
+        );
       }
-      return `${emit(val, ctx)} in ${emit(target, ctx)}`;
+      return wrap(
+        compose(emit(val, ctx), " in ", emit(target, ctx)),
+        locOf(node),
+      );
     }
 
     const macro = (ARRAY_MACRO_MAP as Record<string, string | undefined>)[method];
@@ -908,7 +1034,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const [param] = callback.parameters;
       if (!param) {
@@ -919,7 +1045,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             callback
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       if (
         ts.isObjectBindingPattern(param.name) ||
@@ -932,7 +1058,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             param.name
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       if (!ts.isIdentifier(param.name)) {
         ctx.diagnostics.push(
@@ -942,16 +1068,27 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
             callback
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const boundName = param.name.text;
+      const boundIdent = param.name;
       ctx.boundIdentifiers.add(boundName);
       try {
         const inner = ts.isBlock(callback.body)
-          ? (lowerBlock(callback.body, ctx) ?? "")
+          ? (lowerBlock(callback.body, ctx) ?? EMPTY_FRAGMENT)
           : emit(callback.body, ctx);
         const targetCel = emit(target, ctx);
-        return `${targetCel}.${macro}(${boundName}, ${inner})`;
+        return wrap(
+          compose(
+            targetCel,
+            `.${macro}(`,
+            frag(boundName, locOf(boundIdent)),
+            ", ",
+            inner,
+            ")",
+          ),
+          locOf(node),
+        );
       } finally {
         ctx.boundIdentifiers.delete(boundName);
       }
@@ -979,7 +1116,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
                 node,
               ),
             );
-            return "";
+            return EMPTY_FRAGMENT;
           }
           if (node.arguments.length !== 0) {
             ctx.diagnostics.push(
@@ -989,9 +1126,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
                 node,
               ),
             );
-            return "";
+            return EMPTY_FRAGMENT;
           }
-          return `${emit(target, ctx)}.${accessor}()`;
+          return wrap(compose(emit(target, ctx), `.${accessor}()`), locOf(node));
         }
       }
     }
@@ -1001,7 +1138,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
     // these, but the method form reads identically to the JS source.
     const stringMethodCel = STRING_METHOD_MAP[method];
     if (stringMethodCel !== undefined) {
-      const args: string[] = [];
+      const argFrags: Fragment[] = [];
       for (const arg of node.arguments) {
         if (ts.isArrowFunction(arg)) {
           ctx.diagnostics.push(
@@ -1011,12 +1148,15 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
               arg
             )
           );
-          return "";
+          return EMPTY_FRAGMENT;
         }
-        args.push(emit(arg, ctx));
+        argFrags.push(emit(arg, ctx));
       }
       const targetCel = emit(target, ctx);
-      return `${targetCel}.${stringMethodCel}(${args.join(", ")})`;
+      return wrap(
+        compose(targetCel, `.${stringMethodCel}(`, joinArgs(argFrags), ")"),
+        locOf(node),
+      );
     }
 
     // Visit the receiver so we surface any nested issues (e.g. a regex literal).
@@ -1034,45 +1174,48 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         node
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   if (ts.isIdentifier(node.expression)) {
-    const callee = node.expression.text;
+    const calleeText = node.expression.text;
 
     // JS-style constructor casts: `String(x)` / `Number(x)` / `Boolean(x)`
     // → CEL `string(x)` / `double(x)` / `bool(x)`.
-    const celCast = TYPE_CAST_MAP[callee];
+    const celCast = TYPE_CAST_MAP[calleeText];
     if (celCast !== undefined) {
       if (node.arguments.length !== 1) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            `\`${callee}()\` must be called with exactly one argument.`,
+            `\`${calleeText}()\` must be called with exactly one argument.`,
             node
           )
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const arg = node.arguments[0];
-      if (!arg) return "";
-      return `${celCast}(${emit(arg, ctx)})`;
+      if (!arg) return EMPTY_FRAGMENT;
+      return wrap(compose(`${celCast}(`, emit(arg, ctx), ")"), locOf(node));
     }
 
     // Branded-type constructors from @celscript/core: `timestamp(iso)` /
     // `duration(d)` / `bytes(b)` → CEL `timestamp("...")` / `duration("...")`
     // / `bytes(b"...")`. The callee MUST resolve to the @celscript/core
     // export — a locally-named `timestamp` function falls through.
-    if (isBrandedConstructorName(callee)) {
+    if (isBrandedConstructorName(calleeText)) {
       const symbol = ctx.checker.getSymbolAtLocation(node.expression);
       if (symbol && isFromCelscriptCore(symbol, ctx.checker)) {
-        return emitBrandedConstructor(callee, node, ctx);
+        return emitBrandedConstructor(calleeText, node, ctx);
       }
     }
 
-    if (isWhitelistedBuiltin(callee)) {
-      const args = node.arguments.map((a) => emit(a, ctx)).join(", ");
-      return `${callee}(${args})`;
+    if (isWhitelistedBuiltin(calleeText)) {
+      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      return wrap(
+        compose(frag(calleeText, locOf(node.expression)), "(", args, ")"),
+        locOf(node),
+      );
     }
 
     // A user-defined celFn helper. The callee resolves to a `celFn(...)`-
@@ -1099,7 +1242,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
           node,
         ),
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
   }
 
@@ -1110,7 +1253,31 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       node
     )
   );
-  return "";
+  return EMPTY_FRAGMENT;
+}
+
+/**
+ * Compose argument fragments separated by `", "` punctuation.
+ * Empty arg list returns `EMPTY_FRAGMENT`.
+ */
+function joinArgs(args: readonly Fragment[]): Fragment {
+  return interleaveJoin(args, ", ");
+}
+
+/**
+ * Interleave a list of fragments with a literal separator. Returns
+ * `EMPTY_FRAGMENT` for the empty list; the single-fragment case returns
+ * the fragment unchanged.
+ */
+function interleaveJoin(parts: readonly Fragment[], sep: string): Fragment {
+  if (parts.length === 0) return EMPTY_FRAGMENT;
+  if (parts.length === 1) return parts[0] ?? EMPTY_FRAGMENT;
+  const interleaved: (Fragment | string)[] = [];
+  parts.forEach((p, i) => {
+    if (i > 0) interleaved.push(sep);
+    interleaved.push(p);
+  });
+  return compose(...interleaved);
 }
 
 /**
@@ -1130,10 +1297,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
  * the `string(...)` wrap is dropped — `+` on two strings is unambiguous in
  * CEL, and the cast adds noise. Untyped operands (`any`) keep the wrap.
  */
-function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
-  const parts: string[] = [];
+function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
+  const parts: Fragment[] = [];
   if (node.head.text !== "") {
-    parts.push(JSON.stringify(node.head.text));
+    parts.push(frag(JSON.stringify(node.head.text), locOf(node.head)));
   }
   for (const span of node.templateSpans) {
     const operandType = ctx.checker.getTypeAtLocation(span.expression);
@@ -1150,13 +1317,17 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
       continue;
     }
     const inner = emit(span.expression, ctx);
-    parts.push(isAssignableToString(operandType) ? inner : `string(${inner})`);
+    parts.push(
+      isAssignableToString(operandType)
+        ? inner
+        : compose("string(", inner, ")"),
+    );
     if (span.literal.text !== "") {
-      parts.push(JSON.stringify(span.literal.text));
+      parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
     }
   }
-  if (parts.length === 0) return '""';
-  return parts.join(" + ");
+  if (parts.length === 0) return frag('""', locOf(node));
+  return wrap(interleaveJoin(parts, " + "), locOf(node));
 }
 
 /**
@@ -1170,8 +1341,32 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): string {
  * pass them through verbatim via the `synthetic` variant.
  */
 type ConstBinding =
-  | { readonly name: string; readonly source: ts.Expression }
-  | { readonly name: string; readonly synthCel: string };
+  | {
+      readonly name: string;
+      readonly source: ts.Expression;
+      /**
+       * Optional outer attribution for the whole `cel.bind(name, init, …)`
+       * step. When set, wraps the bind fragment with
+       * `wrap(…, anchor, { synthetic: true })`. Used by destructuring to
+       * anchor the synthetic `__tN` temp's `cel.bind` to the binding
+       * pattern (so consumers can map back from the bind scaffolding to
+       * the destructure that introduced it).
+       */
+      readonly anchor?: ts.Node;
+    }
+  | {
+      readonly name: string;
+      readonly synthCel: Fragment;
+      /**
+       * If present, wraps the whole `cel.bind(name, init, …)` step for this
+       * synthetic binding with `wrap(…, anchor, { synthetic: true })`. Used
+       * by destructuring expansion to anchor the synthetic temp's
+       * `cel.bind` to the binding pattern; for per-element synthetic
+       * accesses (`__t.a`) we don't wrap the whole bind — the initializer
+       * fragment already carries its own attribution.
+       */
+      readonly anchor?: ts.Node;
+    };
 
 /**
  * Lower a block-bodied arrow into CEL.
@@ -1197,7 +1392,7 @@ type ConstBinding =
  * Returns null when the block's shape isn't supported (a diagnostic has
  * been emitted in that case).
  */
-function lowerBlock(block: ts.Block, ctx: EmitContext): string | null {
+function lowerBlock(block: ts.Block, ctx: EmitContext): Fragment | null {
   const statements = block.statements;
   if (statements.length === 0) {
     ctx.diagnostics.push(
@@ -1390,18 +1585,21 @@ function expandDestructuringBinding(
     return null;
   }
 
-  const trivialReceiverCel = isTrivialReceiverExpression(initializer)
+  const trivialReceiver = isTrivialReceiverExpression(initializer)
     ? emit(initializer, ctx)
     : null;
 
   const bindings: ConstBinding[] = [];
-  let receiverCel: string;
-  if (trivialReceiverCel !== null) {
-    receiverCel = trivialReceiverCel;
+  let receiver: Fragment;
+  if (trivialReceiver !== null) {
+    receiver = trivialReceiver;
   } else {
     const tempName = freshBindName(ctx);
-    bindings.push({ name: tempName, source: initializer });
-    receiverCel = tempName;
+    bindings.push({ name: tempName, source: initializer, anchor: pattern });
+    // The downstream synthetic field-accesses reference the temp by name.
+    // Anchor the receiver fragment to the pattern (synthetic) so spans
+    // built off it have a sensible default attribution.
+    receiver = frag(tempName, locOf(pattern), { synthetic: true });
     // Make the temp visible to subsequent synthetic initializers in the
     // same chain. The block-level emitWithBindingsAround would add this
     // on its own when it processes the binding, but synthetic CEL strings
@@ -1414,14 +1612,14 @@ function expandDestructuringBinding(
   try {
     if (ts.isObjectBindingPattern(pattern)) {
       for (const element of pattern.elements) {
-        const expanded = expandObjectBindingElement(element, receiverCel, ctx);
+        const expanded = expandObjectBindingElement(element, receiver, ctx);
         if (!expanded) return null;
         bindings.push(expanded);
       }
     } else {
       pattern.elements.forEach((element, index) => {
         if (ts.isOmittedExpression(element)) return; // hole — skip
-        const expanded = expandArrayBindingElement(element, receiverCel, index, ctx);
+        const expanded = expandArrayBindingElement(element, receiver, index, ctx);
         if (expanded) bindings.push(expanded);
       });
       // If any array element produced a diagnostic, abort the chain. We
@@ -1429,11 +1627,11 @@ function expandDestructuringBinding(
       // expanded ones (excluding the temp receiver bind, if any).
       const expectedBinds =
         pattern.elements.filter((e) => !ts.isOmittedExpression(e)).length +
-        (trivialReceiverCel === null ? 1 : 0);
+        (trivialReceiver === null ? 1 : 0);
       if (bindings.length !== expectedBinds) return null;
     }
   } finally {
-    if (trivialReceiverCel === null) {
+    if (trivialReceiver === null) {
       // Pop the temp's transient visibility — emitWithBindingsAround will
       // re-add it when the binding is actually processed downstream.
       ctx.boundIdentifiers.delete(bindings[0]?.name ?? "");
@@ -1509,7 +1707,7 @@ function validateBindingPattern(
  */
 function expandObjectBindingElement(
   element: ts.BindingElement,
-  receiverCel: string,
+  receiver: Fragment,
   ctx: EmitContext
 ): ConstBinding | null {
   if (!ts.isIdentifier(element.name)) {
@@ -1535,12 +1733,12 @@ function expandObjectBindingElement(
     );
     return null;
   }
-  const keyText = ts.isIdentifier(sourceKey) ? sourceKey.text : sourceKey.text;
+  const keyText = sourceKey.text;
   // When destructuring directly from the outer context parameter, its name
   // is stripped to "" (spec § 10.7) — the field becomes bare. Otherwise
   // produce a normal member chain (`.name` for identifier-safe keys,
   // `["..."]` for everything else).
-  const sourceAccess = concatMember(receiverCel, keyText);
+  const sourceAccess = concatMember(receiver, keyText, sourceKey);
 
   if (element.initializer) {
     // `cel.bind(<name>, <src> == null ? <D> : <src>, …)` — `<src>` is
@@ -1550,7 +1748,7 @@ function expandObjectBindingElement(
     const defaultCel = emit(element.initializer, ctx);
     return {
       name: bindName,
-      synthCel: `${sourceAccess} == null ? ${defaultCel} : ${sourceAccess}`,
+      synthCel: compose(sourceAccess, " == null ? ", defaultCel, " : ", sourceAccess),
     };
   }
   return { name: bindName, synthCel: sourceAccess };
@@ -1563,13 +1761,20 @@ function expandObjectBindingElement(
  */
 function expandArrayBindingElement(
   element: ts.BindingElement,
-  receiverCel: string,
+  receiver: Fragment,
   index: number,
   ctx: EmitContext
 ): ConstBinding | null {
   if (!ts.isIdentifier(element.name)) return null;
   const bindName = element.name.text;
-  const sourceAccess = `${receiverCel}[${String(index)}]`;
+  // Wrap the synthesized access in a `wrap` anchored at the binding
+  // element so consumers can map back to the destructuring pattern.
+  const indexStr = String(index);
+  const sourceAccess = wrap(
+    compose(receiver, "[", indexStr, "]"),
+    locOf(element),
+    { synthetic: true },
+  );
   if (element.initializer) {
     // The receiver might be shorter than `index`, so we guard with
     // `size()` before reaching for the slot. CEL's `&&` short-circuits,
@@ -1577,7 +1782,18 @@ function expandArrayBindingElement(
     const defaultCel = emit(element.initializer, ctx);
     return {
       name: bindName,
-      synthCel: `size(${receiverCel}) > ${String(index)} && ${sourceAccess} != null ? ${sourceAccess} : ${defaultCel}`,
+      synthCel: compose(
+        "size(",
+        receiver,
+        ") > ",
+        indexStr,
+        " && ",
+        sourceAccess,
+        " != null ? ",
+        sourceAccess,
+        " : ",
+        defaultCel,
+      ),
     };
   }
   return { name: bindName, synthCel: sourceAccess };
@@ -1630,17 +1846,26 @@ function isValidCelIdentifier(name: string): boolean {
  * empty string" case that arises when destructuring directly from the
  * outer context parameter. Matches `applyStep` for optional chains.
  *
- *   concatMember("user", "role")      → "user.role"
- *   concatMember("", "user")          → "user"
- *   concatMember("obj", "weird-key")  → 'obj["weird-key"]'
- *   concatMember("", "weird-key")     → '["weird-key"]'  (rare; preserved as-is)
+ *   concatMember(<user>, "role")      → "user.role"
+ *   concatMember(<""> , "user")       → "user"
+ *   concatMember(<obj>, "weird-key")  → 'obj["weird-key"]'
+ *   concatMember(<"">,  "weird-key")  → '["weird-key"]'  (rare; preserved as-is)
+ *
+ * The `nameNode` argument is the AST node that supplied the member name;
+ * its source range is used to attribute the emitted name fragment.
  */
-function concatMember(receiverCel: string, name: string): string {
+function concatMember(
+  receiver: Fragment,
+  name: string,
+  nameNode: ts.Node,
+): Fragment {
   if (isValidCelIdentifier(name)) {
-    return receiverCel === "" ? name : `${receiverCel}.${name}`;
+    const nameFrag = frag(name, locOf(nameNode));
+    return receiver.cel === "" ? nameFrag : compose(receiver, ".", nameFrag);
   }
   const quoted = JSON.stringify(name);
-  return `${receiverCel}[${quoted}]`;
+  const quotedFrag = frag(quoted, locOf(nameNode));
+  return compose(receiver, "[", quotedFrag, "]");
 }
 
 /**
@@ -1652,34 +1877,48 @@ function emitWithBindings(
   bindings: readonly ConstBinding[],
   body: ts.Expression,
   ctx: EmitContext
-): string {
+): Fragment {
   // emit() never returns null, so the around-form never returns null either.
-  // The cast keeps callers of the legacy signature happy.
-  return emitWithBindingsAround(bindings, () => emit(body, ctx), ctx) ?? "";
+  return emitWithBindingsAround(bindings, () => emit(body, ctx), ctx) ?? EMPTY_FRAGMENT;
 }
 
 /**
  * Variant of `emitWithBindings` that takes a callback producing the body's
- * CEL string (or `null` to signal "body validation failed; abort the chain").
+ * CEL fragment (or `null` to signal "body validation failed; abort the chain").
  * Used by the macro-lift path, which emits the body (`<iter>.exists(x, …)`)
  * directly rather than via `emit()` on an AST node. Bound identifiers are
  * registered before the callback runs so the callback's emit() sees them.
  */
 function emitWithBindingsAround(
   bindings: readonly ConstBinding[],
-  bodyEmitter: () => string | null,
+  bodyEmitter: () => Fragment | null,
   ctx: EmitContext
-): string | null {
+): Fragment | null {
   if (bindings.length === 0) return bodyEmitter();
   const [first, ...rest] = bindings;
   if (!first) return bodyEmitter();
-  const initCel =
+  const init: Fragment =
     "synthCel" in first ? first.synthCel : emit(first.source, ctx);
   ctx.boundIdentifiers.add(first.name);
   try {
     const inner = emitWithBindingsAround(rest, bodyEmitter, ctx);
     if (inner === null) return null;
-    return `cel.bind(${first.name}, ${initCel}, ${inner})`;
+    // Synthesized cel.bind scaffolding — name `__tN` and the call itself
+    // have no user-typed counterpart, so emit as `lit`. The init
+    // fragment retains its own attribution, and the whole binding is
+    // wrapped synthetically when the binding declares an `anchor`.
+    const bindFragment = compose(
+      "cel.bind(",
+      first.name,
+      ", ",
+      init,
+      ", ",
+      inner,
+      ")",
+    );
+    return first.anchor
+      ? wrap(bindFragment, locOf(first.anchor), { synthetic: true })
+      : bindFragment;
   } finally {
     ctx.boundIdentifiers.delete(first.name);
   }
@@ -1706,7 +1945,7 @@ function tryLiftLoop(
   loop: ts.ForOfStatement | ts.ForInStatement,
   trailingReturn: ts.ReturnStatement,
   ctx: EmitContext
-): string | null {
+): Fragment | null {
   const kind = ts.isForOfStatement(loop) ? "for-of" : "for-in";
   const hint =
     kind === "for-of"
@@ -1759,8 +1998,10 @@ function tryLiftLoop(
     return null;
   }
 
-  const loopVar = parseLoopVariable(loop, ctx);
-  if (!loopVar) return null;
+  const loopVarInfo = parseLoopVariable(loop, ctx);
+  if (!loopVarInfo) return null;
+  const loopVar = loopVarInfo.name;
+  const loopVarNode = loopVarInfo.nameNode;
 
   if (!ts.isBlock(loop.statement)) {
     ctx.diagnostics.push(
@@ -1837,8 +2078,25 @@ function tryLiftLoop(
   ctx.boundIdentifiers.add(loopVar);
   try {
     const predicateCel = emit(predicateExpr, ctx);
-    const finalPredicate = negate ? `!(${predicateCel})` : predicateCel;
-    return `${iterableCel}.${macro}(${loopVar}, ${finalPredicate})`;
+    const finalPredicate: Fragment = negate
+      ? compose("!(", predicateCel, ")")
+      : predicateCel;
+    // The `.<macro>(` macro-skeleton scaffolding is synthesized; the
+    // outer `wrap` attributes it to the for-loop statement. The bound
+    // name retains its own attribution to the loop's variable identifier;
+    // iterable and predicate keep their own attributions from their emits.
+    return wrap(
+      compose(
+        iterableCel,
+        `.${macro}(`,
+        frag(loopVar, locOf(loopVarNode)),
+        ", ",
+        finalPredicate,
+        ")",
+      ),
+      locOf(loop),
+      { synthetic: true },
+    );
   } finally {
     ctx.boundIdentifiers.delete(loopVar);
   }
@@ -1861,7 +2119,7 @@ function tryLiftLoop(
  *    above already enforces this).
  *  - No leading const decls *inside* a case body — kept simple for v0.
  */
-function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null {
+function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | null {
   const clauses = sw.caseBlock.clauses;
   if (clauses.length === 0) {
     ctx.diagnostics.push(
@@ -1890,11 +2148,11 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
   // `extractCaseReturn`. See `spec/20-lowering.md § Switch lift — fall-
   // through groups`.
   interface CaseGroup {
-    readonly labels: readonly string[];
-    readonly bodyCel: string;
+    readonly labels: readonly Fragment[];
+    readonly bodyCel: Fragment;
   }
   const groups: CaseGroup[] = [];
-  let defaultCel: string | null = null;
+  let defaultCel: Fragment | null = null;
   let pendingLabelClauses: ts.CaseClause[] = [];
 
   for (const clause of clauses) {
@@ -1941,7 +2199,7 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
     const labelClauses = [...pendingLabelClauses, clause];
     pendingLabelClauses = [];
 
-    const labels: string[] = [];
+    const labels: Fragment[] = [];
     for (const lc of labelClauses) {
       const label = boolDispatch
         ? emit(lc.expression, ctx)
@@ -1978,15 +2236,15 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
     return null;
   }
 
-  let out = defaultCel;
+  let out: Fragment = defaultCel;
   const discrCel = boolDispatch ? null : emit(sw.expression, ctx);
   for (let i = groups.length - 1; i >= 0; i--) {
     const g = groups[i];
     if (!g) continue;
     const condition = buildGroupCondition(g.labels, discrCel, boolDispatch);
-    out = `${condition} ? ${g.bodyCel} : ${out}`;
+    out = compose(condition, " ? ", g.bodyCel, " : ", out);
   }
-  return out;
+  return wrap(out, locOf(sw));
 }
 
 /**
@@ -1999,10 +2257,10 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): string | null 
  * would write.
  */
 function buildGroupCondition(
-  labels: readonly string[],
-  discrCel: string | null,
+  labels: readonly Fragment[],
+  discrCel: Fragment | null,
   boolDispatch: boolean,
-): string {
+): Fragment {
   // Callers MUST pass at least one label — an empty group can't reach
   // this function (the grouping logic in tryLiftSwitch only invokes us
   // for non-empty arms, and the trailing-fallthrough check rejects
@@ -2016,12 +2274,14 @@ function buildGroupCondition(
         "buildGroupCondition: invariant violation — empty label group",
       );
     }
-    return boolDispatch || discrCel === null ? only : `${discrCel} == ${only}`;
+    return boolDispatch || discrCel === null
+      ? only
+      : compose(discrCel, " == ", only);
   }
-  const tests = boolDispatch || discrCel === null
-    ? labels
-    : labels.map((l) => `${discrCel} == ${l}`);
-  return `(${tests.join(" || ")})`;
+  const tests: Fragment[] = boolDispatch || discrCel === null
+    ? labels.slice()
+    : labels.map((l) => compose(discrCel, " == ", l));
+  return compose("(", interleaveJoin(tests, " || "), ")");
 }
 
 /**
@@ -2058,12 +2318,12 @@ function extractCaseReturn(
  * null literals. Identifier references and non-literal expressions are
  * rejected — the lift needs `discr == LABEL` to be statically checkable.
  */
-function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
-  if (ts.isStringLiteralLike(label)) return JSON.stringify(label.text);
-  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label.text);
-  if (label.kind === ts.SyntaxKind.TrueKeyword) return "true";
-  if (label.kind === ts.SyntaxKind.FalseKeyword) return "false";
-  if (label.kind === ts.SyntaxKind.NullKeyword) return "null";
+function caseLabelCel(label: ts.Expression, ctx: EmitContext): Fragment | null {
+  if (ts.isStringLiteralLike(label)) return frag(JSON.stringify(label.text), locOf(label));
+  if (ts.isNumericLiteral(label)) return frag(normalizeNumericLiteral(label.text), locOf(label));
+  if (label.kind === ts.SyntaxKind.TrueKeyword) return frag("true", locOf(label));
+  if (label.kind === ts.SyntaxKind.FalseKeyword) return frag("false", locOf(label));
+  if (label.kind === ts.SyntaxKind.NullKeyword) return frag("null", locOf(label));
   // Unary `-NumericLiteral` (e.g. `case -1:`) is also a literal in spirit
   // but TS parses it as a PrefixUnaryExpression; recurse one level.
   if (
@@ -2071,7 +2331,7 @@ function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
     label.operator === ts.SyntaxKind.MinusToken &&
     ts.isNumericLiteral(label.operand)
   ) {
-    return `-${normalizeNumericLiteral(label.operand.text)}`;
+    return frag(`-${normalizeNumericLiteral(label.operand.text)}`, locOf(label));
   }
   ctx.diagnostics.push(
     diag(
@@ -2086,7 +2346,7 @@ function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
 function parseLoopVariable(
   loop: ts.ForOfStatement | ts.ForInStatement,
   ctx: EmitContext
-): string | null {
+): { readonly name: string; readonly nameNode: ts.Identifier } | null {
   const init = loop.initializer;
   if (!ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.Const)) {
     ctx.diagnostics.push(
@@ -2142,7 +2402,7 @@ function parseLoopVariable(
     );
     return null;
   }
-  return decl.name.text;
+  return { name: decl.name.text, nameNode: decl.name };
 }
 
 /**
@@ -2165,7 +2425,7 @@ function emitIIFE(
   arrow: ts.ArrowFunction,
   call: ts.CallExpression,
   ctx: EmitContext
-): string {
+): Fragment {
   // Validate each parameter's shape first. Rest / default / nested all
   // carry their own diagnostic; rest in particular needs to fire before
   // the arg-count check since rest collapses many args into one parameter.
@@ -2178,7 +2438,7 @@ function emitIIFE(
           p
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
     if (p.initializer) {
       ctx.diagnostics.push(
@@ -2188,7 +2448,7 @@ function emitIIFE(
           p.initializer
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
     // Destructured parameters are accepted; the shape is validated when
     // the parameter is expanded below.
@@ -2202,7 +2462,7 @@ function emitIIFE(
         call
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   const bindings: ConstBinding[] = [];
@@ -2211,12 +2471,16 @@ function emitIIFE(
     const a = call.arguments[i];
     if (!p || !a) continue;
     if (ts.isIdentifier(p.name)) {
-      bindings.push({ name: p.name.text, source: a });
+      // Anchor the synthetic cel.bind scaffolding to the parameter
+      // declaration so consumers can map the bind back to the IIFE's
+      // parameter syntax. The init fragment (call-site argument) keeps
+      // its own attribution.
+      bindings.push({ name: p.name.text, source: a, anchor: p });
       continue;
     }
     if (ts.isObjectBindingPattern(p.name) || ts.isArrayBindingPattern(p.name)) {
       const expanded = expandDestructuringBinding(p.name, a, ctx);
-      if (!expanded) return "";
+      if (!expanded) return EMPTY_FRAGMENT;
       bindings.push(...expanded);
       continue;
     }
@@ -2227,7 +2491,7 @@ function emitIIFE(
         p.name
       )
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   const body = arrow.body;
@@ -2236,7 +2500,7 @@ function emitIIFE(
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
     ctx
   );
-  return result ?? "";
+  return result ?? EMPTY_FRAGMENT;
 }
 
 
@@ -2290,22 +2554,47 @@ function matchTypeOfEquality(
 function emitTypeOfCheck(
   m: { readonly operand: ts.Expression; readonly tag: string },
   isStrictEq: boolean,
+  node: ts.BinaryExpression,
   ctx: EmitContext
-): string | null {
+): Fragment | null {
   const operandCel = emit(m.operand, ctx);
   const op = isStrictEq ? "==" : "!=";
   switch (m.tag) {
     case "string":
-      return `type(${operandCel}) ${op} string`;
+      return wrap(
+        compose("type(", operandCel, `) ${op} string`),
+        locOf(node),
+      );
     case "boolean":
-      return `type(${operandCel}) ${op} bool`;
+      return wrap(
+        compose("type(", operandCel, `) ${op} bool`),
+        locOf(node),
+      );
     case "number":
       // JS `typeof === "number"` matches both ints and doubles; CEL's
       // `type()` returns the specific subtype. Union check preserves
       // both semantics.
       return isStrictEq
-        ? `(type(${operandCel}) == int || type(${operandCel}) == double)`
-        : `(type(${operandCel}) != int && type(${operandCel}) != double)`;
+        ? wrap(
+            compose(
+              "(type(",
+              operandCel,
+              ") == int || type(",
+              operandCel,
+              ") == double)",
+            ),
+            locOf(node),
+          )
+        : wrap(
+            compose(
+              "(type(",
+              operandCel,
+              ") != int && type(",
+              operandCel,
+              ") != double)",
+            ),
+            locOf(node),
+          );
     case "object":
       ctx.diagnostics.push(
         diag(
@@ -2314,7 +2603,7 @@ function emitTypeOfCheck(
           m.operand
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case "undefined":
       ctx.diagnostics.push(
         diag(
@@ -2323,7 +2612,7 @@ function emitTypeOfCheck(
           m.operand
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     case "function":
     case "symbol":
     case "bigint":
@@ -2334,7 +2623,7 @@ function emitTypeOfCheck(
           m.operand
         )
       );
-      return "";
+      return EMPTY_FRAGMENT;
     default:
       // Unknown tag — fall through to the default equality path. TS's own
       // type checker already narrows `typeof x` to the union of the seven
@@ -2384,8 +2673,24 @@ function isOutermostOptionalChain(node: ts.Node): boolean {
 }
 
 type ChainStep =
-  | { readonly kind: "prop"; readonly name: string; readonly optional: boolean }
-  | { readonly kind: "index"; readonly index: string; readonly optional: boolean };
+  | {
+      readonly kind: "prop";
+      readonly name: string;
+      readonly optional: boolean;
+      /** The PropertyAccessExpression containing this step — anchors the
+       *  optional bind wrapper at the `?.` operator position. */
+      readonly accessNode: ts.PropertyAccessExpression;
+      /** The identifier carrying the member name (for leaf attribution). */
+      readonly nameNode: ts.Node;
+    }
+  | {
+      readonly kind: "index";
+      readonly index: Fragment;
+      readonly optional: boolean;
+      /** The ElementAccessExpression containing this step — anchors the
+       *  optional bind wrapper at the `?.` operator position. */
+      readonly accessNode: ts.ElementAccessExpression;
+    };
 
 /**
  * Lower an optional chain (one or more `?.` accesses) into a `cel.bind`-
@@ -2408,7 +2713,7 @@ type ChainStep =
 function emitOptionalChain(
   top: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   ctx: EmitContext
-): string {
+): Fragment {
   const steps: ChainStep[] = [];
   let cursor: ts.Node = top;
   while (
@@ -2417,12 +2722,19 @@ function emitOptionalChain(
   ) {
     const optional = cursor.questionDotToken !== undefined;
     if (ts.isPropertyAccessExpression(cursor)) {
-      steps.unshift({ kind: "prop", name: cursor.name.text, optional });
+      steps.unshift({
+        kind: "prop",
+        name: cursor.name.text,
+        optional,
+        accessNode: cursor,
+        nameNode: cursor.name,
+      });
     } else {
       steps.unshift({
         kind: "index",
         index: emit(cursor.argumentExpression, ctx),
         optional,
+        accessNode: cursor,
       });
     }
     cursor = cursor.expression;
@@ -2454,9 +2766,10 @@ function emitOptionalChain(
  */
 function emitOptionalChainWithFallback(
   top: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  fallback: string,
+  fallback: Fragment,
+  outerNode: ts.BinaryExpression,
   ctx: EmitContext
-): string {
+): Fragment {
   const steps: ChainStep[] = [];
   let cursor: ts.Node = top;
   while (
@@ -2465,58 +2778,118 @@ function emitOptionalChainWithFallback(
   ) {
     const optional = cursor.questionDotToken !== undefined;
     if (ts.isPropertyAccessExpression(cursor)) {
-      steps.unshift({ kind: "prop", name: cursor.name.text, optional });
+      steps.unshift({
+        kind: "prop",
+        name: cursor.name.text,
+        optional,
+        accessNode: cursor,
+        nameNode: cursor.name,
+      });
     } else {
       steps.unshift({
         kind: "index",
         index: emit(cursor.argumentExpression, ctx),
         optional,
+        accessNode: cursor,
       });
     }
     cursor = cursor.expression;
   }
   const receiver = emit(cursor as ts.Expression, ctx);
-  return buildChainWithFallback(receiver, steps, fallback, ctx);
+  return wrap(
+    buildChainWithFallback(receiver, steps, fallback, ctx),
+    locOf(outerNode),
+    { synthetic: true },
+  );
 }
 
 function buildChainWithFallback(
-  receiver: string,
+  receiver: Fragment,
   steps: readonly ChainStep[],
-  fallback: string,
+  fallback: Fragment,
   ctx: EmitContext
-): string {
+): Fragment {
   if (steps.length === 0) {
     // Final null check on the chain's value — inlined (not bound) so the
     // whole seam stays at one fewer `cel.bind` than the unfused form.
-    return `(${receiver} == null ? ${fallback} : ${receiver})`;
+    return compose("(", receiver, " == null ? ", fallback, " : ", receiver, ")");
   }
   const [step, ...rest] = steps;
   if (!step) return receiver;
   if (step.optional) {
     const name = freshBindName(ctx);
-    const inner = buildChainWithFallback(applyStep(name, step), rest, fallback, ctx);
-    return `cel.bind(${name}, ${receiver}, ${name} == null ? ${fallback} : ${inner})`;
+    const inner = buildChainWithFallback(
+      applyStep(frag(name, locOf(step.accessNode), { synthetic: true }), step),
+      rest,
+      fallback,
+      ctx,
+    );
+    return wrap(
+      compose(
+        "cel.bind(",
+        name,
+        ", ",
+        receiver,
+        ", ",
+        name,
+        " == null ? ",
+        fallback,
+        " : ",
+        inner,
+        ")",
+      ),
+      locOf(step.accessNode),
+      { synthetic: true },
+    );
   }
   return buildChainWithFallback(applyStep(receiver, step), rest, fallback, ctx);
 }
 
-function buildChain(receiver: string, steps: readonly ChainStep[], ctx: EmitContext): string {
+function buildChain(
+  receiver: Fragment,
+  steps: readonly ChainStep[],
+  ctx: EmitContext,
+): Fragment {
   if (steps.length === 0) return receiver;
   const [step, ...rest] = steps;
   if (!step) return receiver;
   if (step.optional) {
     const name = freshBindName(ctx);
-    const inner = buildChain(applyStep(name, step), rest, ctx);
-    return `cel.bind(${name}, ${receiver}, ${name} == null ? null : ${inner})`;
+    const inner = buildChain(
+      applyStep(frag(name, locOf(step.accessNode), { synthetic: true }), step),
+      rest,
+      ctx,
+    );
+    return wrap(
+      compose(
+        "cel.bind(",
+        name,
+        ", ",
+        receiver,
+        ", ",
+        name,
+        " == null ? null : ",
+        inner,
+        ")",
+      ),
+      locOf(step.accessNode),
+      { synthetic: true },
+    );
   }
   return buildChain(applyStep(receiver, step), rest, ctx);
 }
 
-function applyStep(receiver: string, step: ChainStep): string {
+function applyStep(
+  receiver: Fragment,
+  step: ChainStep,
+): Fragment {
   if (step.kind === "prop") {
-    return receiver === "" ? step.name : `${receiver}.${step.name}`;
+    const nameFrag = frag(step.name, locOf(step.nameNode));
+    return receiver.cel === "" ? nameFrag : compose(receiver, ".", nameFrag);
   }
-  return receiver === "" ? `[${step.index}]` : `${receiver}[${step.index}]`;
+  return receiver.cel === ""
+    ? compose("[", step.index, "]")
+    : compose(receiver, "[", step.index, "]");
 }
 
 function freshBindName(ctx: EmitContext): string {
@@ -2791,15 +3164,15 @@ function isFullyWrapped(s: string): boolean {
  * results are parenthesised so the output composes safely with postfix
  * operators (`[…][0]`, `.method()`, etc.) without precedence surprises.
  */
-function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): string {
-  type Segment = { kind: "lit"; items: string[] } | { kind: "spread"; expr: string };
+function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): Fragment {
+  type Segment = { kind: "lit"; items: Fragment[] } | { kind: "spread"; expr: Fragment };
   const segments: Segment[] = [];
-  let lit: string[] = [];
+  let litItems: Fragment[] = [];
 
   const flush = (): void => {
-    if (lit.length > 0) {
-      segments.push({ kind: "lit", items: lit });
-      lit = [];
+    if (litItems.length > 0) {
+      segments.push({ kind: "lit", items: litItems });
+      litItems = [];
     }
   };
 
@@ -2813,7 +3186,7 @@ function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): st
           segments.push({ kind: "spread", expr: emit(el.expression, ctx) });
         }
       } else {
-        lit.push(emit(el, ctx));
+        litItems.push(emit(el, ctx));
       }
     }
   };
@@ -2821,16 +3194,27 @@ function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): st
   walk(node.elements);
   flush();
 
-  if (segments.length === 0) return "[]";
+  if (segments.length === 0) return frag("[]", locOf(node));
   if (segments.length === 1) {
     const only = segments[0];
-    if (!only) return "[]";
-    return only.kind === "lit" ? `[${only.items.join(", ")}]` : only.expr;
+    if (!only) return frag("[]", locOf(node));
+    if (only.kind === "lit") {
+      return wrap(
+        compose("[", interleaveJoin(only.items, ", "), "]"),
+        locOf(node),
+      );
+    }
+    return only.expr;
   }
-  const joined = segments
-    .map((s) => (s.kind === "lit" ? `[${s.items.join(", ")}]` : s.expr))
-    .join(" + ");
-  return `(${joined})`;
+  const segFrags = segments.map((s): Fragment =>
+    s.kind === "lit"
+      ? compose("[", interleaveJoin(s.items, ", "), "]")
+      : s.expr,
+  );
+  return wrap(
+    compose("(", interleaveJoin(segFrags, " + "), ")"),
+    locOf(node),
+  );
 }
 
 /**
@@ -2842,15 +3226,15 @@ function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): st
  * conflicting keys — same as JS object-spread semantics. Multi-segment
  * outputs are parenthesised for safe composition.
  */
-function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): string {
-  type Segment = { kind: "lit"; entries: string[] } | { kind: "spread"; expr: string };
+function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): Fragment {
+  type Segment = { kind: "lit"; entries: Fragment[] } | { kind: "spread"; expr: Fragment };
   const segments: Segment[] = [];
-  let lit: string[] = [];
+  let litEntries: Fragment[] = [];
 
   const flush = (): void => {
-    if (lit.length > 0) {
-      segments.push({ kind: "lit", entries: lit });
-      lit = [];
+    if (litEntries.length > 0) {
+      segments.push({ kind: "lit", entries: litEntries });
+      litEntries = [];
     }
   };
 
@@ -2865,9 +3249,8 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
         }
       } else if (ts.isPropertyAssignment(prop)) {
         const key = emitObjectLiteralKey(prop.name, ctx);
-        const value = emit(prop.initializer, ctx);
         if (key !== null) {
-          lit.push(`${key}: ${value}`);
+          litEntries.push(compose(key, ": ", emit(prop.initializer, ctx)));
         }
       } else {
         ctx.diagnostics.push(
@@ -2884,16 +3267,27 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
   walk(node.properties);
   flush();
 
-  if (segments.length === 0) return "{}";
+  if (segments.length === 0) return frag("{}", locOf(node));
   if (segments.length === 1) {
     const only = segments[0];
-    if (!only) return "{}";
-    return only.kind === "lit" ? `{${only.entries.join(", ")}}` : only.expr;
+    if (!only) return frag("{}", locOf(node));
+    if (only.kind === "lit") {
+      return wrap(
+        compose("{", interleaveJoin(only.entries, ", "), "}"),
+        locOf(node),
+      );
+    }
+    return only.expr;
   }
-  const joined = segments
-    .map((s) => (s.kind === "lit" ? `{${s.entries.join(", ")}}` : s.expr))
-    .join(" + ");
-  return `(${joined})`;
+  const segFrags = segments.map((s): Fragment =>
+    s.kind === "lit"
+      ? compose("{", interleaveJoin(s.entries, ", "), "}")
+      : s.expr,
+  );
+  return wrap(
+    compose("(", interleaveJoin(segFrags, " + "), ")"),
+    locOf(node),
+  );
 }
 
 /**
@@ -2935,9 +3329,12 @@ function normalizeNumericLiteral(text: string): string {
  * string key `"1"`, not the int key `1`. Computed property names are rejected
  * because their runtime coercion has no static CEL map-literal equivalent.
  */
-function emitObjectLiteralKey(name: ts.PropertyName, ctx: EmitContext): string | null {
+function emitObjectLiteralKey(
+  name: ts.PropertyName,
+  ctx: EmitContext,
+): Fragment | null {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
-    return JSON.stringify(name.text);
+    return frag(JSON.stringify(name.text), locOf(name));
   }
   ctx.diagnostics.push(
     diag(
@@ -3113,7 +3510,7 @@ function symbolHasExternalDeclaration(
 function tryInlineCelFnCall(
   call: ts.CallExpression,
   ctx: EmitContext,
-): string | null {
+): Fragment | null {
   if (!ts.isIdentifier(call.expression)) return null;
 
   const symbol = ctx.checker.getSymbolAtLocation(call.expression);
@@ -3166,13 +3563,13 @@ function tryInlineCelFnCall(
         call,
       ),
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   // Validate parameter shapes (CEL013). Any rejection here aborts before
   // we attempt to emit the body.
   if (!validateHelperParameters(helper, call, ctx)) {
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   if (helper.arrow.parameters.length !== call.arguments.length) {
@@ -3183,7 +3580,7 @@ function tryInlineCelFnCall(
         call,
       ),
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   // Build cel.bind bindings: each helper parameter is bound to the
@@ -3204,8 +3601,14 @@ function tryInlineCelFnCall(
   // strip applies only to the outer zone's parameter — the helper's
   // parameters get the standard bound-identifier treatment instead.
   const bodySaveLen = ctx.diagnostics.length;
+  // Cross-file attribution: register the helper file's source text so the
+  // v3 envelope can emit `sourcesContent` for it. Each entry's file path
+  // is read from its node's own `getSourceFile()`, so nothing here threads
+  // the file through manually.
+  const helperFile = helper.arrow.getSourceFile();
+  ctx.sources.set(helperFile.fileName, helperFile.text);
   stack.add(helper.identity);
-  let result: string | null = null;
+  let result: Fragment | null = null;
   try {
     const body = helper.arrow.body;
     result = emitWithBindingsAround(
@@ -3248,7 +3651,7 @@ function tryInlineCelFnCall(
     });
   }
 
-  return result ?? "";
+  return result ?? EMPTY_FRAGMENT;
 }
 
 /**
@@ -3862,7 +4265,7 @@ function tryFoldTailRecursion(
   helper: CelFnHelper,
   call: ts.CallExpression,
   ctx: EmitContext,
-): string | null {
+): Fragment | null {
   const result = recognizeTailCallShape(helper);
   if (result === null) return null;
   if (result.kind === "reject") {
@@ -3871,7 +4274,7 @@ function tryFoldTailRecursion(
         ? DIAGNOSTIC_CODES.RECURSION_NOT_TAIL_CALL
         : DIAGNOSTIC_CODES.RECURSION_SHAPE_UNSUPPORTED;
     ctx.diagnostics.push(diag(code, result.message, call));
-    return "";
+    return EMPTY_FRAGMENT;
   }
 
   const shape = result.shape;
@@ -3889,10 +4292,10 @@ function tryFoldTailRecursion(
         call,
       ),
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   const iterableArg = call.arguments[0];
-  if (!iterableArg) return "";
+  if (!iterableArg) return EMPTY_FRAGMENT;
 
   // Resolve each extra-parameter argument:
   //   callable param → must be an inlineable callable (a literal arrow
@@ -3914,7 +4317,7 @@ function tryFoldTailRecursion(
     const slot = shape.extraParams[i];
     const arg = call.arguments[i + 1];
     const helperParam = helperParams[i + 1];
-    if (!slot || !arg || !helperParam) return "";
+    if (!slot || !arg || !helperParam) return EMPTY_FRAGMENT;
     if (slot.isCallable) {
       const callable = resolveCallableArg(arg, ctx.checker);
       if (!callable) {
@@ -3925,7 +4328,7 @@ function tryFoldTailRecursion(
             arg,
           ),
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       const paramSymbol = ctx.checker.getSymbolAtLocation(helperParam.name);
       if (!paramSymbol) {
@@ -3936,7 +4339,7 @@ function tryFoldTailRecursion(
             arg,
           ),
         );
-        return "";
+        return EMPTY_FRAGMENT;
       }
       substitutions.set(paramSymbol, callable);
     } else {
@@ -3946,19 +4349,24 @@ function tryFoldTailRecursion(
 
   // Emit the iterable in the OUTER scope (no head bound yet, no
   // substitutions in effect — the iterable expression is a regular
-  // celscript sub-expression).
+  // celscript sub-expression at the *call site*, so it stays in the
+  // current file context, not the helper file).
   const iterableCel = emit(iterableArg, ctx);
 
   // Build the macro call. Value-typed extra params are bound via
   // cel.bind around the macro call; the predicate runs inside the
   // macro callback with `head` bound and the substitution map active
-  // for any callable-param calls.
+  // for any callable-param calls. The predicate's helper-file
+  // attribution is carried by each node's own `getSourceFile()`; this
+  // function only needs to register the helper text for the v3 envelope.
+  const helperFile = helper.arrow.getSourceFile();
+  ctx.sources.set(helperFile.fileName, helperFile.text);
   const resultCel = emitWithBindingsAround(
     valueBindings,
-    () => emitTailCallMacro(shape, iterableCel, substitutions, ctx),
+    () => emitTailCallMacro(shape, iterableCel, substitutions, call, ctx),
     ctx,
   );
-  return resultCel ?? "";
+  return resultCel ?? EMPTY_FRAGMENT;
 }
 
 /**
@@ -3969,10 +4377,11 @@ function tryFoldTailRecursion(
  */
 function emitTailCallMacro(
   shape: TailCallShape,
-  iterableCel: string,
+  iterableCel: Fragment,
   substitutions: Map<ts.Symbol, SubstitutedCallable>,
+  call: ts.CallExpression,
   ctx: EmitContext,
-): string {
+): Fragment {
   // Activate the substitution map for the predicate emit. Nesting is
   // supported: if we're already inside a fold's predicate and recurse
   // into another fold, the inner activation pushes its own map and
@@ -3980,17 +4389,31 @@ function emitTailCallMacro(
   const prevSubs = ctx.functionParamSubstitutions;
   ctx.functionParamSubstitutions = substitutions;
   ctx.boundIdentifiers.add(shape.headName);
-  let predicateCel: string;
+  let predicateCel: Fragment;
   try {
     predicateCel = emit(shape.predicate, ctx);
   } finally {
     ctx.boundIdentifiers.delete(shape.headName);
     ctx.functionParamSubstitutions = prevSubs;
   }
-  const finalPredicate = shape.negatePredicate
-    ? `!(${predicateCel})`
+  const finalPredicate: Fragment = shape.negatePredicate
+    ? compose("!(", predicateCel, ")")
     : predicateCel;
-  return `${iterableCel}.${shape.macro}(${shape.headName}, ${finalPredicate})`;
+  // Synthesized `.macro(` skeleton anchored at the call site (zone
+  // file). The bound head name has no user-typed source — emit it as
+  // `lit`. iterable and predicate retain their own attributions.
+  return wrap(
+    compose(
+      iterableCel,
+      `.${shape.macro}(`,
+      shape.headName,
+      ", ",
+      finalPredicate,
+      ")",
+    ),
+    locOf(call),
+    { synthetic: true },
+  );
 }
 
 /**
@@ -4063,7 +4486,7 @@ function inlineSubstitutedFunctionParam(
   callable: SubstitutedCallable,
   call: ts.CallExpression,
   ctx: EmitContext,
-): string {
+): Fragment {
   const arrow = callable.kind === "arrow" ? callable.arrow : callable.helper.arrow;
 
   // The arrow's parameters must be plain identifiers — the call-site
@@ -4077,12 +4500,12 @@ function inlineSubstitutedFunctionParam(
         call,
       ),
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   for (let i = 0; i < arrow.parameters.length; i++) {
     const p = arrow.parameters[i];
     const a = call.arguments[i];
-    if (!p || !a) return "";
+    if (!p || !a) return EMPTY_FRAGMENT;
     if (!ts.isIdentifier(p.name)) {
       ctx.diagnostics.push(
         diag(
@@ -4091,15 +4514,22 @@ function inlineSubstitutedFunctionParam(
           p,
         ),
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
     paramBindings.push({ name: p.name.text, source: a });
   }
 
   // Capture the body's diagnostic prefix so the helper-by-name path can
   // rewrite to the call site (matching tryInlineCelFnCall's pattern).
+  // Cross-file attribution: register the arrow's source text for the v3
+  // envelope. The file attribution on each sourcemap entry is read from
+  // its node's own `getSourceFile()` — no explicit threading needed.
+  // For an inline arrow at the call site this set is a no-op (the arrow
+  // lives in the zone file, same as the call).
+  const arrowFile = arrow.getSourceFile();
   const body = arrow.body;
   const bodySaveLen = ctx.diagnostics.length;
+  ctx.sources.set(arrowFile.fileName, arrowFile.text);
   const result = emitWithBindingsAround(
     paramBindings,
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
@@ -4133,7 +4563,7 @@ function inlineSubstitutedFunctionParam(
     }
   }
 
-  return result ?? "";
+  return result ?? EMPTY_FRAGMENT;
 }
 // ---------------------------------------------------------------------------
 // Branded-type constructor lowering (spec § Time and bytes, issue #6)
@@ -4164,7 +4594,7 @@ function emitBrandedConstructor(
   kind: BrandedConstructorName,
   call: ts.CallExpression,
   ctx: EmitContext,
-): string {
+): Fragment {
   if (call.arguments.length !== 1) {
     ctx.diagnostics.push(
       diag(
@@ -4173,10 +4603,10 @@ function emitBrandedConstructor(
         call,
       ),
     );
-    return "";
+    return EMPTY_FRAGMENT;
   }
   const arg = call.arguments[0];
-  if (!arg) return "";
+  if (!arg) return EMPTY_FRAGMENT;
 
   // Literal-string arguments get format validation at compile time so the
   // author hears about a bad timestamp / duration before the policy hits
@@ -4189,7 +4619,7 @@ function emitBrandedConstructor(
       ctx.diagnostics.push(
         diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX, validationError, arg),
       );
-      return "";
+      return EMPTY_FRAGMENT;
     }
     if (kind === "bytes") {
       // CEL byte-literal syntax: prefix the string literal with `b`. The
@@ -4197,13 +4627,13 @@ function emitBrandedConstructor(
       // the unescaped string value via `arg.text`, so we re-escape only
       // the characters CEL string lexing requires (quotes, backslashes,
       // and non-printable bytes via `\xHH`).
-      return `bytes(b"${escapeCelBytesLiteral(literal)}")`;
+      return frag(`bytes(b"${escapeCelBytesLiteral(literal)}")`, locOf(call));
     }
-    return `${kind}("${escapeCelStringLiteral(literal)}")`;
+    return frag(`${kind}("${escapeCelStringLiteral(literal)}")`, locOf(call));
   }
 
   // Non-literal: emit the constructor with the compiled argument.
-  return `${kind}(${emit(arg, ctx)})`;
+  return wrap(compose(`${kind}(`, emit(arg, ctx), ")"), locOf(call));
 }
 
 /**

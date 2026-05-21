@@ -2,6 +2,7 @@ import ts from "typescript";
 import { type Diagnostic, type SourceRange, createDiagnostic, DIAGNOSTIC_CODES } from "./diagnostics.js";
 import { extractZones, type CelZone } from "./extract.js";
 import { emitCel } from "./visit.js";
+import { type SourceMap, emptySourceMap } from "./sourcemap.js";
 
 export interface CompileOptions {
   /** Synthetic filename for the source — only affects diagnostics. */
@@ -42,6 +43,13 @@ export interface CompiledZone {
   readonly cel: string | null;
   /** Diagnostics emitted for this zone. */
   readonly diagnostics: readonly Diagnostic[];
+  /**
+   * Bidirectional sourcemap between the emitted CEL string and the
+   * originating TypeScript source ranges (including helper files for
+   * inlined `celFn` helpers). For zones with errors this is an empty
+   * map — present so consumers don't need to null-check.
+   */
+  readonly sourceMap: SourceMap;
 }
 
 export interface CompileResult {
@@ -204,17 +212,19 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const compiled: CompiledZone[] = [];
   const allDiagnostics: Diagnostic[] = [];
 
-  for (const zone of zones) {
-    const { cel, diagnostics } = emitCel(zone, checker);
+  zones.forEach((zone, zoneIndex) => {
+    const { cel, diagnostics, sourceMap } = emitCel(zone, checker, zoneIndex);
+    const hasError = diagnostics.some((d) => d.severity === "error");
     const compiledZone: CompiledZone = {
       zoneRange: rangeOf(zone.exportAssignment),
       bodyRange: rangeOf(zone.body),
-      cel: diagnostics.some((d) => d.severity === "error") ? null : cel,
+      cel: hasError ? null : cel,
       diagnostics,
+      sourceMap: hasError ? emptySourceMap(zoneIndex) : sourceMap,
     };
     compiled.push(compiledZone);
     allDiagnostics.push(...diagnostics);
-  }
+  });
 
   if (zones.length === 0) {
     allDiagnostics.push(

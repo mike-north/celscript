@@ -454,6 +454,34 @@ When the contract cannot be honored (the TS form has no equivalent CEL value), t
 
 The contract is testable: see [`packages/compiler/src/compile.test.ts`](../packages/compiler/src/compile.test.ts) for the hand-written conformance pattern (every expected CEL string is derived from the spec, not captured from the compiler's current output — a failing test indicates a compiler bug, not a snapshot to regenerate).
 
+### Sourcemap determinism
+
+Every `CompiledZone` carries a `sourceMap: SourceMap` whose construction is itself part of the deterministic output. Given identical input source (and identical resolved helper-file source contents for any `celFn` inlining), a conforming implementation MUST produce a sourcemap whose:
+
+- `entries` array — including element order, `celStart`/`celEnd` offsets, `ts.start`/`ts.end`/`ts.file` ranges, and `synthetic` flag values — is byte-identical across compilations.
+- `sources` array is sorted lexicographically (the deterministic, locale-independent sort).
+- `toV3().mappings` string is byte-identical across compilations.
+
+The sourcemap layer follows the lowering's anchor rules (specified per-rule below in §§ 20.2–20.5). When a lifted form synthesizes CEL with no 1:1 TS character, the synthetic span is anchored to the named TS token in this section's "Source positions" subsection for that rule and the entry's `synthetic` flag is `true`. Authoring-time diagnostic ranges (which still hoist to the call site for celFn inlining errors, per [`30-authoring-surfaces.md`](./30-authoring-surfaces.md)) are independent of sourcemap entries; sourcemap entries preserve the actual originating file and position even when that file is a helper module.
+
+### Source position anchors per lowering
+
+For lowerings whose CEL output contains characters that don't correspond 1:1 to TS source characters, the implementation MUST anchor the synthetic spans as follows:
+
+| Lowering | Synthetic span | Anchor (`ts.start`/`ts.end`/`ts.file`) |
+|---|---|---|
+| Optional chain `cel.bind(__tN, …)` (§ 20.5 *Optional chaining*) | The whole bind wrapper, including the synthesized `__tN` name and the `cel.bind(`, `,`, `)` scaffolding | The outermost optional-chain expression in TS (the `PropertyAccessExpression`/`ElementAccessExpression` carrying the `questionDotToken`) |
+| Nullish coalescing `cel.bind(__tN, …)` (§ 20.5 *Nullish coalescing*) | Same as above for the standalone form | The `BinaryExpression` whose operator is `??` |
+| Optional chain seam fusion (§ 20.5 *Optional chain seam fusion*) | The fused `cel.bind` chain | The outermost optional access; the fallback expression keeps its own attribution to the `??` RHS |
+| `for-of` / `for-in` macro lift (§ 20.5 *`for-of` / `for-in` macro lift*) | The `.exists(`/`.all(`/`.filter(`/`.map(` skeleton and the `,`/`)` punctuation | The `ForOfStatement`/`ForInStatement` node. The iterable, bound name, and predicate body each keep their own (non-synthetic) attributions to their TS tokens |
+| Tail-call recursion fold (§ 20.5 *Tail-call recursion fold*, both Phase 1 and Phase 2) | The macro skeleton over the lifted helper | The `CallExpression` at the zone call site. Helper body entries (the predicate, the head/tail destructure binds) preserve helper-file positions |
+| Destructuring expansion (§ 20.5 *Destructuring bindings*) | The synthesized `__tN` temp bind when the receiver is non-trivial | The `BindingPattern` node |
+| IIFE → `cel.bind` lift (§ 20.5 *IIFE → `cel.bind` lift*) | Each parameter's `cel.bind(name, init, …)` wrapper | The corresponding `ParameterDeclaration` |
+| Block-body const-decl chain (§ 20.5 *Block-body const-decl chain*) | The chain's `cel.bind` scaffolding | The `VariableDeclaration` for each binding |
+| Identifier reference (§ 20.3) when the receiver is the stripped context parameter | The bare property name | The `Identifier` of the property name (leaf), with the parent `PropertyAccessExpression` providing a wider, lower-specificity entry |
+
+`SourceMap.lookup(celOffset)` returns the smallest-span entry containing the offset; ties on CEL width are broken by smaller TS width, so leaves (an `Identifier`) win over their containers (a `PropertyAccessExpression`) at the same CEL offset. Tooling that wants the coarse container can iterate `entries` directly.
+
 ## Cross-references
 
 - [`10-subset.md`](./10-subset.md) for what is/isn't accepted in the first place.

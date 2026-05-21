@@ -11,3 +11,9 @@ export type {
 
 export { compile } from "./compile.js";
 export type { CompileOptions, CompileResult, CompiledZone } from "./compile.js";
+export type {
+  SourceMap,
+  SourceMapEntry,
+  SourceLocation,
+  SourceMapV3,
+} from "./sourcemap.js";
