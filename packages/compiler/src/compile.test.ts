@@ -1382,6 +1382,11 @@ describe("compile — Object.keys patterns", () => {
       '"env" in labels'
     );
   });
+  it("lifts typed Object.keys(m).includes(k) to k in m", () => {
+    expect(
+      celOfTyped("{ labels: Record<string, string> }", 'Object.keys(ctx.labels).includes("env")')
+    ).toBe('"env" in labels');
+  });
   it("rejects standalone Object.keys(m) with a helpful redirect", () => {
     const r = compileExpr("Object.keys(ctx.labels)");
     const d = r.diagnostics.find(

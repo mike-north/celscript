@@ -1047,7 +1047,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           locOf(node),
         );
       }
-      if (!typeHasListMethodSemantics(ctx.checker, target)) {
+      if (!objectKeysTarget && !typeHasListMethodSemantics(ctx.checker, target)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
