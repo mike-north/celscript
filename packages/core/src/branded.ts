@@ -101,12 +101,26 @@ export type Duration = string & {
  * A CEL bytes value, represented in TS as a branded string.
  *
  * Constructed by `bytes(b)` from a regular string. The compiler emits
- * `bytes(b"...")` using CEL's byte-literal syntax.
+ * `bytes(b"...")` using CEL's byte-literal syntax. Non-printable bytes
+ * (codepoints `< 0x20` or `>= 0x7f`) are escaped as `\xHH` for
+ * portability across CEL runtimes.
  *
  * Supported operations inside a zone:
  *   - `===`, `!==`, `<`, `<=`, `>`, `>=` between two `Bytes` values
- *   - `+` for concatenation (`Bytes + Bytes` → `Bytes`)
+ *   - `+` for concatenation. The CEL value is `bytes`, but TS's `+` on
+ *     `string`-extended types returns plain `string` — so `const c =
+ *     b1 + b2;` has TS type `string`, NOT `Bytes`. A downstream
+ *     `c === bytes("...")` therefore trips the brand-disagreement check
+ *     (CEL010); compare via `.length` (which routes through `size()`)
+ *     or re-wrap with `bytes(...)` if equality is needed.
  *   - `.length` → CEL `size(b)`
+ *
+ * **Local eval caveat.** Inside `expr(...).eval(ctx)` the value is a
+ * plain string, so `+` is string concatenation rather than the CEL
+ * bytes concat semantics. They agree on the resulting byte sequence
+ * when both operands are well-formed UTF-8 strings, but treat the
+ * agreement as a coincidence — exercise byte-level behavior against a
+ * real CEL runtime.
  */
 export type Bytes = string & { readonly [__bytesBrand]: "Bytes" };
 
