@@ -324,7 +324,10 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
     if (member === "length") {
       const objKeysArg = objectKeysArgument(node.expression);
       const target = emit(objKeysArg ?? node.expression, ctx);
-      return `size(${target})`;
+      if (objKeysArg || typeHasSizeLength(ctx.checker, node.expression)) {
+        return `size(${target})`;
+      }
+      return target === "" ? member : `${target}.${member}`;
     }
     const target = emit(node.expression, ctx);
     return target === "" ? member : `${target}.${member}`;
@@ -2586,6 +2589,56 @@ function isInterpolableType(t: ts.Type): boolean {
   // Object types include arrays, tuples, maps, class instances — anything
   // CEL `string()` won't accept. Primitives are what's left.
   return (t.flags & ts.TypeFlags.Object) === 0;
+}
+
+/**
+ * True iff `.length` on `expr` has the same meaning as CEL `size(expr)`.
+ *
+ * Untyped (`any`/`unknown`) receivers keep the legacy syntactic fallback so
+ * the browser/demo path still lowers `ctx.items.length` without a full `Ctx`.
+ * With real type information, only strings, arrays, tuples, list-like types,
+ * and unions made entirely of those shapes are safe to rewrite. A plain object
+ * can legally have a `length` field whose value is not the map size, so it
+ * must stay as normal property access.
+ */
+function typeHasSizeLength(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  return typeHasSizeLengthType(checker, t, new Set());
+}
+
+function typeHasSizeLengthType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+
+  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
+  if (t.flags & opaque) return true;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasSizeLengthType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasSizeLengthType(checker, part, new Set(seen)));
+  }
+
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t && typeHasSizeLengthType(checker, constraint, seen)) {
+    return true;
+  }
+
+  // Branded strings are intersections, and constrained string-like aliases are
+  // not always flagged as StringLike. Assignability catches both while keeping
+  // plain objects out.
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return true;
+
+  if (checker.isArrayType(t) || checker.isTupleType(t)) return true;
+
+  // Readonly arrays, array subclasses, and branded arrays can lose the direct
+  // array flag, but they retain a numeric index signature. Plain `{ length }`
+  // objects do not, so they still fall through to property access.
+  return checker.getIndexTypeOfType(t, ts.IndexKind.Number) !== undefined;
 }
 
 /**
