@@ -3483,3 +3483,226 @@ describe("compile — tail-call recursion fold (#3)", () => {
     });
   });
 });
+
+/**
+ * Conformance tests for branded value types — Timestamp / Duration / Bytes
+ * (issue #6).
+ *
+ * The constructors lower to CEL casts; literal arguments are validated at
+ * compile time. The branded types unlock type-aware accessor dispatch
+ * (`.getFullYear()`, etc.) and the existing CEL010 STATIC_TYPE_MISMATCH
+ * defense rejects comparisons against plain strings.
+ *
+ * Each expected CEL string is hand-derived from the spec, not captured
+ * from compiler output.
+ */
+describe("compile — branded types (#6)", () => {
+  function compileTypedExpr(ctxType: string, body: string) {
+    const source =
+      `import { expr, timestamp, duration, bytes } from "@celscript/core";\n` +
+      `import type { Timestamp, Duration, Bytes } from "@celscript/core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => ${body});`;
+    return compile(source);
+  }
+  function celOfTyped(ctxType: string, body: string): string {
+    const r = compileTypedExpr(ctxType, body);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("constructors", () => {
+    it("timestamp(literal) lowers to timestamp(\"...\")", () => {
+      expect(
+        celOfTyped(
+          `{ event: { at: Timestamp } }`,
+          `ctx.event.at >= timestamp("2026-01-01T00:00:00Z")`,
+        ),
+      ).toBe(`event.at >= timestamp("2026-01-01T00:00:00Z")`);
+    });
+
+    it("duration(literal) lowers to duration(\"...\")", () => {
+      expect(
+        celOfTyped(`{ d: Duration }`, `ctx.d <= duration("60s")`),
+      ).toBe(`d <= duration("60s")`);
+    });
+
+    it("bytes(literal) lowers to bytes(b\"...\") using CEL byte-literal syntax", () => {
+      expect(
+        celOfTyped(
+          `{ payload: Bytes }`,
+          `ctx.payload === bytes("hello")`,
+        ),
+      ).toBe(`payload == bytes(b"hello")`);
+    });
+
+    it("timestamp() with a non-literal arg passes through to runtime parsing", () => {
+      // Non-literal args skip compile-time validation; the CEL runtime
+      // raises an error if the value is malformed.
+      expect(
+        celOfTyped(
+          `{ iso: string }`,
+          `timestamp(ctx.iso) >= timestamp("2026-01-01T00:00:00Z")`,
+        ),
+      ).toBe(`timestamp(iso) >= timestamp("2026-01-01T00:00:00Z")`);
+    });
+
+    it("rejects a malformed timestamp literal at compile time", () => {
+      const r = compileTypedExpr(
+        `{ x: number }`,
+        `timestamp("not-an-iso-date") === timestamp("2026-01-01T00:00:00Z")`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            /RFC ?3339/i.test(d.message),
+        ),
+      ).toBe(true);
+    });
+
+    it("rejects a malformed duration literal at compile time", () => {
+      const r = compileTypedExpr(
+        `{ x: number }`,
+        `duration("not-a-duration") === duration("60s")`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            /duration/i.test(d.message),
+        ),
+      ).toBe(true);
+    });
+
+    it("accepts a multi-segment duration literal (1h30m)", () => {
+      expect(
+        celOfTyped(`{ d: Duration }`, `ctx.d >= duration("1h30m")`),
+      ).toBe(`d >= duration("1h30m")`);
+    });
+  });
+
+  describe("type-aware operator handling", () => {
+    it("comparing two Timestamps passes through as a comparison", () => {
+      expect(
+        celOfTyped(
+          `{ a: Timestamp; b: Timestamp }`,
+          `ctx.a < ctx.b && ctx.a <= ctx.b && ctx.a >= ctx.b && ctx.a > ctx.b`,
+        ),
+      ).toBe(`a < b && a <= b && a >= b && a > b`);
+    });
+
+    it("equality between two Timestamps lowers to ==", () => {
+      expect(
+        celOfTyped(
+          `{ a: Timestamp; b: Timestamp }`,
+          `ctx.a === ctx.b`,
+        ),
+      ).toBe(`a == b`);
+    });
+
+    it("CEL010: comparing a Timestamp to a plain string is statically rejected", () => {
+      // The brand makes `Timestamp` and `string` disjoint at the type
+      // level. The existing CEL010 STATIC_TYPE_MISMATCH check fires on
+      // `===` between operands that share no values.
+      const r = compileTypedExpr(
+        `{ a: Timestamp; s: string }`,
+        `ctx.a === ctx.s`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH,
+        ),
+      ).toBe(true);
+    });
+
+    it("Timestamp + Duration arithmetic passes through as +", () => {
+      expect(
+        celOfTyped(
+          `{ t: Timestamp; d: Duration }`,
+          `(ctx.t + ctx.d) > timestamp("2026-01-01T00:00:00Z")`,
+        ),
+      ).toBe(`(t + d) > timestamp("2026-01-01T00:00:00Z")`);
+    });
+
+    it("Duration + Duration arithmetic passes through as +", () => {
+      expect(
+        celOfTyped(
+          `{ d1: Duration; d2: Duration }`,
+          `(ctx.d1 + ctx.d2) > duration("0s")`,
+        ),
+      ).toBe(`(d1 + d2) > duration("0s")`);
+    });
+
+    it("Bytes concatenation passes through as +", () => {
+      // Avoid `(Bytes + Bytes) === bytes("…")`: TS doesn't preserve the
+      // brand through `+`, so the LHS widens to plain `string`. The
+      // brand-disagreement check would then (correctly) reject the
+      // string-vs-Bytes equality. Instead, verify the `+` lowering via
+      // `.length` which routes through `size()` on the concat result.
+      expect(
+        celOfTyped(
+          `{ a: Bytes; b: Bytes; min: number }`,
+          `(ctx.a + ctx.b).length >= ctx.min`,
+        ),
+      ).toBe(`size((a + b)) >= min`);
+    });
+  });
+
+  describe("accessor methods", () => {
+    it(".getFullYear() on a Timestamp lowers to .getFullYear() on the CEL receiver", () => {
+      expect(
+        celOfTyped(`{ t: Timestamp }`, `ctx.t.getFullYear() === 2026`),
+      ).toBe(`t.getFullYear() == 2026`);
+    });
+
+    it("multiple timestamp accessors compose in one expression", () => {
+      expect(
+        celOfTyped(
+          `{ t: Timestamp }`,
+          `ctx.t.getMonth() === 1 && ctx.t.getDate() === 1`,
+        ),
+      ).toBe(`t.getMonth() == 1 && t.getDate() == 1`);
+    });
+
+    it(".getHours() on a Duration lowers correctly", () => {
+      // The duration brand exposes only the total-unit accessors —
+      // year/month aren't well-defined for a duration.
+      expect(
+        celOfTyped(`{ d: Duration }`, `ctx.d.getHours() < 24`),
+      ).toBe(`d.getHours() < 24`);
+    });
+
+    it("composes with the constructor: timestamp(...).getFullYear()", () => {
+      expect(
+        celOfTyped(
+          `{ x: number }`,
+          `timestamp("2026-01-01T00:00:00Z").getFullYear() === 2026`,
+        ),
+      ).toBe(
+        `timestamp("2026-01-01T00:00:00Z").getFullYear() == 2026`,
+      );
+    });
+  });
+
+  describe("@celscript/core resolution", () => {
+    it("a locally-named function `timestamp` does NOT trigger the constructor lift", () => {
+      // The recognizer requires the callee to resolve to the @celscript/core
+      // export. A user-local `timestamp` shadows the core export and
+      // falls through to a non-whitelisted-call rejection.
+      const source =
+        `import { expr } from "@celscript/core";\n` +
+        `const timestamp = (x: string) => x;\n` +
+        `export default expr<{ x: number }>((ctx) => timestamp("2026-01-01") === "ok");`;
+      const r = compile(source);
+      // No `timestamp("...")` CEL cast should leak.
+      expect(r.zones[0]?.cel ?? "").not.toContain('timestamp("2026-01-01")');
+    });
+  });
+});
