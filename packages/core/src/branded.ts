@@ -100,10 +100,13 @@ export type Duration = string & {
 /**
  * A CEL bytes value, represented in TS as a branded string.
  *
- * Constructed by `bytes(b)` from a regular string. The compiler emits
- * `bytes(b"...")` using CEL's byte-literal syntax. Non-printable bytes
- * (codepoints `< 0x20` or `>= 0x7f`) are escaped as `\xHH` for
- * portability across CEL runtimes.
+ * Constructed by `bytes(b)` from a regular string. CEL bytes values
+ * are sequences of bytes (each in 0x00–0xFF); the TS-string input is
+ * UTF-8 encoded on emit so each codepoint becomes 1–4 bytes in the
+ * `b"..."` literal. Non-printable bytes (< 0x20 or >= 0x7f) are
+ * escaped as `\xHH`; printable ASCII bytes pass through verbatim.
+ * As a result, `bytes("hi")` emits 2 ASCII bytes and `bytes("é")`
+ * emits the two UTF-8 bytes `\xc3\xa9`.
  *
  * Supported operations inside a zone:
  *   - `===`, `!==`, `<`, `<=`, `>`, `>=` between two `Bytes` values
@@ -116,10 +119,12 @@ export type Duration = string & {
  *   - `.length` → CEL `size(b)`
  *
  * **Local eval caveat.** Inside `expr(...).eval(ctx)` the value is a
- * plain string, so `+` is string concatenation rather than the CEL
- * bytes concat semantics. They agree on the resulting byte sequence
- * when both operands are well-formed UTF-8 strings, but treat the
- * agreement as a coincidence — exercise byte-level behavior against a
+ * plain string, so `+` is string concatenation, not the byte-sequence
+ * concat CEL performs. For pure-ASCII inputs the resulting JS string
+ * has the same character sequence as the bytes the CEL evaluator
+ * sees, so simple equality and length comparisons happen to agree.
+ * Anything outside ASCII — multi-byte codepoints, byte-level slicing,
+ * `<` ordering — diverges. Exercise byte-level behavior against a
  * real CEL runtime.
  */
 export type Bytes = string & { readonly [__bytesBrand]: "Bytes" };
