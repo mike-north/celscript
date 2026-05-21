@@ -71,7 +71,7 @@ const MATH_METHOD_MAP: Record<string, string> = {
  * `Number(x)` maps to `double(x)` because JS `Number` is a 64-bit float and
  * `double` is the closest CEL type — choosing `int` here would silently
  * truncate. Authors who specifically want CEL integer narrowing can call
- * `int(x)` directly (it's whitelisted from `@celscript/core/builtins`).
+ * `int(x)` directly (it's whitelisted from `@mike-north/celscript-core/builtins`).
  */
 const TYPE_CAST_MAP: Record<string, string> = {
   String: "string",
@@ -80,7 +80,7 @@ const TYPE_CAST_MAP: Record<string, string> = {
 };
 
 /**
- * Branded-type constructors from `@celscript/core` (issue #6).
+ * Branded-type constructors from `@mike-north/celscript-core` (issue #6).
  *
  * Each constructor lowers to the corresponding CEL cast at the call site:
  *
@@ -89,7 +89,7 @@ const TYPE_CAST_MAP: Record<string, string> = {
  *   bytes(b)       → bytes(b"<b>")    (CEL byte-literal syntax)
  *
  * Constructor calls are only recognized when the callee's symbol resolves to
- * the `@celscript/core` export. A locally-declared `timestamp()` function
+ * the `@mike-north/celscript-core` export. A locally-declared `timestamp()` function
  * shadows the core export and falls through to the regular call-handling
  * path (which rejects with CEL003 / CEL011 as appropriate).
  */
@@ -1199,9 +1199,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       return wrap(compose(`${celCast}(`, emit(arg, ctx), ")"), locOf(node));
     }
 
-    // Branded-type constructors from @celscript/core: `timestamp(iso)` /
+    // Branded-type constructors from @mike-north/celscript-core: `timestamp(iso)` /
     // `duration(d)` / `bytes(b)` → CEL `timestamp("...")` / `duration("...")`
-    // / `bytes(b"...")`. The callee MUST resolve to the @celscript/core
+    // / `bytes(b"...")`. The callee MUST resolve to the @mike-north/celscript-core
     // export — a locally-named `timestamp` function falls through.
     if (isBrandedConstructorName(calleeText)) {
       const symbol = ctx.checker.getSymbolAtLocation(node.expression);
@@ -1238,7 +1238,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.NON_CELFN_HELPER,
-          `\`${node.expression.text}()\` isn't a celscript helper. To call it from a zone, wrap its definition in \`celFn(...)\` from \`@celscript/core\` so the compiler can inline it.`,
+          `\`${node.expression.text}()\` isn't a celscript helper. To call it from a zone, wrap its definition in \`celFn(...)\` from \`@mike-north/celscript-core\` so the compiler can inline it.`,
           node,
         ),
       );
@@ -2914,7 +2914,7 @@ function isAssignableToString(t: ts.Type): boolean {
 
 /**
  * True iff every branch of `t` is the named branded type from
- * `@celscript/core` (issue #6).
+ * `@mike-north/celscript-core` (issue #6).
  *
  * Walks both alias resolution (the user wrote `Timestamp` directly) and
  * the structural form (the intersection `string & { __celTimestampBrand
@@ -2952,7 +2952,7 @@ function declarationsAreFromCelscriptCore(
     const fileName = decl.getSourceFile().fileName;
     if (
       fileName.includes("__celscript_ambient__") ||
-      fileName.includes("@celscript/core") ||
+      fileName.includes("@mike-north/celscript-core") ||
       fileName.includes("celscript/core")
     ) {
       return true;
@@ -3067,7 +3067,7 @@ function hasStaticField(
 
 /**
  * True iff one operand is a branded value type (`Timestamp` / `Duration`
- * / `Bytes` from `@celscript/core`) and the other side isn't the same
+ * / `Bytes` from `@mike-north/celscript-core`) and the other side isn't the same
  * brand (issue #6).
  *
  * The brand types are intersections (`string & { … brand … }`) — so
@@ -3352,7 +3352,7 @@ function emitObjectLiteralKey(
 // At a CallExpression like `isAdminOrEditor(ctx.user)`, the compiler resolves
 // the callee's symbol via the TypeChecker. If the symbol's declaration is a
 // `VariableDeclaration` whose initializer is a call to `celFn` (imported from
-// `@celscript/core`), the call is "inlined" into the calling zone:
+// `@mike-north/celscript-core`), the call is "inlined" into the calling zone:
 //
 //   cel.bind(<param1>, <arg1>, … cel.bind(<paramN>, <argN>, <body>))
 //
@@ -3391,7 +3391,7 @@ interface CelFnHelper {
  *  - The symbol's declaration isn't a `VariableDeclaration` whose initializer
  *    is `celFn(...)`
  *  - The `celFn` identifier in the initializer cannot be confirmed to be
- *    the `@celscript/core` export (defensive — locally-named `celFn` or
+ *    the `@mike-north/celscript-core` export (defensive — locally-named `celFn` or
  *    unresolved symbols both fail this check)
  */
 function findCelFnHelper(
@@ -3410,7 +3410,7 @@ function findCelFnHelper(
     const init = decl.initializer;
     if (!ts.isCallExpression(init)) continue;
     if (!ts.isIdentifier(init.expression) || init.expression.text !== "celFn") continue;
-    // The `celFn` identifier MUST resolve to the @celscript/core export.
+    // The `celFn` identifier MUST resolve to the @mike-north/celscript-core export.
     // We reject when the symbol is unresolved OR resolves to anything
     // else — without this, an unresolved `celFn` (e.g. a typo'd import
     // that the checker couldn't bind) would silently slip through.
@@ -3433,7 +3433,7 @@ function findCelFnHelper(
 }
 
 /**
- * True iff the symbol's declarations originate from the `@celscript/core`
+ * True iff the symbol's declarations originate from the `@mike-north/celscript-core`
  * ambient module declaration. Used to confirm that the `celFn` identifier
  * a helper module imports is genuinely the marker function from core,
  * not a shadowing local definition.
@@ -3447,14 +3447,14 @@ function isFromCelscriptCore(symbol: ts.Symbol, checker: ts.TypeChecker): boolea
   for (const decl of decls) {
     const source = decl.getSourceFile();
     // The ambient `.d.ts` we splice via compile.ts has the path
-    // `/__celscript_ambient__.d.ts`. Real-world `@celscript/core` imports
+    // `/__celscript_ambient__.d.ts`. Real-world `@mike-north/celscript-core` imports
     // resolve to the package's actual files; both should match by
     // containing `celscript/core` in the path. The first form is the one
     // the compiler synthesizes for tests; the second is for real installs.
     const fileName = source.fileName;
     if (
       fileName.includes("__celscript_ambient__") ||
-      fileName.includes("@celscript/core") ||
+      fileName.includes("@mike-north/celscript-core") ||
       fileName.includes("celscript/core")
     ) {
       return true;
@@ -4568,7 +4568,7 @@ function inlineSubstitutedFunctionParam(
 // ---------------------------------------------------------------------------
 // Branded-type constructor lowering (spec § Time and bytes, issue #6)
 //
-// timestamp(iso) / duration(d) / bytes(b) constructors from @celscript/core
+// timestamp(iso) / duration(d) / bytes(b) constructors from @mike-north/celscript-core
 // lower to the corresponding CEL casts at the call site. Literal string
 // arguments are validated at compile time:
 //
@@ -4588,7 +4588,7 @@ function inlineSubstitutedFunctionParam(
 /**
  * Lower a recognized branded-type constructor call into its CEL cast.
  * The caller has already confirmed the callee resolves to the
- * `@celscript/core` export.
+ * `@mike-north/celscript-core` export.
  */
 function emitBrandedConstructor(
   kind: BrandedConstructorName,

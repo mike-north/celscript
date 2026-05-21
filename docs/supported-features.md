@@ -84,7 +84,7 @@ Symbols:
 
 `Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.
 
-🆕 `@celscript/eslint-plugin/recommended` ships an autofix: `celscript/no-object-assign` rewrites any `Object.assign(...)` call inside an `expr()` zone to the equivalent object spread. The fix is always safe inside a zone because the original code was about to be rejected by the compiler anyway:
+🆕 `@mike-north/celscript-eslint-plugin/recommended` ships an autofix: `celscript/no-object-assign` rewrites any `Object.assign(...)` call inside an `expr()` zone to the equivalent object spread. The fix is always safe inside a zone because the original code was about to be rejected by the compiler anyway:
 
 ```ts
 // before
@@ -132,7 +132,7 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `@celscript/core/builtins` |
+| `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `@mike-north/celscript-core/builtins` |
 | `startsWith(s, p)`, `endsWith(s, p)`, `contains(s, sub)` | identical | function-form builtins (method forms also accepted) |
 | 🆕 `int(x)`, `double(x)`, `uint(x)` | identical | explicit CEL numeric casts (use when you specifically want CEL int/uint narrowing) |
 
@@ -361,11 +361,11 @@ cel.bind(user, user,
 
 ## User-defined helpers (`celFn`)
 
-Wrap a reusable arrow function in `celFn(...)` from `@celscript/core` to let it be called from a zone. Every call site is inlined at compile time as a `cel.bind` chain — there's no runtime function call in the compiled CEL.
+Wrap a reusable arrow function in `celFn(...)` from `@mike-north/celscript-core` to let it be called from a zone. Every call site is inlined at compile time as a `cel.bind` chain — there's no runtime function call in the compiled CEL.
 
 ```ts
 // policy-helpers.ts
-import { celFn } from "@celscript/core";
+import { celFn } from "@mike-north/celscript-core";
 
 export const isAdminOrEditor = celFn(
   (user: { role: string }) =>
@@ -375,7 +375,7 @@ export const isAdminOrEditor = celFn(
 
 ```ts
 // policy.ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 import { isAdminOrEditor } from "./policy-helpers";
 
 export type Context = {
@@ -397,7 +397,7 @@ cel.bind(user, user, user.role == "admin" || user.role == "editor")
 
 **Rules:**
 
-- The helper must be wrapped in `celFn(...)` from `@celscript/core`. A locally-named `celFn` is not sufficient — the marker resolves through TypeScript's symbol resolution.
+- The helper must be wrapped in `celFn(...)` from `@mike-north/celscript-core`. A locally-named `celFn` is not sufficient — the marker resolves through TypeScript's symbol resolution.
 - Each parameter must be a plain identifier. Rest, default, destructured, and function-typed parameters all emit `CEL013 HELPER_PARAMETER_INVALID`.
 - The helper body must satisfy the celscript subset — same restrictions as a zone body. Violations emit `CEL012 HELPER_BODY_INVALID` *at the call site*, prefixed with the helper's name.
 - Direct and mutual recursion between helpers are rejected with `CEL012`. CEL has no recursion. (The tail-call recursion fold in [`spec/90-future-work.md § 90.3`](../spec/90-future-work.md#903-tail-call-recursion--iteration-fold) will be the successor path for tail-recursive shapes.)
@@ -411,7 +411,7 @@ A `celFn` helper that recurses on a shrinking list folds at every call site to a
 
 ```ts
 // policy-helpers.ts
-import { celFn } from "@celscript/core";
+import { celFn } from "@mike-north/celscript-core";
 
 export const anyAdminInChain = celFn((roles: string[]): boolean => {
   if (roles.length === 0) return false;
@@ -423,7 +423,7 @@ export const anyAdminInChain = celFn((roles: string[]): boolean => {
 
 ```ts
 // policy.ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 import { anyAdminInChain } from "./policy-helpers";
 
 export type Context = { roles: string[] };
@@ -493,11 +493,11 @@ Passing a non-inlineable value (a runtime function reference from the Context, a
 
 ## Time and bytes (branded value types)
 
-CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `@celscript/core` — `string`-shaped at the type level, distinguished by phantom brand symbols.
+CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `@mike-north/celscript-core` — `string`-shaped at the type level, distinguished by phantom brand symbols.
 
 ```ts
-import { expr, timestamp, duration } from "@celscript/core";
-import type { Timestamp, Duration } from "@celscript/core";
+import { expr, timestamp, duration } from "@mike-north/celscript-core";
+import type { Timestamp, Duration } from "@mike-north/celscript-core";
 
 export type Context = {
   event: { at: Timestamp };
@@ -557,7 +557,7 @@ Treat local eval as a tool for testing the zone's logical structure (which branc
 ## Entry-point shape
 
 ```ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 
 export type Context = { /* … */ };   // recommended but optional
 export default expr<Context>((ctx) => /* expression */);
@@ -609,10 +609,10 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
-| 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@celscript/core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
+| 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
-| 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@celscript/core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
+| 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@mike-north/celscript-core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
 | 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |
 | 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |
 | 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,filter,map,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side lift since CEL macros on maps iterate keys natively. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |

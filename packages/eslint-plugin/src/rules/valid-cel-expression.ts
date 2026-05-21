@@ -1,5 +1,5 @@
 import { ESLintUtils } from "@typescript-eslint/utils";
-import { compile } from "@celscript/compiler";
+import { compile } from "@mike-north/celscript-compiler";
 import { isCelEntryPoint } from "../utils/is-cel-zone.js";
 
 const createRule = ESLintUtils.RuleCreator(

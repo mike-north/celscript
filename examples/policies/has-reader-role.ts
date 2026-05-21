@@ -1,4 +1,4 @@
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 
 export type Context = {
   roles: readonly string[];

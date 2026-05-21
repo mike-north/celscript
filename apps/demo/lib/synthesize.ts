@@ -7,7 +7,7 @@
  *     or a function body (Function-body mode)
  *
  * The compiler still expects a full snippet — `import { expr } from
- * "@celscript/core"; export type Context = …; export default expr<Context>((ctx)
+ * "@mike-north/celscript-core"; export type Context = …; export default expr<Context>((ctx)
  * => …);` — so this module rewraps the two panes into that shape on every
  * keystroke. The wrapping also destructures the context's top-level fields
  * (`const { user, req } = ctx;`) so the body can use bare names. That's the
@@ -75,14 +75,14 @@ export interface BodyMapping {
   readonly bodyIndented: boolean;
 }
 
-const IMPORT_LINE = `import { expr } from "@celscript/core";`;
+const IMPORT_LINE = `import { expr } from "@mike-north/celscript-core";`;
 
 /**
  * Wrap `{context, body, mode}` into a full celscript snippet.
  *
  * The wrapper shape:
  *
- *   import { expr } from "@celscript/core";
+ *   import { expr } from "@mike-north/celscript-core";
  *
  *   <context>          (verbatim — caller's Context type lives here)
  *

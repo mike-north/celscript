@@ -3,7 +3,7 @@ import { analyze, type DecisionNode } from "./index.js";
 
 function tree(source: string): DecisionNode {
   const result = analyze(
-    `import { expr } from "@celscript/core";\nexport default expr((ctx) => ${source});`
+    `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${source});`
   );
   if (!result.tree) throw new Error("no zone found");
   return result.tree;
@@ -111,7 +111,7 @@ describe("analyze — macro callbacks expand into quantifier nodes", () => {
 
 function treeFromBlock(body: string): DecisionNode {
   const result = analyze(
-    `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${body}\n});`
+    `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${body}\n});`
   );
   if (!result.tree) throw new Error("no zone found");
   return result.tree;

@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import type { Diagnostic } from "@celscript/compiler";
+import type { Diagnostic } from "@mike-north/celscript-compiler";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import { SHARED_GUTTER_OPTIONS, registerAllThemes } from "./monaco-shared";
 
@@ -31,7 +31,7 @@ interface EditorProps {
   /** Optional extra `.d.ts` libs registered on Monaco's TS defaults. Each
    *  lib is added at its declared path; mutations come through as path-
    *  scoped replacements (Monaco's addExtraLib is idempotent on path).
-   *  The shared @celscript/core typings are always registered separately. */
+   *  The shared @mike-north/celscript-core typings are always registered separately. */
   extraLibs?: readonly MonacoExtraLib[];
   /** Optional lower bound on rendered height. Default 160px. */
   minHeight?: number;
@@ -46,7 +46,7 @@ const DEFAULT_MIN_HEIGHT = 160;
 const MAX_EDITOR_HEIGHT_CSS = "calc(100vh - 200px)";
 
 const CORE_DTS = `
-declare module "@celscript/core" {
+declare module "@mike-north/celscript-core" {
   export interface Expression<Ctx> {
     readonly eval: (ctx: Ctx) => unknown;
     readonly source: string | undefined;
@@ -55,7 +55,7 @@ declare module "@celscript/core" {
   export function expr<Ctx>(fn: (ctx: Ctx) => unknown): Expression<Ctx>;
 }
 `;
-const CORE_DTS_PATH = "file:///node_modules/@celscript/core/index.d.ts";
+const CORE_DTS_PATH = "file:///node_modules/@mike-north/celscript-core/index.d.ts";
 
 export function Editor({
   value,

@@ -22,9 +22,9 @@
 - Full test: `pnpm test`
 - Full lint: `pnpm lint`
 - Typecheck: `pnpm typecheck`
-- Compiler tests: `pnpm --filter @celscript/compiler test`
-- Compiler lint: `pnpm --filter @celscript/compiler lint`
-- Compiler build: `pnpm --filter @celscript/compiler build`
+- Compiler tests: `pnpm --filter @mike-north/celscript-compiler test`
+- Compiler lint: `pnpm --filter @mike-north/celscript-compiler lint`
+- Compiler build: `pnpm --filter @mike-north/celscript-compiler build`
 - Changeset check for a PR branch: `pnpm changeset status --since <base-ref>`
 - Whitespace check: `git diff --check`
 

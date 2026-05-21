@@ -3,7 +3,7 @@ import { noObjectAssign } from "./rules/no-object-assign.js";
 
 const plugin = {
   meta: {
-    name: "@celscript/eslint-plugin",
+    name: "@mike-north/celscript-eslint-plugin",
     version: "0.0.0",
   },
   rules: {

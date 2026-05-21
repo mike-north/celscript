@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile } from "@celscript/compiler";
+import { compile } from "@mike-north/celscript-compiler";
 import { mapRangeToBody, synthesizeZone } from "./synthesize";
 
 describe("synthesizeZone — expression mode", () => {
@@ -23,7 +23,7 @@ describe("synthesizeZone — expression mode", () => {
 
     expect(result.destructuredKeys).toEqual(["user", "req"]);
     expect(result.source).toBe(
-      `import { expr } from "@celscript/core";\n\n` +
+      `import { expr } from "@mike-north/celscript-core";\n\n` +
         `export type Context = { user: { role: string }; req: { method: string } };\n\n` +
         `export default expr<Context>((ctx) => {\n` +
         `  const { user, req } = ctx;\n` +
@@ -90,7 +90,7 @@ describe("synthesizeZone — function-body mode", () => {
 
     expect(result.destructuredKeys).toEqual(["user"]);
     expect(result.source).toBe(
-      `import { expr } from "@celscript/core";\n\n` +
+      `import { expr } from "@mike-north/celscript-core";\n\n` +
         `type Context = { user: { role: string; age: number } };\n\n` +
         `export default expr<Context>((ctx: Context) => {\n` +
         `  const { user } = ctx;\n` +

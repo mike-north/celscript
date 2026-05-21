@@ -13,7 +13,7 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import dagre from "dagre";
-import type { DecisionNode } from "@celscript/analyzer";
+import type { DecisionNode } from "@mike-north/celscript-analyzer";
 import { BlockedBanner } from "./cel-output";
 
 import "@xyflow/react/dist/style.css";

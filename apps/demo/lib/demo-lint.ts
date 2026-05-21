@@ -9,7 +9,7 @@
  * Currently a single check:
  *   - DEMO001 — the file must `export default expr(...)` so the value of the
  *     default export is the branded `Expression<Ctx>` type returned by
- *     `@celscript/core`'s `expr`.
+ *     `@mike-north/celscript-core`'s `expr`.
  *
  * We intentionally do **not** require a named `Context` type — an inline
  * parameter type like `(ctx: { foo: string }) => …` is just as good.
@@ -39,7 +39,7 @@ export function lintDemoSnippet({ source, hasZone }: LintInput): DemoLintFinding
       code: "DEMO001",
       severity: "warning",
       message:
-        "Snippet has no valid entry point. Use `export default expr((ctx) => …)` so the default export is the branded `Expression<Ctx>` type returned by `@celscript/core`.",
+        "Snippet has no valid entry point. Use `export default expr((ctx) => …)` so the default export is the branded `Expression<Ctx>` type returned by `@mike-north/celscript-core`.",
       range,
     },
   ];

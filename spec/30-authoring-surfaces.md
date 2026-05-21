@@ -4,9 +4,9 @@ celscript's determinism guarantee (P1) is delivered to authors through **three c
 
 | Surface | Activation | Latency | What it adds beyond the compiler |
 |---|---|---|---|
-| **`@celscript/compiler`** | Programmatic, build-time, CI | One-shot per source | The ground truth — emits CEL, computes diagnostics |
-| **`@celscript/ts-plugin`** (TypeScript Language Service plugin) | The user's editor (VS Code, etc.) when configured in `tsconfig.json` | As the user types | Diagnostics inline; CEL output on hover |
-| **`@celscript/eslint-plugin`** | `eslint` runs (editor, pre-commit, CI) | Per file save / lint invocation | Same diagnostics as `lint`-level errors; autofixes for the cases that have a faithful one |
+| **`@mike-north/celscript-compiler`** | Programmatic, build-time, CI | One-shot per source | The ground truth — emits CEL, computes diagnostics |
+| **`@mike-north/celscript-ts-plugin`** (TypeScript Language Service plugin) | The user's editor (VS Code, etc.) when configured in `tsconfig.json` | As the user types | Diagnostics inline; CEL output on hover |
+| **`@mike-north/celscript-eslint-plugin`** | `eslint` runs (editor, pre-commit, CI) | Per file save / lint invocation | Same diagnostics as `lint`-level errors; autofixes for the cases that have a faithful one |
 
 This document specifies the contract each surface MUST honor for the determinism guarantee to hold end-to-end. The catalog of diagnostic codes is normative across all three surfaces.
 
@@ -23,7 +23,7 @@ A conforming implementation MUST NOT duplicate the compiler's reject/accept deci
 
 ```
                     ┌─────────────────────────────┐
-                    │     @celscript/compiler     │
+                    │     @mike-north/celscript-compiler     │
                     │                             │
                     │  compile(source) → {        │
                     │    cel: string | null,      │
@@ -186,7 +186,7 @@ Pulling the threads together: the determinism guarantee in [`00-principles.md` �
 
 4. **The compiler** (at build time or in a test runner) is the final gate. The build MUST fail if the compiler emits any error diagnostic.
 
-5. **At runtime**, the CEL host evaluates the compiled output. By P1, the value matches what the same TypeScript would have computed. Authors can also call `policy.eval(ctx)` against the JS evaluator embedded in `@celscript/core` to sanity-check during development.
+5. **At runtime**, the CEL host evaluates the compiled output. By P1, the value matches what the same TypeScript would have computed. Authors can also call `policy.eval(ctx)` against the JS evaluator embedded in `@mike-north/celscript-core` to sanity-check during development.
 
 Steps 2–4 are all consuming the same compiler. The diagnostic an author sees in their editor matches the one CI emits matches the one ESLint surfaces. There is no separate "celscript runtime" disagreement to chase.
 

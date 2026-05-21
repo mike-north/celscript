@@ -21,7 +21,7 @@ tester.run("no-object-assign", noObjectAssign, {
     // Inside the zone but using spread already — fine.
     {
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ({ ...ctx.a, ...ctx.b }));
       `,
     },
@@ -30,48 +30,48 @@ tester.run("no-object-assign", noObjectAssign, {
     {
       name: "Object.assign({}, a, b) — throwaway target",
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => Object.assign({}, ctx.a, ctx.b));
       `,
       errors: [{ messageId: "preferSpread" }],
       output: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ({ ...ctx.a, ...ctx.b }));
       `,
     },
     {
       name: "Object.assign(target, src) — mutating form",
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => Object.assign(ctx.target, ctx.src));
       `,
       errors: [{ messageId: "preferSpread" }],
       output: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ({ ...ctx.target, ...ctx.src }));
       `,
     },
     {
       name: "Object.assign({}, a) — single source after throwaway",
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => Object.assign({}, ctx.a));
       `,
       errors: [{ messageId: "preferSpread" }],
       output: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ({ ...ctx.a }));
       `,
     },
     {
       name: "Object.assign({}) — empty case",
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => Object.assign({}));
       `,
       errors: [{ messageId: "preferSpread" }],
       output: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ({}));
       `,
     },
