@@ -1,5 +1,10 @@
 import ts from "typescript";
-import { type Diagnostic, type SourceRange, createDiagnostic, DIAGNOSTIC_CODES } from "./diagnostics.js";
+import {
+  type Diagnostic,
+  type SourceRange,
+  createDiagnostic,
+  DIAGNOSTIC_CODES,
+} from "./diagnostics.js";
 import { extractZones, type CelZone } from "./extract.js";
 import { emitCel } from "./visit.js";
 import { type SourceMap, emptySourceMap } from "./sourcemap.js";
@@ -185,12 +190,7 @@ const PROGRAM_OPTIONS: ts.CompilerOptions = {
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const fileName = options.fileName ?? "/input.ts";
-  const program = buildProgram(
-    source,
-    fileName,
-    options.host ?? "auto",
-    options.additionalFiles,
-  );
+  const program = buildProgram(source, fileName, options.host ?? "auto", options.additionalFiles);
   const sourceFile = program.getSourceFile(fileName);
   if (!sourceFile) {
     // Should be unreachable — the host always returns our source.
@@ -211,16 +211,26 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const zones: CelZone[] = extractZones(sourceFile);
   const compiled: CompiledZone[] = [];
   const allDiagnostics: Diagnostic[] = [];
+  const semanticDiagnostics = zones.some(zoneHasExplicitTypeInfo)
+    ? program
+        .getSemanticDiagnostics(sourceFile)
+        .filter((d) => d.category === ts.DiagnosticCategory.Error)
+        .filter(isReportableTypeScriptDiagnostic)
+    : [];
 
   zones.forEach((zone, zoneIndex) => {
-    const { cel, diagnostics, sourceMap } = emitCel(zone, checker, zoneIndex);
+    const typeDiagnostics = zoneHasExplicitTypeInfo(zone)
+      ? typeScriptDiagnosticsForZone(semanticDiagnostics, sourceFile, zone)
+      : [];
+    const emitted = emitCel(zone, checker, zoneIndex);
+    const diagnostics = [...typeDiagnostics, ...emitted.diagnostics];
     const hasError = diagnostics.some((d) => d.severity === "error");
     const compiledZone: CompiledZone = {
       zoneRange: rangeOf(zone.exportAssignment),
       bodyRange: rangeOf(zone.body),
-      cel: hasError ? null : cel,
+      cel: hasError ? null : emitted.cel,
       diagnostics,
-      sourceMap: hasError ? emptySourceMap(zoneIndex) : sourceMap,
+      sourceMap: hasError ? emptySourceMap(zoneIndex) : emitted.sourceMap,
     };
     compiled.push(compiledZone);
     allDiagnostics.push(...diagnostics);
@@ -238,6 +248,51 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   }
 
   return { zones: compiled, diagnostics: allDiagnostics };
+}
+
+function zoneHasExplicitTypeInfo(zone: CelZone): boolean {
+  return Boolean((zone.markerCall.typeArguments?.length ?? 0) > 0 || zone.contextParam?.type);
+}
+
+function typeScriptDiagnosticsForZone(
+  semanticDiagnostics: readonly ts.Diagnostic[],
+  sourceFile: ts.SourceFile,
+  zone: CelZone
+): Diagnostic[] {
+  const bodyRange = rangeOf(zone.body);
+  return semanticDiagnostics
+    .filter((d) => diagnosticOverlapsRange(d, sourceFile, bodyRange))
+    .map((d) => {
+      const start = d.start ?? bodyRange.start;
+      const end = Math.max(start + (d.length ?? 0), start + 1);
+      const message = ts.flattenDiagnosticMessageText(d.messageText, "\n");
+      return createDiagnostic(
+        DIAGNOSTIC_CODES.TYPESCRIPT_TYPE_ERROR,
+        `TypeScript error TS${String(d.code)}: ${message}`,
+        { start, end },
+        "error"
+      );
+    });
+}
+
+function isReportableTypeScriptDiagnostic(diagnostic: ts.Diagnostic): boolean {
+  // Do not forward every TypeScript diagnostic: celscript deliberately
+  // supports a few CEL-native operations that TypeScript cannot model
+  // directly, such as branded timestamp/duration arithmetic. These codes are
+  // the property/element access errors that prove a typed Context lookup is
+  // invalid and would otherwise compile to an unbound CEL field.
+  return diagnostic.code === 2339 || diagnostic.code === 2551 || diagnostic.code === 7053;
+}
+
+function diagnosticOverlapsRange(
+  diagnostic: ts.Diagnostic,
+  sourceFile: ts.SourceFile,
+  range: SourceRange
+): boolean {
+  if (diagnostic.file !== sourceFile || diagnostic.start === undefined) return false;
+  const start = diagnostic.start;
+  const end = Math.max(start + (diagnostic.length ?? 0), start + 1);
+  return start < range.end && end > range.start;
 }
 
 /**
@@ -261,7 +316,7 @@ function buildProgram(
   source: string,
   fileName: string,
   hostMode: "auto" | "node" | "browser",
-  additionalFiles: Readonly<Record<string, string>> | undefined,
+  additionalFiles: Readonly<Record<string, string>> | undefined
 ): ts.Program {
   const virtual = new Map<string, string>([
     [AMBIENT_PATH, AMBIENT_DTS],
@@ -277,9 +332,7 @@ function buildProgram(
   // in non-Node environments (browsers, web workers, edge). For `"auto"`
   // we detect; `"node"` / `"browser"` skip detection (the latter is what
   // tests use to exercise the browser code path from Node).
-  const useNodeHost =
-    hostMode === "node" ||
-    (hostMode === "auto" && typeof ts.sys !== "undefined");
+  const useNodeHost = hostMode === "node" || (hostMode === "auto" && typeof ts.sys !== "undefined");
   const realHost: ts.CompilerHost | null = useNodeHost
     ? ts.createCompilerHost(PROGRAM_OPTIONS)
     : null;
@@ -298,8 +351,7 @@ function buildProgram(
       }
       return realHost?.getSourceFile(name, langVersion, onError, shouldCreate);
     },
-    getDefaultLibFileName: (opts) =>
-      realHost?.getDefaultLibFileName(opts) ?? SYNTHETIC_LIB_PATH,
+    getDefaultLibFileName: (opts) => realHost?.getDefaultLibFileName(opts) ?? SYNTHETIC_LIB_PATH,
     writeFile: () => {
       // noop — we never emit.
     },
@@ -316,9 +368,7 @@ function buildProgram(
   // so the checker actually loads it. `getDefaultLibFileName` alone isn't
   // enough — it's only consulted if the program includes a "lib reference."
   const rootNames =
-    realHost === null
-      ? [fileName, AMBIENT_PATH, SYNTHETIC_LIB_PATH]
-      : [fileName, AMBIENT_PATH];
+    realHost === null ? [fileName, AMBIENT_PATH, SYNTHETIC_LIB_PATH] : [fileName, AMBIENT_PATH];
 
   return ts.createProgram({
     rootNames,

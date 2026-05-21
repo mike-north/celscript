@@ -421,7 +421,7 @@ return first + "/" + third;`,
 //
 // The extra imports live in the context field so the synthesizer includes them
 // in the generated snippet ahead of the zone. The compiler's import scanner
-// merges the two `@celscript/core` imports, then recognises `timestamp` and
+// merges the two `@mike-north/celscript-core` imports, then recognises `timestamp` and
 // `duration` as whitelisted constructors.
 const brandedTimestampWindow: Template = {
   id: "branded-timestamp-window",
@@ -431,8 +431,8 @@ const brandedTimestampWindow: Template = {
     "timestamp() and duration() lower to their native CEL equivalents; the comparison checks an event falls inside a maintenance window.",
   kind: "valid",
   mode: "expression",
-  context: `import { timestamp, duration } from "@celscript/core";
-import type { Timestamp, Duration } from "@celscript/core";
+  context: `import { timestamp, duration } from "@mike-north/celscript-core";
+import type { Timestamp, Duration } from "@mike-north/celscript-core";
 
 export type Context = {
   event: { at: Timestamp; elapsed: Duration };
@@ -454,8 +454,8 @@ const brandedBytesCompare: Template = {
     "bytes() UTF-8 encodes the string literal at compile time; the CEL output uses b\"...\" byte-literal syntax.",
   kind: "valid",
   mode: "expression",
-  context: `import { bytes } from "@celscript/core";
-import type { Bytes } from "@celscript/core";
+  context: `import { bytes } from "@mike-north/celscript-core";
+import type { Bytes } from "@mike-north/celscript-core";
 
 export type Context = {
   payload: Bytes;

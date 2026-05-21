@@ -69,6 +69,10 @@ export const DIAGNOSTIC_CODES = {
    *  Tail-call recursion is only foldable for the shrinking-list shape
    *  documented in spec/20-lowering.md § Tail-call recursion fold. */
   RECURSION_SHAPE_UNSUPPORTED: "CEL021",
+  /** TypeScript itself rejected a typed celscript zone expression. The
+   *  compiler must not emit CEL for code the TypeChecker already proves
+   *  invalid, such as a missing property on a declared Context type. */
+  TYPESCRIPT_TYPE_ERROR: "CEL022",
   /** A destructured parameter inside a `.some` / `.every` / `.filter` /
    *  `.map` callback. CEL macros bind a single name; bind the destructure
    *  in the callback body via `const { … } = name` instead. */

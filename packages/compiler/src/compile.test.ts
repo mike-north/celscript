@@ -143,6 +143,17 @@ describe("compile — context access", () => {
   it("preserves array indexing", () => {
     expect(celOf("ctx.items[0]")).toBe("items[0]");
   });
+  it("surfaces TypeScript errors for invalid typed context properties", () => {
+    for (const r of [
+      compileTyped("{ user: { role: string } }", 'ctx.user.name === "admin"'),
+      compileTyped("{ user: { role: string } }", 'ctx.user["name"] === "admin"'),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TYPESCRIPT_TYPE_ERROR)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
 });
 
 describe("compile — operators", () => {
