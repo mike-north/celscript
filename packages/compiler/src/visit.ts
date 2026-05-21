@@ -1107,16 +1107,6 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
-      if (param.dotDotDotToken || param.initializer) {
-        ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            `\`.${method}()\` callback parameters cannot use rest or default syntax. CEL macros bind exactly one element value.`,
-            param,
-          ),
-        );
-        return EMPTY_FRAGMENT;
-      }
       if (
         ts.isObjectBindingPattern(param.name) ||
         ts.isArrayBindingPattern(param.name)
@@ -1127,6 +1117,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
             `\`.${method}()\` callbacks must bind a single name — CEL macros take one identifier. Destructure inside the callback body: \`(x) => { const { … } = x; … }\`.`,
             param.name
           )
+        );
+        return EMPTY_FRAGMENT;
+      }
+      if (param.dotDotDotToken || param.initializer) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` callback parameters cannot use rest or default syntax. CEL macros bind exactly one element value.`,
+            param,
+          ),
         );
         return EMPTY_FRAGMENT;
       }

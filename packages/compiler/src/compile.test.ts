@@ -2181,6 +2181,17 @@ describe("compile — destructuring bindings (#8)", () => {
       ).toBe(true);
     });
 
+    it("CEL019: destructured macro callback with a default is still rejected as destructuring", () => {
+      const r = compileExpr(
+        "ctx.users.some(({ active } = { active: false }) => active)"
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK
+        )
+      ).toBe(true);
+    });
+
     it("CEL019: destructured for-of loop variable is rejected", () => {
       const r = compileBlock(
         `  for (const { id } of ctx.items) { if (id === 1) return true; }\n  return false;`
