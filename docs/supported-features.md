@@ -543,7 +543,16 @@ ctx.event.at === ctx.window               // Timestamp vs Duration
 | `Timestamp` | `.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()` |
 | `Duration` | `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()` |
 
-The accessors are type-level declarations on the branded types — they exist so the TypeChecker accepts the call inside a zone. At JS runtime, the underlying value is a plain string and the methods don't exist; `expr(...).eval(ctx)` therefore doesn't simulate timestamp accessors faithfully. Plain comparison and arithmetic on `Timestamp` strings DO work at runtime (RFC 3339 sorts lexicographically the same as it sorts as a date).
+The accessors are type-level declarations on the branded types — they exist so the TypeChecker accepts the call inside a zone. **Local eval via `expr(...).eval(ctx)` is NOT faithful for branded-type operations**: at JS runtime the underlying value is a plain string, so:
+
+- **Accessor methods** (`.getFullYear()`, `.getHours()`, etc.) throw — the methods don't exist on strings.
+- **Arithmetic** (`t + d`, `t1 - t2`) is JS string concatenation/subtraction, not CEL time arithmetic. (Subtraction on two non-numeric strings yields `NaN`.)
+- **Comparison** (`<`, `<=`, `>`, `>=`) on two `Timestamp` strings happens to agree with CEL ordering **only** when both values are well-formed RFC 3339 strings in the same timezone — lexicographic sort coincides with calendar ordering on that subset. Mixing offsets breaks this; treat the agreement as a coincidence, not a guarantee.
+- **Equality** (`===`, `!==`) is plain string equality, which agrees with CEL when both sides are byte-for-byte identical.
+
+**Arithmetic results widen to `string`.** TS's `+` and `-` on string-extended types return `string`, so the brand is NOT preserved through arithmetic: `const future = t + d;` has TS type `string`, even though CEL evaluates the same expression as a timestamp. Downstream `future === otherTimestamp` therefore trips the brand-disagreement check (`CEL010`). Workarounds: re-wrap (`timestamp(future)`), assert (`future as Timestamp`), or compare via accessors.
+
+Treat local eval as a tool for testing the zone's logical structure (which branches fire on which inputs) rather than for asserting time/byte values. Tests that exercise arithmetic or accessors should run against a real CEL runtime.
 
 ## Entry-point shape
 

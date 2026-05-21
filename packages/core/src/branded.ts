@@ -31,23 +31,34 @@ declare const __bytesBrand: unique symbol;
  *
  * Supported operations inside a zone:
  *   - Comparison: `<`, `<=`, `>`, `>=`, `===`, `!==` between two `Timestamp`s
- *   - Arithmetic: `t + d`, `t - d` (`Timestamp + Duration` → `Timestamp`);
- *     `t1 - t2` (two `Timestamp`s → `Duration`)
+ *   - Arithmetic at the CEL level: `t + d` and `t - d` (timestamp + duration
+ *     → timestamp), `t1 - t2` (two timestamps → duration). TS's `+` and `-`
+ *     on `string`-extended types return `string`, NOT a branded type — so
+ *     a binding like `const future = t + d;` has TS type `string` in the
+ *     zone, even though CEL evaluates the same expression as a timestamp.
+ *     This matters for downstream `===`: `(t + d) === otherTimestamp`
+ *     trips the brand-disagreement check (CEL010) because the LHS is
+ *     `string` and the RHS is `Timestamp`. Workarounds: re-wrap the
+ *     result with `timestamp(...)` (no compile-time validation), or
+ *     compare via accessors (`(t + d).getFullYear() === t2.getFullYear()`),
+ *     or use a type assertion (`(t + d) as Timestamp`).
  *   - Accessors: `.getFullYear()`, `.getMonth()`, `.getDate()`,
  *     `.getHours()`, `.getMinutes()`, `.getSeconds()`,
  *     `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`
  *
  * The accessor methods are type-level declarations only — they exist so
  * the TypeChecker accepts `t.getFullYear()` inside a zone, where the
- * compiler lowers the call to the corresponding CEL method. At JS
- * runtime, the underlying value is a plain string and these methods
- * don't exist, so `expr(...).eval(ctx)` won't simulate them faithfully
- * for time accessors. (Plain comparison and arithmetic on `Timestamp`
- * DO behave correctly at runtime because the underlying strings sort
- * lexicographically the same as their RFC 3339 dates would.)
+ * compiler lowers the call to the corresponding CEL method. **Local
+ * eval via `expr(...).eval(ctx)` is NOT faithful for these branded
+ * types**: at JS runtime the underlying value is a plain string, so
+ * `t.getFullYear()` throws (the method doesn't exist) and `t + d` is
+ * string concatenation rather than time arithmetic. Local eval is
+ * useful for testing the zone's logical structure (predicates,
+ * comparisons against other Timestamp values), but tests that exercise
+ * time arithmetic or accessors should run against a real CEL runtime.
  *
  * Comparing a `Timestamp` to a `string`, `number`, or `Date` is rejected
- * with `CEL010 STATIC_TYPE_MISMATCH`.
+ * with `CEL010 STATIC_TYPE_MISMATCH` via the brand-disagreement check.
  */
 export type Timestamp = string & {
   readonly [__timestampBrand]: "Timestamp";
@@ -70,10 +81,13 @@ export type Timestamp = string & {
  *
  * Supported operations inside a zone:
  *   - Comparison: `<`, `<=`, `>`, `>=`, `===`, `!==` between two `Duration`s
- *   - Arithmetic: `d1 + d2`, `d1 - d2` → `Duration`; `t + d`, `t - d`
- *     compose with `Timestamp`
+ *   - Arithmetic at the CEL level: `d1 + d2`, `d1 - d2` (two durations →
+ *     duration); composes with `Timestamp` (`t + d`, `t - d`). As with
+ *     `Timestamp`, TS's `+` returns `string`, not a branded type — the
+ *     same workaround applies: re-wrap with `duration(...)` or use
+ *     accessor comparisons. See the `Timestamp` doc for details.
  *   - Accessors: `.getHours()`, `.getMinutes()`, `.getSeconds()`,
- *     `.getMilliseconds()`
+ *     `.getMilliseconds()` (CEL-only; not simulated by local eval)
  */
 export type Duration = string & {
   readonly [__durationBrand]: "Duration";

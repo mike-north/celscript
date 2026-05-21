@@ -4153,45 +4153,94 @@ function validateBrandedLiteral(
  * "2026-13-01" before the CEL runtime would.
  */
 function validateRfc3339Timestamp(s: string): string | null {
-  // Year-Month-Day with optional time-of-day, fractional seconds, and TZ.
-  // CEL accepts a `Z` or a signed `HH:MM` offset; we require one or the
-  // other (no naive datetimes) because the CEL spec demands an explicit TZ.
+  // CEL spec requires a full date-time-with-timezone — date-only and naive
+  // (no-tz) datetimes both error at runtime. We mirror that strictly so
+  // the compile-time check actually prevents the runtime error.
+  //
+  // Form: YYYY-MM-DDTHH:MM:SS(.fraction)?(Z | [+-]HH:MM)
   const re =
-    /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2}))?$/;
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/;
   const m = re.exec(s);
   if (!m) {
-    return `\`timestamp("...")\` argument is not a valid RFC 3339 timestamp: ${JSON.stringify(s)}.`;
+    return `\`timestamp("...")\` argument is not a valid RFC 3339 timestamp (expected YYYY-MM-DDTHH:MM:SS[.fraction]<Z | ±HH:MM>): ${JSON.stringify(s)}.`;
   }
-  const [, yyyy, mm, dd, hh, mi, ss, tz] = m;
-  // The regex guarantees a 4-digit year, 2-digit month, and 2-digit day
-  // are captured, and the time-of-day group is all-or-nothing.
-  if (yyyy === undefined || mm === undefined || dd === undefined) {
+  const [, yyyy, mm, dd, hh, mi, ss, tz, _sign, tzh, tzm] = m;
+  if (
+    yyyy === undefined ||
+    mm === undefined ||
+    dd === undefined ||
+    hh === undefined ||
+    mi === undefined ||
+    ss === undefined ||
+    tz === undefined
+  ) {
     return `\`timestamp("...")\` internal validation error parsing ${JSON.stringify(s)}.`;
   }
+  const year = Number(yyyy);
   const monthN = Number(mm);
   const dayN = Number(dd);
   if (monthN < 1 || monthN > 12) {
     return `\`timestamp("...")\` month out of range (1-12): ${JSON.stringify(s)}.`;
   }
-  if (dayN < 1 || dayN > 31) {
-    return `\`timestamp("...")\` day out of range (1-31): ${JSON.stringify(s)}.`;
+  // Day-of-month must be valid for the given month, including February's
+  // 28 / 29 split for leap years. Without this check, "2026-02-31" passes
+  // the static check and falls to the CEL runtime as a parse error.
+  const maxDay = daysInMonth(year, monthN);
+  if (dayN < 1 || dayN > maxDay) {
+    return `\`timestamp("...")\` day out of range (1-${String(maxDay)}) for ${yyyy}-${mm}: ${JSON.stringify(s)}.`;
   }
-  if (hh !== undefined && mi !== undefined && ss !== undefined) {
-    if (Number(hh) > 23) {
-      return `\`timestamp("...")\` hour out of range (0-23): ${JSON.stringify(s)}.`;
+  if (Number(hh) > 23) {
+    return `\`timestamp("...")\` hour out of range (0-23): ${JSON.stringify(s)}.`;
+  }
+  if (Number(mi) > 59) {
+    return `\`timestamp("...")\` minute out of range (0-59): ${JSON.stringify(s)}.`;
+  }
+  // CEL accepts leap-second 60 per the spec; we follow.
+  if (Number(ss) > 60) {
+    return `\`timestamp("...")\` second out of range (0-60): ${JSON.stringify(s)}.`;
+  }
+  // Timezone offset (when not 'Z') must have legal HH and MM components.
+  // Without this check, "+99:99" would pass the regex but fail at runtime.
+  if (tz !== "Z") {
+    const tzHour = Number(tzh);
+    const tzMin = Number(tzm);
+    if (tzHour > 23) {
+      return `\`timestamp("...")\` timezone hour out of range (0-23): ${JSON.stringify(s)}.`;
     }
-    if (Number(mi) > 59) {
-      return `\`timestamp("...")\` minute out of range (0-59): ${JSON.stringify(s)}.`;
-    }
-    // CEL accepts leap-second 60 per the spec; we follow.
-    if (Number(ss) > 60) {
-      return `\`timestamp("...")\` second out of range (0-60): ${JSON.stringify(s)}.`;
-    }
-    if (tz === undefined) {
-      return `\`timestamp("...")\` is missing a timezone (use 'Z' or '+HH:MM').`;
+    if (tzMin > 59) {
+      return `\`timestamp("...")\` timezone minute out of range (0-59): ${JSON.stringify(s)}.`;
     }
   }
   return null;
+}
+
+/**
+ * Days-in-month, including leap-year handling for February. Proleptic
+ * Gregorian: a year is a leap year iff it's divisible by 4, except
+ * century years that aren't divisible by 400.
+ */
+function daysInMonth(year: number, month: number): number {
+  switch (month) {
+    case 1:
+    case 3:
+    case 5:
+    case 7:
+    case 8:
+    case 10:
+    case 12:
+      return 31;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    case 2: {
+      const isLeap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      return isLeap ? 29 : 28;
+    }
+    default:
+      return 0;
+  }
 }
 
 /**
@@ -4255,10 +4304,31 @@ function escapeCelStringLiteral(s: string): string {
 
 /**
  * Escape a string for emission inside a CEL byte-literal (`b"..."`).
- * Same rules as the regular string escaper today — CEL bytes literals
- * accept the same C-style escapes, and the runtime treats the content
- * as raw bytes (the byte sequence the source represents in UTF-8).
+ *
+ * Bytes literals differ from string literals in one important way: byte
+ * values >= 0x7f are non-printable raw bytes and MUST be escaped as
+ * `\xHH` for portability across CEL runtimes (some parsers reject raw
+ * non-ASCII bytes inside `b"..."`). String literals treat the same
+ * codepoints as valid Unicode content and leave them in place. We
+ * share most of the logic but apply the wider escape range here.
  */
 function escapeCelBytesLiteral(s: string): string {
-  return escapeCelStringLiteral(s);
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch === 0x22) out += '\\"';       // "
+    else if (ch === 0x5c) out += "\\\\"; // \
+    else if (ch === 0x0a) out += "\\n";
+    else if (ch === 0x0d) out += "\\r";
+    else if (ch === 0x09) out += "\\t";
+    else if (ch < 0x20 || ch >= 0x7f) {
+      // Non-printable byte: escape as \xHH. Two-digit zero-padded hex.
+      // Covers DEL (0x7f) and the entire 0x80–0xFF range that previously
+      // emitted raw and broke portability.
+      out += "\\x" + ch.toString(16).padStart(2, "0");
+    } else {
+      out += s[i] ?? "";
+    }
+  }
+  return out;
 }

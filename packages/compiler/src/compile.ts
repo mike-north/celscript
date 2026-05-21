@@ -94,11 +94,22 @@ declare module "@celscript/core" {
   // (issue #6). The brand fields are type-level only; at runtime each
   // constructor is the identity function on its string argument.
   //
-  // Comparing a Timestamp / Duration / Bytes to a plain string is
-  // statically nonsensical — the brand makes the types disjoint so the
-  // existing CEL010 STATIC_TYPE_MISMATCH check fires.
+  // The brand keys are 'unique symbol's (mirroring packages/core/src/
+  // branded.ts) so they don't appear as real string-keyed properties.
+  // The resulting type is structurally assignable to 'string' — the
+  // existing 'typesAreDisjoint' check does NOT classify Timestamp and
+  // string as disjoint. Cross-brand '===' is rejected separately by
+  // 'hasBrandedTypeDisagreement' in visit.ts, which recognizes a
+  // brand-vs-non-brand or brand-vs-different-brand pair specifically.
+  //
+  // Accessor methods are declared on each type so the TypeChecker
+  // accepts 't.getFullYear()' etc. inside a zone; the compiler lowers
+  // the call to the corresponding CEL method.
+  const __celTimestampBrand: unique symbol;
+  const __celDurationBrand: unique symbol;
+  const __celBytesBrand: unique symbol;
   export type Timestamp = string & {
-    readonly __timestampBrand: "Timestamp";
+    readonly [__celTimestampBrand]: "Timestamp";
     getFullYear(): number;
     getMonth(): number;
     getDate(): number;
@@ -110,13 +121,13 @@ declare module "@celscript/core" {
     getDayOfYear(): number;
   };
   export type Duration = string & {
-    readonly __durationBrand: "Duration";
+    readonly [__celDurationBrand]: "Duration";
     getHours(): number;
     getMinutes(): number;
     getSeconds(): number;
     getMilliseconds(): number;
   };
-  export type Bytes = string & { readonly __bytesBrand: "Bytes" };
+  export type Bytes = string & { readonly [__celBytesBrand]: "Bytes" };
   export function timestamp(iso: string): Timestamp;
   export function duration(d: string): Duration;
   export function bytes(b: string): Bytes;

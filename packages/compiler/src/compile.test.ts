@@ -3608,9 +3608,13 @@ describe("compile — branded types (#6)", () => {
     });
 
     it("CEL010: comparing a Timestamp to a plain string is statically rejected", () => {
-      // The brand makes `Timestamp` and `string` disjoint at the type
-      // level. The existing CEL010 STATIC_TYPE_MISMATCH check fires on
-      // `===` between operands that share no values.
+      // The brand intersection `string & { brand }` is structurally
+      // assignable to `string`, so the existing `typesAreDisjoint` check
+      // does NOT classify Timestamp and string as disjoint. The
+      // diagnostic fires via the brand-specific `hasBrandedTypeDisagreement`
+      // check (added in this PR alongside the constructor recognizer),
+      // which spots a brand-vs-non-brand pair regardless of structural
+      // assignability.
       const r = compileTypedExpr(
         `{ a: Timestamp; s: string }`,
         `ctx.a === ctx.s`,
@@ -3652,6 +3656,80 @@ describe("compile — branded types (#6)", () => {
           `(ctx.a + ctx.b).length >= ctx.min`,
         ),
       ).toBe(`size((a + b)) >= min`);
+    });
+
+    // ---- Subtraction arithmetic (PR #17 review #10) ----
+    //
+    // The spec documents three `-` cases the original test set missed:
+    // Timestamp - Timestamp → Duration, Timestamp - Duration → Timestamp,
+    // and Duration - Duration → Duration. Each lowers as a plain `-`
+    // pass-through; the CEL evaluator handles the value semantics.
+    //
+    // As with `+`, TS widens the result to `string` regardless of the
+    // CEL-side value type — so we use ordering operators (which DON'T
+    // trigger the brand-disagreement check) to anchor the assertion.
+
+    it("Timestamp - Timestamp arithmetic passes through as -", () => {
+      // CEL: timestamp - timestamp → duration
+      expect(
+        celOfTyped(
+          `{ t1: Timestamp; t2: Timestamp }`,
+          `(ctx.t1 - ctx.t2) > duration("60s")`,
+        ),
+      ).toBe(`(t1 - t2) > duration("60s")`);
+    });
+
+    it("Timestamp - Duration arithmetic passes through as -", () => {
+      // CEL: timestamp - duration → timestamp
+      expect(
+        celOfTyped(
+          `{ t: Timestamp; d: Duration }`,
+          `(ctx.t - ctx.d) > timestamp("2026-01-01T00:00:00Z")`,
+        ),
+      ).toBe(`(t - d) > timestamp("2026-01-01T00:00:00Z")`);
+    });
+
+    it("Duration - Duration arithmetic passes through as -", () => {
+      // CEL: duration - duration → duration
+      expect(
+        celOfTyped(
+          `{ d1: Duration; d2: Duration }`,
+          `(ctx.d1 - ctx.d2) > duration("0s")`,
+        ),
+      ).toBe(`(d1 - d2) > duration("0s")`);
+    });
+
+    // ---- Arithmetic result widening on === (PR #17 review #10) ----
+    //
+    // TS widens `t + d` to plain `string` (no operator overloads for the
+    // brand intersection). A downstream `===` against a `Timestamp` must
+    // therefore reject via the brand-disagreement rule. This test pins
+    // the behavior so it can't silently change — and documents the
+    // known limitation called out in spec/10-subset.md § Time and bytes.
+
+    it("CEL010: `(t + d) === otherTimestamp` is rejected (brand widens through `+`)", () => {
+      const r = compileTypedExpr(
+        `{ t: Timestamp; d: Duration; other: Timestamp }`,
+        `(ctx.t + ctx.d) === ctx.other`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH,
+        ),
+      ).toBe(true);
+    });
+
+    it("workaround: re-wrap with `timestamp(...)` makes the comparison compile", () => {
+      // The author's escape hatch for the brand-widening issue: pass
+      // the arithmetic result back through the constructor to re-acquire
+      // the brand. (No literal validation when the argument isn't a
+      // string literal — the runtime still checks.)
+      expect(
+        celOfTyped(
+          `{ t: Timestamp; d: Duration; other: Timestamp }`,
+          `timestamp(ctx.t + ctx.d) === ctx.other`,
+        ),
+      ).toBe(`timestamp(t + d) == other`);
     });
   });
 

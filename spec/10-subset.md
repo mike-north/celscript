@@ -302,14 +302,18 @@ export default expr<Context>((ctx) =>
 
 **Operators.** Comparison, arithmetic, and equality between two branded values of the same type are supported and pass through to CEL identically. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` MUST emit `STATIC_TYPE_MISMATCH` (`CEL010`) — even though the brand is structurally a `string`, the runtime representations diverge.
 
-| Operation | Result type |
-|---|---|
-| `t1 < t2`, `<=`, `>`, `>=`, `===`, `!==` (both `Timestamp`) | `boolean` |
-| `t + d`, `t - d` (`Timestamp` + `Duration`) | `Timestamp` |
-| `t1 - t2` (two `Timestamp`s) | `Duration` |
-| `d1 + d2`, `d1 - d2` (two `Duration`s) | `Duration` |
-| `bytes1 + bytes2` (two `Bytes`) | `Bytes` (TS widens to `string`; not preserved through `+`) |
-| `bytes1.length` | `number` (lowers to `size(bytes1)`) |
+The "Result type" column below describes the **CEL** value semantics. TypeScript's `+` and `-` operators on string-extended types always return `string`, so the brand is NOT preserved through arithmetic in the TS type system. The CEL evaluator still treats the result correctly (a `timestamp + duration` evaluates to a CEL timestamp), but TS's local view of the result is widened to `string`.
+
+| Operation | CEL result | TS type of the resulting binding |
+|---|---|---|
+| `t1 < t2`, `<=`, `>`, `>=`, `===`, `!==` (both `Timestamp`) | `boolean` | `boolean` |
+| `t + d`, `t - d` (`Timestamp` + `Duration`) | timestamp | `string` (brand widened) |
+| `t1 - t2` (two `Timestamp`s) | duration | `string` (brand widened) |
+| `d1 + d2`, `d1 - d2` (two `Duration`s) | duration | `string` (brand widened) |
+| `bytes1 + bytes2` (two `Bytes`) | bytes | `string` (brand widened) |
+| `bytes1.length` | int | `number` (lowers to `size(bytes1)`) |
+
+**Consequence for `===` against arithmetic results.** A binding like `const future = t + d;` has TS type `string` even though the CEL value is a timestamp. A downstream `future === otherTimestamp` MUST then emit `STATIC_TYPE_MISMATCH` via the brand-disagreement rule — the LHS is `string`, the RHS is `Timestamp`. Authors who need the comparison can re-wrap with the constructor (`timestamp(future) === otherTimestamp`), use a type assertion (`(future as Timestamp) === otherTimestamp`), or compare via accessors (`future.getFullYear() === otherTimestamp.getFullYear()`). This is documented as a known limitation; preserving brands through `+` would require operator overloads TS doesn't support.
 
 **Accessors.** The branded types expose CEL's built-in accessor methods. Each accessor takes zero arguments and lowers identically.
 

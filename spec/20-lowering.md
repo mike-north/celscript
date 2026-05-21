@@ -406,12 +406,16 @@ The check fires for `===` / `!==` only. Branded types are structurally `string &
 
 #### Arithmetic
 
-| TS | CEL | Result type |
-|---|---|---|
-| `<Timestamp> + <Duration>`, `<Timestamp> - <Duration>` | `<t> + <d>`, `<t> - <d>` | `Timestamp` (TS preserves through intersection) |
-| `<Timestamp1> - <Timestamp2>` | `<t1> - <t2>` | `Duration` (per CEL spec) |
-| `<Duration> + <Duration>`, `<Duration> - <Duration>` | `<d1> + <d2>`, `<d1> - <d2>` | `Duration` |
-| `<Bytes> + <Bytes>` (concat) | `<b1> + <b2>` | TS widens to `string` (brand not preserved through `+`); use `.length` or store the result into a `Bytes`-typed variable for further branded operations |
+TypeScript's `+` and `-` operators on string-extended types always return `string` — the brand intersection is **not** preserved through arithmetic. The CEL evaluator still treats the lowered expression with the correct value semantics (`timestamp + duration` evaluates as a CEL timestamp), but the TS view of the resulting binding is widened to plain `string`. The "TS type" column documents what TS infers; the "CEL value" column documents what CEL computes.
+
+| TS | CEL | CEL value | TS type of the resulting binding |
+|---|---|---|---|
+| `<Timestamp> + <Duration>`, `<Timestamp> - <Duration>` | `<t> + <d>`, `<t> - <d>` | timestamp | `string` |
+| `<Timestamp1> - <Timestamp2>` | `<t1> - <t2>` | duration | `string` |
+| `<Duration> + <Duration>`, `<Duration> - <Duration>` | `<d1> + <d2>`, `<d1> - <d2>` | duration | `string` |
+| `<Bytes> + <Bytes>` (concat) | `<b1> + <b2>` | bytes | `string` |
+
+**Implication for `===` against arithmetic results.** `(t + d) === otherTimestamp` MUST emit `STATIC_TYPE_MISMATCH` via the brand-disagreement rule — the LHS has TS type `string` while the RHS is `Timestamp`. This is consistent with the rest of the brand-vs-non-brand defense; widening would defeat the purpose. Authors who need the comparison can re-wrap with the constructor (`timestamp(t + d)`), use a type assertion, or compare via accessors. See [`10-subset.md § Time and bytes`](./10-subset.md#time-and-bytes) for the worked-out workarounds.
 
 #### Accessor methods
 
