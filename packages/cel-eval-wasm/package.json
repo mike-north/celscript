@@ -1,0 +1,40 @@
+{
+  "name": "@celscript/cel-eval-wasm",
+  "version": "0.0.0",
+  "description": "cel-go evaluator wrapped in a Web Worker for use in browsers — companion to celscript",
+  "license": "MIT",
+  "author": "Mike North <michael.l.north@gmail.com>",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./assets/wasm_exec.js": "./dist/wasm_exec.js",
+    "./assets/cel-eval.wasm": "./dist/cel-eval.wasm"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "pnpm build:wasm && pnpm build:ts",
+    "build:wasm": "make -C ../../tools/cel-eval-go wasm",
+    "build:ts": "tsup",
+    "dev": "tsup --watch src",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "clean": "rimraf dist .turbo *.tsbuildinfo",
+    "postinstall": "node scripts/check-wasm.mjs"
+  }
+}
