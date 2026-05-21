@@ -10,9 +10,11 @@ import {
 } from "react";
 import { compile, type Diagnostic } from "@mike-north/celscript-compiler";
 import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
+import { sampleAst } from "@mike-north/celscript-chip-ast";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
+import { FormulaBar } from "./formula-bar";
 import { TemplatePicker } from "./template-picker";
 import { ThemePicker } from "./theme-picker";
 import { StatusBar } from "./status-bar";
@@ -31,6 +33,14 @@ import {
 } from "../lib/synthesize";
 import { generateInScopeLib } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
+
+/**
+ * Which authoring view is active in the body pane.
+ * - `"code"` — Monaco editor (existing behavior).
+ * - `"chips"` — Read-only chip view rendering `sampleAst` from
+ *   `@celscript/chip-ast`. Live wiring to the actual body text comes in PR 4.
+ */
+type ChipView = "code" | "chips";
 
 interface PlaygroundProps {
   initialContext: string;
@@ -70,6 +80,7 @@ export function Playground({
   const [context, setContext] = useState(initialContext);
   const [body, setBody] = useState(initialBody);
   const [mode, setMode] = useState<ZoneMode>(initialMode);
+  const [view, setView] = useState<ChipView>("code");
   const [debouncedContext, setDebouncedContext] = useState(initialContext);
   const [debouncedBody, setDebouncedBody] = useState(initialBody);
   const [debouncedMode, setDebouncedMode] = useState<ZoneMode>(initialMode);
@@ -257,6 +268,7 @@ export function Playground({
       >
         <TemplatePicker onLoad={handleLoadTemplate} />
         <ModeToggle value={mode} onChange={handleModeToggle} />
+        <CodeChipsToggle value={view} onChange={setView} />
         <ThemePicker value={themeKey} onChange={setThemeKey} />
       </div>
 
@@ -285,28 +297,47 @@ export function Playground({
       )}
 
       <Panel
-        title={mode === "expression" ? "Body — expression" : "Body — function block"}
+        title={
+          view === "chips"
+            ? "Body — chip view (sample AST)"
+            : mode === "expression"
+              ? "Body — expression"
+              : "Body — function block"
+        }
         subtitle={
-          mode === "expression"
-            ? "Single expression. No `return`, no `const`, no statements."
-            : "Statements ending in `return …;`. `const` declarations are supported."
+          view === "chips"
+            ? "Read-only chip render of sampleAst from @celscript/chip-ast. Live wiring ships in PR 4."
+            : mode === "expression"
+              ? "Single expression. No `return`, no `const`, no statements."
+              : "Statements ending in `return …;`. `const` declarations are supported."
         }
         autoHeight
         transitionHeight={false}
       >
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          <Editor
-            value={body}
-            onChange={setBody}
-            diagnostics={bodyDiagnostics}
-            theme={monacoTheme}
-            modelPath="file:///playground-body.ts"
-            extraLibs={[
-              { path: inScopeLib.path, content: inScopeLib.text },
-            ]}
-          />
-          <StatusBar diagnostics={[...bodyDiagnostics, ...contextDiagnostics]} />
-        </div>
+        {view === "chips" ? (
+          <div style={{ padding: "12px" }}>
+            <FormulaBar
+              ast={sampleAst}
+              label='user.role === "admin" (sample)'
+            />
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <Editor
+              value={body}
+              onChange={setBody}
+              diagnostics={bodyDiagnostics}
+              theme={monacoTheme}
+              modelPath="file:///playground-body.ts"
+              extraLibs={[
+                { path: inScopeLib.path, content: inScopeLib.text },
+              ]}
+            />
+            <StatusBar
+              diagnostics={[...bodyDiagnostics, ...contextDiagnostics]}
+            />
+          </div>
+        )}
       </Panel>
 
       <Panel title="Compiled CEL (read-only)" autoHeight blocked={isBlocked}>
@@ -356,6 +387,60 @@ function extractTrailingReturn(body: string): string | null {
   // recoverable expression (caller falls back to "true").
   return captured == null || captured === "" ? null : captured;
 }
+
+// ---------------------------------------------------------------------------
+// Code / Chips toggle
+// ---------------------------------------------------------------------------
+
+interface CodeChipsToggleProps {
+  value: ChipView;
+  onChange: (next: ChipView) => void;
+}
+
+/**
+ * Toggle between the Monaco code editor and the read-only chip view.
+ * Positioned adjacent to `ModeToggle` in the toolbar for visual consistency.
+ */
+function CodeChipsToggle({
+  value,
+  onChange,
+}: CodeChipsToggleProps): React.JSX.Element {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Body view"
+      data-testid="code-chips-toggle"
+      style={{
+        display: "inline-flex",
+        border: "1px solid var(--btn-border)",
+        borderRadius: 6,
+        overflow: "hidden",
+        fontSize: 12,
+      }}
+    >
+      <ModeOption
+        active={value === "code"}
+        onClick={() => {
+          onChange("code");
+        }}
+        label="Code"
+        title="Monaco code editor — write TypeScript directly."
+      />
+      <ModeOption
+        active={value === "chips"}
+        onClick={() => {
+          onChange("chips");
+        }}
+        label="Chips"
+        title="Chip view — read-only chip-based rendering of the expression."
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Mode toggle (existing)
+// ---------------------------------------------------------------------------
 
 interface ModeToggleProps {
   value: ZoneMode;

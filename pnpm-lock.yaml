@@ -53,6 +53,9 @@ importers:
       '@mike-north/celscript-analyzer':
         specifier: workspace:*
         version: link:../../packages/analyzer
+      '@mike-north/celscript-chip-ast':
+        specifier: workspace:*
+        version: link:../../packages/chip-ast
       '@mike-north/celscript-compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
