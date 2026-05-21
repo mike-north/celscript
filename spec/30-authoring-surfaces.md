@@ -166,6 +166,7 @@ The implementation MUST satisfy these rules for type-aware features:
 | Type-aware feature | When type info is present | When type info is absent |
 |---|---|---|
 | `.includes()` string-vs-array dispatch | Route to `.contains()` for string receivers, `in` for array. | Emit `in` (the syntactic default — safe for arrays, fails at runtime for strings). |
+| `in` over typed arrays | Emit `CEL009 IN_OVER_ARRAY`; JS `in` checks array index properties, while CEL `in` checks list values. | No diagnostic; emit the plain `in` lowering. |
 | `===` / `!==` between statically disjoint types | Emit `CEL010 STATIC_TYPE_MISMATCH`. | No diagnostic; emit the plain `==` / `!=` lowering. |
 | `has()` lift for `'k' in obj` | Lift when `obj` has `k` as a statically declared property. | No lift; emit `"k" in obj`. |
 | Template literal cast pruning | Drop `string(…)` around already-string operands. | Keep the cast. |

@@ -753,6 +753,16 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (typeHasKnownListSemantics(ctx.checker, node.right)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.IN_OVER_ARRAY,
+            "JS `in` over an array checks index properties (`\"0\" in arr`), but CEL's `in` checks value membership. Use `.includes()` for array membership.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       // Tier 2 lift: `"field" in obj` where the type checker knows `obj` has
       // `field` as a declared (non-index-signature) property → CEL
       // `has(obj.field)`. `has()` is CEL's idiomatic field-presence check
@@ -850,6 +860,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // CEL strings extension. Reject literal negative indices (the property
     // CEL can't carry) and rewrite the rest.
     if (method === "slice") {
+      if (!typeHasStringMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            "`.slice()` is only supported on string receivers. Array slicing has no portable CEL primitive; use a CEL-supported predicate or map/filter shape instead.",
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       for (const arg of node.arguments) {
         if (
           ts.isPrefixUnaryExpression(arg) &&
@@ -963,6 +983,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // `arr.concat(other, ...)` → `arr + other + ...`. CEL's `+` operator
     // concatenates lists and strings with matching JS semantics.
     if (method === "concat") {
+      if (!typeHasStringOrListMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            "`.concat()` is only supported on string or array receivers. Other receiver types may have custom JavaScript methods that CEL cannot model.",
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       if (node.arguments.length === 0) {
         ctx.diagnostics.push(
           diag(
@@ -1017,6 +1047,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           locOf(node),
         );
       }
+      if (!typeHasListMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            "`.includes()` is only supported on string or array receivers. Use `key in obj` or `Object.keys(obj).includes(key)` for object key membership.",
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose(emit(val, ctx), " in ", emit(target, ctx)),
         locOf(node),
@@ -1025,6 +1065,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 
     const macro = (ARRAY_MACRO_MAP as Record<string, string | undefined>)[method];
     if (macro !== undefined) {
+      if (!objectKeysTarget && !typeHasListMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            `\`.${method}()\` is only supported on array receivers. Use \`Object.keys(obj).${method}(...)\` for map-key iteration.`,
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const [callback] = node.arguments;
       if (!callback || !ts.isArrowFunction(callback)) {
         ctx.diagnostics.push(
@@ -1033,6 +1083,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
             `\`.${method}()\` requires an arrow-function callback.`,
             node
           )
+        );
+        return EMPTY_FRAGMENT;
+      }
+      if (callback.parameters.length !== 1) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` callback must bind exactly one identifier parameter. CEL macros do not expose JavaScript's index or array callback parameters.`,
+            callback,
+          ),
         );
         return EMPTY_FRAGMENT;
       }
@@ -2910,6 +2970,110 @@ function isAssignableToString(t: ts.Type): boolean {
   if (t.flags & ts.TypeFlags.StringLike) return true;
   if (t.isUnion()) return t.types.every(isAssignableToString);
   return false;
+}
+
+function isOpaqueType(t: ts.Type): boolean {
+  return (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0;
+}
+
+/**
+ * Guard JS method lowerings whose names overlap across strings, lists, and
+ * user objects. Opaque receivers preserve the untyped/browser fallback, but
+ * known non-equivalent receivers are rejected before emitting CEL.
+ */
+function typeHasStringMethodSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasStringMethodSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasStringMethodSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasStringMethodSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasStringMethodSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasStringMethodSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
+}
+
+function typeHasListMethodSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasListMethodSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownListSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownListSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownListSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasKnownListSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasKnownListSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownListSemanticsType(checker, constraint, seen);
+  }
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
+  return isArrayLikeReceiverType(checker, t);
+}
+
+function typeHasListMethodSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasListMethodSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasListMethodSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasListMethodSemanticsType(checker, constraint, seen);
+  }
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
+  return isArrayLikeReceiverType(checker, t);
+}
+
+function typeHasStringOrListMethodSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  return (
+    typeHasStringMethodSemanticsType(checker, t, new Set()) ||
+    typeHasListMethodSemanticsType(checker, t, new Set())
+  );
+}
+
+function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
+  return checker.isArrayType(t) || checker.isTupleType(t) || checker.isArrayLikeType(t);
 }
 
 /**

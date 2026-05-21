@@ -233,6 +233,22 @@ describe("compile — array macros", () => {
   it("compiles .map to map()", () => {
     expect(celOf("ctx.nums.map(n => n * 2)")).toBe("nums.map(n, n * 2)");
   });
+  it("rejects array macros on typed string and object receivers", () => {
+    for (const r of [
+      compileTyped("{ name: string }", "ctx.name.map((c) => c)"),
+      compileTyped("{ user: { active: boolean } }", "ctx.user.some((u) => u.active)"),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects macro callbacks that bind more than one parameter", () => {
+    const r = compileTyped("{ items: string[] }", "ctx.items.some((item, index) => item === index)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
 });
 
 describe("compile — builtins", () => {
@@ -374,6 +390,13 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
     // Variable args pass through unchanged in shape
     expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
+  });
+  it("rejects .slice() on a typed array receiver", () => {
+    const r = compileTyped("{ items: string[] }", "ctx.items.slice(1)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("rejects `.slice(-n)` with a redirect to `substring(size(s) - n)`", () => {
     const r = compileExpr("ctx.s.slice(-1)");
@@ -789,12 +812,12 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
       'role.contains("dm")'
     );
   });
-  it("falls back to the array form for a mixed string|array union", () => {
-    // Mixed union: the disambiguator can't pick one CEL primitive; we keep
-    // the array-membership default. Authors who hit this should narrow.
-    expect(
-      celOfTyped("{ x: string | string[] }", 'ctx.x.includes("foo")')
-    ).toBe('"foo" in x');
+  it("rejects a mixed string|array union because no single CEL primitive is equivalent", () => {
+    const r = compileTyped("{ x: string | string[] }", 'ctx.x.includes("foo")');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("string .includes() composes with .toLowerCase()", () => {
     expect(
@@ -842,6 +865,18 @@ describe("compile — has() lift for `k in obj` (Tier 2 batch J)", () => {
     expect(
       celOfTyped("{ user: { role: string; age: number } }", '"role" in ctx.user')
     ).toBe("has(user.role)");
+  });
+  it("rejects `in` over a typed array variable", () => {
+    const r = compileTyped("{ key: string; roles: string[] }", "ctx.key in ctx.roles");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects .includes() on typed non-string, non-list receivers", () => {
+    const r = compileTyped("{ user: { role: string } }", 'ctx.user.includes("role")');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("lifts when the field is optional too — that's exactly what has() is for", () => {
     expect(
