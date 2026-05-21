@@ -70,11 +70,12 @@ maybeDescribe("CelEvaluator", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Node worker_threads shim. Implements the WorkerLike interface by
-// instantiating CelRuntime in the test process and routing messages directly.
-// This skips the actual worker_threads boundary because the WASM module is
-// not lightweight to load multiple times in CI — the shim verifies the
-// protocol contract without the cost of extra processes.
+// In-process WorkerLike mock. Implements the WorkerLike interface by
+// instantiating CelRuntime synchronously in the test process and queuing
+// responses through microtasks — the message-passing protocol is exercised
+// without crossing a real worker_threads boundary (which would cost an
+// extra process and a second WASM load per test). The naming refers to the
+// behavior contract this mock fulfills, not the underlying mechanism.
 // ---------------------------------------------------------------------------
 
 function createNodeShimWorker(): WorkerLike {

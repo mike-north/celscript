@@ -13,8 +13,11 @@
 //
 // Consumers in module-worker contexts (e.g. Vite's default) should explicitly
 // spawn the classic build via `new Worker(workerUrl)`. The package's
-// `./worker` export points at the ESM build for type-extraction, but the
-// runtime entry should be the CJS bundle.
+// `./worker` export points at the tsup-emitted ESM bundle
+// (`./dist/worker.js`) — that's what `defaultCreateWorker()` loads. The
+// emitted ESM build is what runs as the worker; the CJS sibling exists
+// only for downstream tooling that prefers `require()` resolution and is
+// not the worker entry point.
 //
 // # Test path
 //

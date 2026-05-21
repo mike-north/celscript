@@ -189,6 +189,29 @@ func TestEvalMap(t *testing.T) {
 	}
 }
 
+// Regression: map keys of non-string/int/uint/bool type previously
+// returned an error from refValToString. The README claims keys are
+// coerced to strings, so double-typed keys (and the rare `null` key)
+// must round-trip without failing the whole eval.
+func TestEvalMapWithDoubleKeys(t *testing.T) {
+	id := mustCompile(t, `{1.5: "a", 2.0: "b"}`)
+	defer release(id)
+	env := runEval(t, id, "{}")
+	if env.Error != nil {
+		t.Fatalf("eval errored: %s", env.Error.Message)
+	}
+	var m map[string]string
+	if err := json.Unmarshal(env.Value, &m); err != nil {
+		t.Fatalf("expected map, got %s: %v", string(env.Value), err)
+	}
+	if m["1.5"] != "a" {
+		t.Fatalf("expected key \"1.5\" → \"a\"; got %v", m)
+	}
+	if m["2"] != "b" {
+		t.Fatalf("expected key \"2\" → \"b\"; got %v", m)
+	}
+}
+
 func TestEvalContextVariable(t *testing.T) {
 	id := mustCompile(t, `name == "alice"`)
 	defer release(id)

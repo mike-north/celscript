@@ -89,17 +89,29 @@ returning them. Type mapping:
 
 ### Error shape
 
-Both compile errors and runtime errors return a tagged failure object:
+The error payload is the same for both APIs, but the surrounding result
+type differs because `compile` and `evaluate` have different success
+shapes:
 
 ```ts
-{
-  ok: false,
-  error: {
-    message: string,
-    celOffset?: number,  // 0-based character offset into the CEL source
-    celEnd?: number,
-  }
+// shared
+interface EvalError {
+  message: string;
+  celOffset?: number;  // 0-based character offset into the CEL source
+  celEnd?: number;
 }
+
+// CompileResult — discriminated by presence of `programId` vs `error`,
+// NOT by an `ok` boolean.
+type CompileResult =
+  | { programId: ProgramId }
+  | { error: EvalError };
+
+// EvalResult — discriminated by the `ok` boolean for ergonomic narrowing
+// at call sites that take both the value and the error path.
+type EvalResult =
+  | { ok: true; value: unknown }
+  | { ok: false; error: EvalError };
 ```
 
 `celOffset` is populated for compile errors and for runtime errors that

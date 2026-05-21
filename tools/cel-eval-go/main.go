@@ -40,6 +40,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -472,6 +473,11 @@ func refValToNative(v ref.Val) (any, error) {
 	return fmt.Sprintf("%v", v.Value()), nil
 }
 
+// CEL maps allow more key types than JSON objects (strings, ints, uints,
+// bools — and `double` per the spec). To match the README's "keys coerced
+// to strings" claim, this stringifies any scalar key. A panic-safe
+// fallback handles ref.Val implementations we don't enumerate explicitly,
+// so an exotic key type never bubbles up as a result-conversion error.
 func refValToString(v ref.Val) (string, error) {
 	switch val := v.(type) {
 	case types.String:
@@ -482,8 +488,17 @@ func refValToString(v ref.Val) (string, error) {
 		return fmt.Sprintf("%d", uint64(val)), nil
 	case types.Bool:
 		return fmt.Sprintf("%t", bool(val)), nil
+	case types.Double:
+		// CEL doubles round-trip with `strconv.FormatFloat` in 'g' form to
+		// preserve both integral (`1` → `"1"`) and fractional (`1.5` → `"1.5"`)
+		// values without trailing zeros.
+		return strconv.FormatFloat(float64(val), 'g', -1, 64), nil
+	case types.Null:
+		return "null", nil
 	}
-	return "", fmt.Errorf("unsupported map key type %T", v)
+	// Anything else (Bytes, Timestamp, Duration as a key — rare) falls
+	// back to the value's native stringification.
+	return fmt.Sprintf("%v", v.Value()), nil
 }
 
 func main() {

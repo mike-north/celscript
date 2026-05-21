@@ -22,7 +22,11 @@ $(WASM_OUT): main.go go.mod go.sum
 	@mkdir -p $(DIST_DIR)
 	GOOS=js GOARCH=wasm go build -ldflags="-s -w" -trimpath -o $(WASM_OUT) ./
 
-$(WASM_EXEC_OUT): $(WASM_EXEC_SRC)
+# Drop $(WASM_EXEC_SRC) from the prerequisite list — if it's missing, Make
+# errors with a generic "No rule to make target" before the recipe (and
+# its friendly Go 1.24+ hint) ever runs. The explicit `-f` check below
+# produces the actionable message.
+$(WASM_EXEC_OUT):
 	@mkdir -p $(DIST_DIR)
 	@if [ ! -f "$(WASM_EXEC_SRC)" ]; then \
 		echo "error: wasm_exec.js not found at $(WASM_EXEC_SRC)"; \
