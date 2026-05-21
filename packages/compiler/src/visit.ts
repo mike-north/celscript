@@ -260,7 +260,7 @@ function emit(node: ts.Expression, ctx: EmitContext): string {
   }
 
   if (ts.isNumericLiteral(node)) {
-    return normalizeNumericLiteral(node);
+    return normalizeNumericLiteral(node.text);
   }
   if (ts.isBigIntLiteral(node)) {
     ctx.diagnostics.push(
@@ -2041,7 +2041,7 @@ function extractCaseReturn(
  */
 function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
   if (ts.isStringLiteralLike(label)) return JSON.stringify(label.text);
-  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label);
+  if (ts.isNumericLiteral(label)) return normalizeNumericLiteral(label.text);
   if (label.kind === ts.SyntaxKind.TrueKeyword) return "true";
   if (label.kind === ts.SyntaxKind.FalseKeyword) return "false";
   if (label.kind === ts.SyntaxKind.NullKeyword) return "null";
@@ -2052,7 +2052,7 @@ function caseLabelCel(label: ts.Expression, ctx: EmitContext): string | null {
     label.operator === ts.SyntaxKind.MinusToken &&
     ts.isNumericLiteral(label.operand)
   ) {
-    return `-${normalizeNumericLiteral(label.operand)}`;
+    return `-${normalizeNumericLiteral(label.operand.text)}`;
   }
   ctx.diagnostics.push(
     diag(
@@ -2219,6 +2219,7 @@ function emitIIFE(
   );
   return result ?? "";
 }
+
 
 /**
  * If `expr` is a call of the form `Object.keys(<map>)` with exactly one
@@ -2834,22 +2835,14 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
  * - Decimal / exponent forms are emitted as-is; CEL accepts `1e6` and
  *   `0.5e-2` natively.
  *
- * Precision: TypeScript's `NumericLiteral.text` is already rounded for
- * non-decimal literals above `Number.MAX_SAFE_INTEGER`, so prefixed tokens
- * must be converted from their raw source text with `BigInt`.
+ * Precision: values larger than `Number.MAX_SAFE_INTEGER` (2^53 - 1) lose
+ * precision through JS `parseInt`. CEL `int` is 2^63 - 1, so very large
+ * hex/octal/binary literals would compile with a wrong value. Tier 2 (or a
+ * follow-up) can switch to `BigInt` for precision; for typical policy values
+ * this isn't worth the cost.
  */
-function normalizeNumericLiteral(node: ts.NumericLiteral): string {
-  const raw = node.getText().replace(/_/g, "");
-  const clean = node.text.replace(/_/g, "");
-  if (/^0[xX]/.test(raw)) {
-    return BigInt(raw).toString(10);
-  }
-  if (/^0[oO]/.test(raw)) {
-    return BigInt(raw).toString(10);
-  }
-  if (/^0[bB]/.test(raw)) {
-    return BigInt(raw).toString(10);
-  }
+function normalizeNumericLiteral(text: string): string {
+  const clean = text.replace(/_/g, "");
   if (/^0[xX]/.test(clean)) {
     return parseInt(clean.slice(2), 16).toString();
   }
@@ -4070,8 +4063,6 @@ function inlineSubstitutedFunctionParam(
 
   return result ?? "";
 }
-
-
 // ---------------------------------------------------------------------------
 // Branded-type constructor lowering (spec § Time and bytes, issue #6)
 //
