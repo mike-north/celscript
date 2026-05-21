@@ -284,6 +284,38 @@ describe("compile — .length", () => {
   it("rewrites string .length to size()", () => {
     expect(celOf("ctx.name.length")).toBe("size(name)");
   });
+  it("rewrites typed array and string .length to size()", () => {
+    expect(celOfTyped("{ items: string[] }", "ctx.items.length")).toBe("size(items)");
+    expect(celOfTyped("{ name: string }", "ctx.name.length")).toBe("size(name)");
+  });
+  it("rewrites readonly arrays, tuples, and string/list unions to size()", () => {
+    expect(celOfTyped("{ items: readonly string[] }", "ctx.items.length")).toBe("size(items)");
+    expect(celOfTyped("{ pair: readonly [string, string] }", "ctx.pair.length")).toBe(
+      "size(pair)"
+    );
+    expect(celOfTyped("{ value: string | string[] }", "ctx.value.length")).toBe("size(value)");
+  });
+  it("rewrites branded string and list .length to size()", () => {
+    expect(celOfTyped('{ id: string & { __brand: "id" } }', "ctx.id.length")).toBe("size(id)");
+    expect(celOfTyped('{ roles: string[] & { __brand: "roles" } }', "ctx.roles.length")).toBe(
+      "size(roles)"
+    );
+  });
+  it("rewrites generic constrained string and list .length to size()", () => {
+    const stringResult = compile(
+      `import { expr } from "@celscript/core";\n` +
+        `export default expr(<T extends string>(ctx: { value: T }) => ctx.value.length);`
+    );
+    const listResult = compile(
+      `import { expr } from "@celscript/core";\n` +
+        `export default expr(<T extends readonly string[]>(ctx: { value: T }) => ctx.value.length);`
+    );
+    expect(stringResult.zones[0]?.cel).toBe("size(value)");
+    expect(listResult.zones[0]?.cel).toBe("size(value)");
+  });
+  it("keeps .length as property access on typed non-array objects", () => {
+    expect(celOfTyped("{ box: { length: number } }", "ctx.box.length")).toBe("box.length");
+  });
   it("composes inside a comparison", () => {
     expect(celOf("ctx.items.length > 0")).toBe("size(items) > 0");
   });
