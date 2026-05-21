@@ -7,5 +7,5 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   target: "es2022",
-  external: ["eslint", "typescript", "@celscript/compiler", "@typescript-eslint/utils"],
+  external: ["eslint", "typescript", "@mike-north/celscript-compiler", "@typescript-eslint/utils"],
 });

@@ -5,7 +5,7 @@ Treat `spec/` as the normative source for celscript behavior. User-facing docs i
 When reviewing code changes, check validation placement first:
 
 - Prefer authoring-time or compile-time validation whenever a CEL runtime failure can be predicted from TypeScript source, type information, or emitted CEL.
-- Keep `@celscript/compiler` as the validation kernel for celscript accept/reject decisions. ESLint rules, the TypeScript server plugin, and formula-bar/demo adapters should deliver compiler diagnostics rather than reimplementing subset semantics.
+- Keep `@mike-north/celscript-compiler` as the validation kernel for celscript accept/reject decisions. ESLint rules, the TypeScript server plugin, and formula-bar/demo adapters should deliver compiler diagnostics rather than reimplementing subset semantics.
 - Use ordinary TypeScript diagnostics for ordinary TypeScript problems, compiler diagnostics for celscript subset/equivalence problems, CEL target validation for emitted-CEL parse/type/environment problems, and runtime only for data-dependent failures that cannot be known statically.
 - Do not silently widen the supported TypeScript subset. If JavaScript and CEL value equivalence cannot be preserved, require a diagnostic and point authors toward the closest surviving form when one exists.
 

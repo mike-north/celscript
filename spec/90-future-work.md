@@ -38,14 +38,14 @@ Authors should be able to define small named helpers in a celscript zone (or in 
 
 ```ts
 // in policy-helpers.ts
-import { celFn } from "@celscript/core";
+import { celFn } from "@mike-north/celscript-core";
 
 export const isAdminOrEditor = celFn(
   (user: { role: string }) => user.role === "admin" || user.role === "editor"
 );
 
 // in policy.ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 import { isAdminOrEditor } from "./policy-helpers";
 
 export default expr<Context>((ctx) =>
@@ -111,7 +111,7 @@ A small set of recursive helpers can be transformed into CEL iteration (`.exists
 ### Use cases
 
 ```ts
-import { celFn } from "@celscript/core";
+import { celFn } from "@mike-north/celscript-core";
 
 // A flatten-and-find helper expressed recursively
 export const anyNodeMatching = celFn(
@@ -198,7 +198,7 @@ Real-world policy code is time-aware. Today celscript has no story for CEL's `ti
 
 ### Sketch
 
-Add three branded types to `@celscript/core`:
+Add three branded types to `@mike-north/celscript-core`:
 
 ```ts
 declare const __timestampBrand: unique symbol;
@@ -217,7 +217,7 @@ export function bytes(b: string): Bytes;
 A snippet uses them as:
 
 ```ts
-import { expr, timestamp, duration } from "@celscript/core";
+import { expr, timestamp, duration } from "@mike-north/celscript-core";
 
 export type Context = { event: { at: Timestamp } };
 
@@ -234,7 +234,7 @@ export default expr<Context>((ctx) =>
 - New section in [`10-subset.md`](./10-subset.md): branded-type literals as accepted forms.
 - New entries in [`20-lowering.md`](./20-lowering.md): the three constructors map to their CEL casts.
 - New supported operations: timestamp/duration arithmetic, `getFullYear`/etc.-style accessors that CEL exposes on timestamps.
-- The Context type author imports the branded types from `@celscript/core` for fields they want to be time-typed.
+- The Context type author imports the branded types from `@mike-north/celscript-core` for fields they want to be time-typed.
 
 ### Open questions
 

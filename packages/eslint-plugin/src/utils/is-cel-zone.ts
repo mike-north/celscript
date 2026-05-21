@@ -6,7 +6,7 @@ import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
  *
  * Detection is syntactic: a CallExpression whose callee is an Identifier
  * named `expr`, reachable as the expression of an ExportDefaultDeclaration.
- * A type-aware detector would resolve the symbol back to `@celscript/core`,
+ * A type-aware detector would resolve the symbol back to `@mike-north/celscript-core`,
  * but that's heavier than this rule layer needs.
  */
 export function isCelEntryPoint(node: TSESTree.Node): node is TSESTree.CallExpression {

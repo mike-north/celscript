@@ -218,5 +218,5 @@ Demo-only:
 ## Open design questions
 
 - **Numeric type handling.** Tier 2 will need to decide: do we follow CEL's int/double split strictly (forcing `int(x)` / `double(x)` casts when operands don't match), or do we emit `double` for everything and accept the loss of CEL's integer arithmetic mode? Strict matches JS less faithfully but matches CEL more faithfully.
-- **Timestamps & durations.** CEL has first-class `timestamp` and `duration` types. JS doesn't. We could introduce branded types in `@celscript/core` (`Timestamp<Ctx>`, etc.) that lower to CEL casts. Not in scope until someone asks.
-- **Custom function registration.** Some hosts register their own functions (e.g. `geo.distance(a, b)`). Currently every unknown call is a `CEL003`. We could let users declare custom signatures in a config so the compiler whitelists them. Open question whether that belongs in `@celscript/core` or a separate config package.
+- **Timestamps & durations.** CEL has first-class `timestamp` and `duration` types. JS doesn't. We could introduce branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, etc.) that lower to CEL casts. Not in scope until someone asks.
+- **Custom function registration.** Some hosts register their own functions (e.g. `geo.distance(a, b)`). Currently every unknown call is a `CEL003`. We could let users declare custom signatures in a config so the compiler whitelists them. Open question whether that belongs in `@mike-north/celscript-core` or a separate config package.

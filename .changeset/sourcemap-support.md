@@ -1,5 +1,5 @@
 ---
-"@celscript/compiler": minor
+"@mike-north/celscript-compiler": minor
 ---
 
 Add bidirectional sourcemap support. Each `CompiledZone` now carries a

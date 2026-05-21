@@ -7,5 +7,5 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   target: "es2022",
-  external: ["typescript", "typescript/lib/tsserverlibrary.js", "@celscript/compiler"],
+  external: ["typescript", "typescript/lib/tsserverlibrary.js", "@mike-north/celscript-compiler"],
 });

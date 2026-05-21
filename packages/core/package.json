@@ -1,9 +1,20 @@
 {
-  "name": "@celscript/core",
+  "name": "@mike-north/celscript-core",
   "version": "0.0.0",
   "description": "Zone marker and public types for celscript — TypeScript subset that compiles to Google CEL",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
+  "homepage": "https://github.com/mike-north/celscript#readme",
+  "bugs": "https://github.com/mike-north/celscript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/celscript.git",
+    "directory": "packages/core"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

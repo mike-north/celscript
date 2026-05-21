@@ -1,9 +1,20 @@
 {
-  "name": "@celscript/analyzer",
+  "name": "@mike-north/celscript-analyzer",
   "version": "0.0.0",
   "description": "Extracts the outer decision tree from a celscript zone for visualization",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
+  "homepage": "https://github.com/mike-north/celscript#readme",
+  "bugs": "https://github.com/mike-north/celscript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/celscript.git",
+    "directory": "packages/analyzer"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -26,7 +37,7 @@
     "clean": "rimraf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@celscript/compiler": "workspace:*",
+    "@mike-north/celscript-compiler": "workspace:*",
     "typescript": "^5.7.2"
   }
 }

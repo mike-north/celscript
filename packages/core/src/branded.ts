@@ -143,8 +143,8 @@ export type Bytes = string & { readonly [__bytesBrand]: "Bytes" };
  *
  * @example
  * ```ts
- * import { expr, timestamp } from "@celscript/core";
- * import type { Timestamp } from "@celscript/core";
+ * import { expr, timestamp } from "@mike-north/celscript-core";
+ * import type { Timestamp } from "@mike-north/celscript-core";
  *
  * export type Context = { event: { at: Timestamp } };
  *

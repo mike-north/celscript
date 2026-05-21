@@ -1,9 +1,20 @@
 {
-  "name": "@celscript/ts-plugin",
+  "name": "@mike-north/celscript-ts-plugin",
   "version": "0.0.0",
   "description": "TypeScript Language Service plugin that surfaces celscript diagnostics and shows compiled CEL on hover",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
+  "homepage": "https://github.com/mike-north/celscript#readme",
+  "bugs": "https://github.com/mike-north/celscript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/celscript.git",
+    "directory": "packages/ts-plugin"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -26,6 +37,6 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "@celscript/compiler": "workspace:*"
+    "@mike-north/celscript-compiler": "workspace:*"
   }
 }

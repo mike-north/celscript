@@ -38,7 +38,7 @@ Switching APIs is a structural change. Doing it independently of any feature let
 
 1. **In-memory compiler host.** Build a `ts.CompilerHost` that:
    - Returns the input source under `options.fileName` (default `input.ts`).
-   - Provides a virtual `node_modules/@celscript/core/index.d.ts` containing the `expr<Ctx>` declaration. (The real package's `.d.ts` works but coupling the compiler to a built sibling package complicates the in-browser story; vendoring a minimal declaration is cleaner.)
+   - Provides a virtual `node_modules/@mike-north/celscript-core/index.d.ts` containing the `expr<Ctx>` declaration. (The real package's `.d.ts` works but coupling the compiler to a built sibling package complicates the in-browser story; vendoring a minimal declaration is cleaner.)
    - Delegates everything else (lib files, file existence) to `ts.createCompilerHost({})` in Node. For browser hosts (later) we'll override the lib-file getters separately.
 2. **Construct the program.** `ts.createProgram({ rootNames: [fileName], options: { â€¦strict, target: Latest, module: ESNext, moduleResolution: Bundler, noLib: false }, host })`.
 3. **Get the checker** and pass to `emitCel` via `EmitContext.checker`.
@@ -278,7 +278,7 @@ This is what diagnostic code `CEL005 TEMPLATE_INTERPOLATION` was reserved for â€
 ## Verification per batch
 
 ```bash
-pnpm --filter @celscript/compiler test    # local quick check
+pnpm --filter @mike-north/celscript-compiler test    # local quick check
 pnpm test                                  # full sweep across all packages
 ```
 

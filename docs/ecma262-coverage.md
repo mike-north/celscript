@@ -101,7 +101,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Bound context parameter | ✅ | name stripped from member chains |
 | Macro-bound variable (inside `.some/.every/…`, IIFE, for-of lift) | ✅ | scoped via `boundIdentifiers` set |
 | `const`-declared name | ✅ | scoped via `cel.bind` |
-| Whitelisted builtin (`size`, `matches`, `int`, `double`, `uint`, `startsWith`, `endsWith`, `contains`) | ✅ | from `@celscript/core/builtins` |
+| Whitelisted builtin (`size`, `matches`, `int`, `double`, `uint`, `startsWith`, `endsWith`, `contains`) | ✅ | from `@mike-north/celscript-core/builtins` |
 | `this` | ❌ | no `this` in CEL — refactor to context access |
 | `arguments` | ❌ | not supported in arrow functions anyway |
 | `super` | ❌ | no inheritance in CEL |
@@ -401,7 +401,7 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 
 | Form | celscript | Notes |
 |---|---|---|
-| `import { … } from "…"` | n/a | only `import { expr } from "@celscript/core";` is recognised at zone discovery time; type-only imports are stripped |
+| `import { … } from "…"` | n/a | only `import { expr } from "@mike-north/celscript-core";` is recognised at zone discovery time; type-only imports are stripped |
 | `import * as ns from "…"` | n/a | not used by zone discovery |
 | `import "…"` (side-effect) | n/a | celscript snippets don't run side effects at compile time |
 | `import.meta` | ❌ | reflective |
@@ -590,7 +590,7 @@ Forms where shipping is plausible but currently deferred:
 | Comma operator | Currently falls through to the generic "operator not supported" message. A targeted message saying "use `const` to sequence intermediate values" would be a small UX improvement |
 | Bare `return;` (no expression) | Currently rejected by `INVALID_ZONE_SHAPE`. Could be rejected at the parse stage with a more targeted message |
 | ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ `Object.keys(m).METHOD(...)` shipped (receiver-side rewrite); `.values` and `.entries` remain out of scope (no CEL primitive). |
-| `Date` / timestamp / duration | Would need branded types in `@celscript/core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
+| `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
 | Reject `for-in` over a typed array | Tier 3/O currently lifts `for (const i in arr)` unconditionally, producing `.exists(i, …)` which iterates list *values* — but JS `for-in` over an array gives *index strings*. With Tier 2's type checker we can detect array receivers and reject with a redirect to `for-of`. Today's behavior is a latent P1 violation for that specific pattern |
 | Numeric `int` / `double` discipline | Tier 2 has the type info; the open question is whether to require explicit `int(x)` / `double(x)` at the seam where the operand types differ. Needs a scoping doc |
 

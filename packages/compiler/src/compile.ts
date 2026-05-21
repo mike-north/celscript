@@ -59,20 +59,20 @@ export interface CompileResult {
 
 /**
  * Synthetic path for the ambient module declaration that resolves
- * `import { expr } from "@celscript/core"`. Using a leading slash means the
+ * `import { expr } from "@mike-north/celscript-core"`. Using a leading slash means the
  * file looks absolute to the TS module resolver and won't collide with any
  * real file on disk.
  */
 const AMBIENT_PATH = "/__celscript_ambient__.d.ts";
 
 /**
- * The minimum `@celscript/core` surface the type checker needs to infer
+ * The minimum `@mike-north/celscript-core` surface the type checker needs to infer
  * `ctx: Ctx` from `expr<Ctx>((ctx) => …)`. Kept independently of the real
- * `@celscript/core` package so the compiler doesn't depend on a built sibling
+ * `@mike-north/celscript-core` package so the compiler doesn't depend on a built sibling
  * — important for fast tests and for the in-browser story later.
  */
 const AMBIENT_DTS = `
-declare module "@celscript/core" {
+declare module "@mike-north/celscript-core" {
   export interface Expression<Ctx> {
     readonly eval: (ctx: Ctx) => unknown;
     readonly source: string | undefined;
@@ -242,7 +242,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
 /**
  * Build a typed Program with the user's source plus a synthetic ambient
- * declaration that resolves `@celscript/core`.
+ * declaration that resolves `@mike-north/celscript-core`.
  *
  * In **Node**, `ts.sys` is defined and we wrap a real `CompilerHost` so the
  * checker can load the standard `lib.es*.d.ts` files — giving full type info

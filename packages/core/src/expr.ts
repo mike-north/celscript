@@ -28,7 +28,7 @@ export interface ExprOptions {
  *
  * @example
  * ```ts
- * import { expr } from "@celscript/core";
+ * import { expr } from "@mike-north/celscript-core";
  *
  * export type Context = { user: { role: string } };
  *

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile, DIAGNOSTIC_CODES } from "@celscript/compiler";
+import { compile, DIAGNOSTIC_CODES } from "@mike-north/celscript-compiler";
 
 /**
  * Until a full ts.LanguageService fixture harness is wired up, this smoke
@@ -10,7 +10,7 @@ import { compile, DIAGNOSTIC_CODES } from "@celscript/compiler";
 describe("ts-plugin data flow", () => {
   it("compiler emits a ranged diagnostic that can be translated to ts shape", () => {
     const src = `
-      import { expr } from "@celscript/core";
+      import { expr } from "@mike-north/celscript-core";
       export default expr((ctx) => ctx.role == "admin");
     `;
     const result = compile(src);

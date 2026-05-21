@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { compile, DIAGNOSTIC_CODES } from "./index.js";
 
 function compileExpr(expr: string) {
-  const source = `import { expr } from "@celscript/core";\nexport default expr((ctx) => ${expr});`;
+  const source = `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${expr});`;
   return compile(source);
 }
 
@@ -32,7 +32,7 @@ function celOf(expr: string): string {
  */
 function compileTyped(ctxType: string, body: string) {
   const source =
-    `import { expr } from "@celscript/core";\n` +
+    `import { expr } from "@mike-north/celscript-core";\n` +
     `type Ctx = ${ctxType};\n` +
     `export default expr<Ctx>((ctx) => ${body});`;
   return compile(source);
@@ -319,11 +319,11 @@ describe("compile — .length", () => {
   });
   it("rewrites generic constrained string and list .length to size()", () => {
     const stringResult = compile(
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
         `export default expr(<T extends string>(ctx: { value: T }) => ctx.value.length);`
     );
     const listResult = compile(
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
         `export default expr(<T extends readonly string[]>(ctx: { value: T }) => ctx.value.length);`
     );
     expect(stringResult.zones[0]?.cel).toBe("size(value)");
@@ -454,7 +454,7 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   // build a full snippet inline so the test exercises the real shape.
   function compileBlock(blockBody: string) {
     return compile(
-      `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${blockBody}\n});`
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${blockBody}\n});`
     );
   }
   function celOfBlock(blockBody: string): string {
@@ -1066,7 +1066,7 @@ describe("compile — x! still rejects, with updated message (Tier 3 batch M)", 
 describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", () => {
   function compileBlock(body: string) {
     const source =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
@@ -1173,7 +1173,7 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
     // `for-of` form that has matching semantics.
     function compileTypedBlock(ctxType: string, body: string) {
       const source =
-        `import { expr } from "@celscript/core";\n` +
+        `import { expr } from "@mike-north/celscript-core";\n` +
         `type Ctx = ${ctxType};\n` +
         `export default expr<Ctx>((ctx) => {\n${body}\n});`;
       return compile(source);
@@ -1193,7 +1193,7 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
   it("rejects `for-in` over a typed tuple (same hazard as arrays)", () => {
     function compileTypedBlock(ctxType: string, body: string) {
       const source =
-        `import { expr } from "@celscript/core";\n` +
+        `import { expr } from "@mike-north/celscript-core";\n` +
         `type Ctx = ${ctxType};\n` +
         `export default expr<Ctx>((ctx) => {\n${body}\n});`;
       return compile(source);
@@ -1456,7 +1456,7 @@ describe("compile — typeof narrowing", () => {
 describe("compile — switch lift", () => {
   function compileBlock(body: string) {
     const source =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
@@ -1590,7 +1590,7 @@ describe("compile — switch lift", () => {
 describe("compile — switch lift, fallthrough case clauses (#2)", () => {
   function compileBlock(body: string) {
     const source =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
@@ -1830,7 +1830,7 @@ describe("compile — switch lift, fallthrough case clauses (#2)", () => {
 describe("compile — entry-point detection", () => {
   it("finds the snippet via `export default expr(...)`", () => {
     const src = `
-      import { expr } from "@celscript/core";
+      import { expr } from "@mike-north/celscript-core";
       export type Context = { x: number };
       export default expr<Context>((ctx) => ctx.x === 1);
     `;
@@ -1841,7 +1841,7 @@ describe("compile — entry-point detection", () => {
 
   it("ignores a `expr(...)` call that isn't the default export", () => {
     const src = `
-      import { expr } from "@celscript/core";
+      import { expr } from "@mike-north/celscript-core";
       const unused = expr((ctx) => ctx.x === 1);
     `;
     const r = compile(src);
@@ -1864,7 +1864,7 @@ describe("compile — browser path (synthetic lib activates type-aware defenses)
   // `lib.es*.d.ts` so the checker still recognizes `T[]` and `Record<K, V>`.
   it("rejects `for-in` over a typed `string[]` even without real lib files", () => {
     const r = compile(
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
         `type Ctx = { roles: string[]; req: string };\n` +
         `export default expr<Ctx>((ctx) => {\n` +
         `  for (const r in ctx.roles) { if (r === ctx.req) return true; }\n` +
@@ -1884,7 +1884,7 @@ describe("compile — browser path (synthetic lib activates type-aware defenses)
   it("lifts `for-in` over `Record<string, T>` cleanly under the synthetic lib", () => {
     // Record<K, V> resolves only because the synthetic lib declares it.
     const r = compile(
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
         `type Ctx = { labels: Record<string, string>; prefix: string };\n` +
         `export default expr<Ctx>((ctx) => {\n` +
         `  for (const k in ctx.labels) { if (k === ctx.prefix) return true; }\n` +
@@ -1914,7 +1914,7 @@ describe("compile — browser path (synthetic lib activates type-aware defenses)
 describe("compile — destructuring bindings (#8)", () => {
   function compileBlock(blockBody: string) {
     return compile(
-      `import { expr } from "@celscript/core";\nexport default expr((ctx) => {\n${blockBody}\n});`
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${blockBody}\n});`
     );
   }
   function celOfBlock(blockBody: string): string {
@@ -2259,13 +2259,13 @@ describe("compile — celFn helpers (#4)", () => {
       // The helper body is compiled with the parameter in scope.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { isAdmin } from "./helpers";\n` +
           `export type Ctx = { user: { role: string } };\n` +
           `export default expr<Ctx>((ctx) => isAdmin(ctx.user));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isAdmin = celFn(\n` +
             `  (u: { role: string }) => u.role === "admin"\n` +
             `);`,
@@ -2277,13 +2277,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("inlines a multi-parameter helper", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { within } from "./helpers";\n` +
           `export type Ctx = { val: number; lo: number; hi: number };\n` +
           `export default expr<Ctx>((ctx) => within(ctx.val, ctx.lo, ctx.hi));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const within = celFn(\n` +
             `  (v: number, lo: number, hi: number) => v >= lo && v <= hi\n` +
             `);`,
@@ -2297,7 +2297,7 @@ describe("compile — celFn helpers (#4)", () => {
     it("composes with the surrounding zone — call as one conjunct", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { isAdmin } from "./helpers";\n` +
           `export type Ctx = { user: { role: string }; req: { method: string } };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -2305,7 +2305,7 @@ describe("compile — celFn helpers (#4)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isAdmin = celFn(\n` +
             `  (u: { role: string }) => u.role === "admin"\n` +
             `);`,
@@ -2319,13 +2319,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("inlines two distinct helpers in the same zone", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { isAdmin, isAdult } from "./helpers";\n` +
           `export type Ctx = { user: { role: string; age: number } };\n` +
           `export default expr<Ctx>((ctx) => isAdmin(ctx.user) || isAdult(ctx.user));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isAdmin = celFn(\n` +
             `  (u: { role: string }) => u.role === "admin"\n` +
             `);\n` +
@@ -2342,13 +2342,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("a helper that calls another helper inlines transitively", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { hasAccess } from "./helpers";\n` +
           `export type Ctx = { user: { role: string } };\n` +
           `export default expr<Ctx>((ctx) => hasAccess(ctx.user));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `const isAdmin = celFn((u: { role: string }) => u.role === "admin");\n` +
             `const isEditor = celFn((u: { role: string }) => u.role === "editor");\n` +
             `export const hasAccess = celFn(\n` +
@@ -2367,13 +2367,13 @@ describe("compile — celFn helpers (#4)", () => {
       // exported value, not the import name.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { isAdmin as adminCheck } from "./helpers";\n` +
           `export type Ctx = { user: { role: string } };\n` +
           `export default expr<Ctx>((ctx) => adminCheck(ctx.user));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isAdmin = celFn(\n` +
             `  (u: { role: string }) => u.role === "admin"\n` +
             `);`,
@@ -2387,7 +2387,7 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL011: a call to a non-celFn external function is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { plainFn } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           `export default expr<Ctx>((ctx) => plainFn(ctx.n));`,
@@ -2406,13 +2406,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL012: a helper body using `let` is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { withMutation } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           `export default expr<Ctx>((ctx) => withMutation(ctx.n));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const withMutation = celFn((n: number) => {\n` +
             `  let x = n;\n` +
             `  return x > 0;\n` +
@@ -2429,13 +2429,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL013: a helper with a rest parameter is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { variadicHelper } from "./helpers";\n` +
           `export type Ctx = { x: number };\n` +
           `export default expr<Ctx>((ctx) => variadicHelper(ctx.x));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const variadicHelper = celFn(\n` +
             `  (...args: number[]) => args.length > 0\n` +
             `);`,
@@ -2451,13 +2451,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL013: a helper with a destructured parameter is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { destructured } from "./helpers";\n` +
           `export type Ctx = { obj: { a: number } };\n` +
           `export default expr<Ctx>((ctx) => destructured(ctx.obj));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const destructured = celFn(\n` +
             `  ({ a }: { a: number }) => a > 0\n` +
             `);`,
@@ -2473,13 +2473,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL013: a helper with a default parameter is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { defaulted } from "./helpers";\n` +
           `export type Ctx = { x: number };\n` +
           `export default expr<Ctx>((ctx) => defaulted(ctx.x));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const defaulted = celFn(\n` +
             `  (n: number = 0) => n > 0\n` +
             `);`,
@@ -2495,13 +2495,13 @@ describe("compile — celFn helpers (#4)", () => {
     it("CEL012: direct recursion is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { recurse } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           `export default expr<Ctx>((ctx) => recurse(ctx.n));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const recurse = celFn(\n` +
             `  (n: number): boolean => n <= 0 ? true : recurse(n - 1)\n` +
             `);`,
@@ -2520,13 +2520,13 @@ describe("compile — celFn helpers (#4)", () => {
       // re-enters an identity already on the inlining stack.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { mutualA } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           `export default expr<Ctx>((ctx) => mutualA(ctx.n));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const mutualA = celFn(\n` +
             `  (n: number): boolean => n <= 0 ? true : mutualB(n - 1)\n` +
             `);\n` +
@@ -2548,14 +2548,14 @@ describe("compile — celFn helpers (#4)", () => {
       // the celscript validation specifically.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { twoArgs } from "./helpers";\n` +
           `export type Ctx = { x: number };\n` +
           `// @ts-expect-error -- intentional arity mismatch for the test\n` +
           `export default expr<Ctx>((ctx) => twoArgs(ctx.x));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const twoArgs = celFn(\n` +
             `  (a: number, b: number) => a + b > 0\n` +
             `);`,
@@ -2574,7 +2574,7 @@ describe("compile — celFn helpers (#4)", () => {
       // a FunctionTypeNode. Resolving via the TypeChecker catches both.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { withPredicate } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           // @ts-expect-error is needed because the call site passes a number
@@ -2583,7 +2583,7 @@ describe("compile — celFn helpers (#4)", () => {
           `export default expr<Ctx>((ctx) => withPredicate(ctx.n));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `type Pred = (n: number) => boolean;\n` +
             `export const withPredicate = celFn(\n` +
             `  (p: Pred) => p(0)\n` +
@@ -2603,13 +2603,13 @@ describe("compile — celFn helpers (#4)", () => {
       // call site, not stay at the inner helper's declaration.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { outer } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
           `export default expr<Ctx>((ctx) => outer(ctx.n));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `const inner = celFn((n: number) => {\n` +
             `  let x = n;\n` + // body-invalid
             `  return x > 0;\n` +
@@ -2627,7 +2627,7 @@ describe("compile — celFn helpers (#4)", () => {
       // We can confirm by checking the range against the zone source —
       // the substring at the range should contain "outer(ctx.n)".
       const zoneSource =
-        `import { expr } from "@celscript/core";\n` +
+        `import { expr } from "@mike-north/celscript-core";\n` +
         `import { outer } from "./helpers";\n` +
         `export type Ctx = { n: number };\n` +
         `export default expr<Ctx>((ctx) => outer(ctx.n));`;
@@ -2640,7 +2640,7 @@ describe("compile — celFn helpers (#4)", () => {
       // file callees fall through to the legacy NON_WHITELISTED_CALL,
       // because there's no helper module to point at as the fix.
       const r = compile(
-        `import { expr } from "@celscript/core";\n` +
+        `import { expr } from "@mike-north/celscript-core";\n` +
           `const localHelper = (n: number) => n > 0;\n` +
           `export default expr<{ n: number }>((ctx) => localHelper(ctx.n));`,
       );
@@ -2695,13 +2695,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // Spec § Tail-call recursion fold, row 1.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyAdmin } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => anyAdmin(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2718,13 +2718,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // predicate arm's condition unwraps for the natural .all idiom.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { allActive } from "./helpers";\n` +
           `export type Ctx = { items: { active: boolean }[] };\n` +
           `export default expr<Ctx>((ctx) => allActive(ctx.items));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const allActive = celFn((items: { active: boolean }[]): boolean => {\n` +
             `  if (items.length === 0) return true;\n` +
             `  const [head, ...tail] = items;\n` +
@@ -2742,13 +2742,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // grouping.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { allLowercase } from "./helpers";\n` +
           `export type Ctx = { tokens: string[] };\n` +
           `export default expr<Ctx>((ctx) => allLowercase(ctx.tokens));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const allLowercase = celFn((tokens: string[]): boolean => {\n` +
             `  if (tokens.length === 0) return true;\n` +
             `  const [head, ...tail] = tokens;\n` +
@@ -2765,13 +2765,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("composes with the surrounding zone", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyAdmin } from "./helpers";\n` +
           `export type Ctx = { roles: string[]; min: number };\n` +
           `export default expr<Ctx>((ctx) => anyAdmin(ctx.roles) || ctx.roles.length >= ctx.min);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2788,13 +2788,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("the same helper folds the same way at two distinct call sites", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyAdmin } from "./helpers";\n` +
           `export type Ctx = { a: string[]; b: string[] };\n` +
           `export default expr<Ctx>((ctx) => anyAdmin(ctx.a) || anyAdmin(ctx.b));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyAdmin = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2815,14 +2815,14 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // instead of being the direct return — not tail-position.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { notTail } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `// @ts-expect-error -- ignore the return-type mismatch for the test\n` +
           `export default expr<Ctx>((ctx) => notTail(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const notTail = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2842,13 +2842,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("CEL021: missing base-case length-zero guard is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { brokenRec } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
             // No length-zero guard; jumps straight to destructure.
             `  const [head, ...tail] = roles;\n` +
@@ -2869,13 +2869,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // — would loop forever; not foldable to .exists / .all.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { brokenRec } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2894,13 +2894,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("CEL021: base case and predicate arm returning the same bool is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { brokenRec } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => brokenRec(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const brokenRec = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2924,13 +2924,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // — which is exactly what cel.bind models.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatching } from "./helpers";\n` +
           `export type Ctx = { roles: string[]; target: string };\n` +
           `export default expr<Ctx>((ctx) => anyMatching(ctx.roles, ctx.target));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyMatching = celFn(\n` +
             `  (roles: string[], target: string): boolean => {\n` +
             `    if (roles.length === 0) return false;\n` +
@@ -2949,13 +2949,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("CEL021: helper whose body has unexpected statement count is rejected", () => {
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { extraStmts } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => extraStmts(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const extraStmts = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -2978,13 +2978,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // Regression guard: the fold only fires when the helper recurses.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { isAdmin } from "./helpers";\n` +
           `export type Ctx = { user: { role: string } };\n` +
           `export default expr<Ctx>((ctx) => isAdmin(ctx.user));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isAdmin = celFn(\n` +
             `  (u: { role: string }) => u.role === "admin"\n` +
             `);`,
@@ -3005,13 +3005,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // cel.bind path with no recursion involved.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { findActive } from "./helpers";\n` +
           `export type Ctx = { items: { active: boolean; id: number }[] };\n` +
           `export default expr<Ctx>((ctx) => findActive(ctx.items));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             // The helper is NAMED `findActive`. The body uses `.some()`
             // but ALSO contains a `.findIndex`-style reference via the
             // .every macro chain. The key thing: the helper does NOT
@@ -3033,13 +3033,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // position — the fold would silently produce wrong CEL.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { sneakyRec } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => sneakyRec(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const sneakyRec = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -3063,13 +3063,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // fire — that's a behavior change the recognizer shouldn't allow.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { withDefault } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => withDefault(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const withDefault = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head = "guest", ...tail] = roles;\n` + // default on head
@@ -3092,13 +3092,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // or accidentally capturing an outer same-named binding.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { compareToWhole } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => compareToWhole(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const compareToWhole = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -3121,13 +3121,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // macro callback either — only `head` does.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { tailRef } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => tailRef(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const tailRef = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -3151,13 +3151,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // identifier is NOT a value reference to the parameter.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyWithAdminRoles } from "./helpers";\n` +
           `export type Ctx = { roles: { roles: string[] }[] };\n` +
           `export default expr<Ctx>((ctx) => anyWithAdminRoles(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyWithAdminRoles = celFn(\n` +
             `  (roles: { roles: string[] }[]): boolean => {\n` +
             `    if (roles.length === 0) return false;\n` +
@@ -3179,13 +3179,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // folds to .exists on the bound name.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { outer } from "./helpers";\n` +
           `export type Ctx = { roles: string[] };\n` +
           `export default expr<Ctx>((ctx) => outer(ctx.roles));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `const anyAdmin = celFn((roles: string[]): boolean => {\n` +
             `  if (roles.length === 0) return false;\n` +
             `  const [head, ...tail] = roles;\n` +
@@ -3210,7 +3210,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("inlines a literal call-site arrow predicate at .exists", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatching } from "./helpers";\n` +
           `export type Ctx = { items: { kind: string }[] };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -3218,7 +3218,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyMatching = celFn(\n` +
             `  (items: { kind: string }[], predicate: (n: { kind: string }) => boolean): boolean => {\n` +
             `    if (items.length === 0) return false;\n` +
@@ -3243,13 +3243,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // inlines its body the same way.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatching, isLeaf } from "./helpers";\n` +
           `export type Ctx = { items: { kind: string }[] };\n` +
           `export default expr<Ctx>((ctx) => anyMatching(ctx.items, isLeaf));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isLeaf = celFn(\n` +
             `  (n: { kind: string }) => n.kind === "leaf"\n` +
             `);\n` +
@@ -3273,7 +3273,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it(".all shape with a function-typed predicate folds correctly", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { allMatching } from "./helpers";\n` +
           `export type Ctx = { items: { active: boolean }[] };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -3281,7 +3281,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const allMatching = celFn(\n` +
             `  (items: { active: boolean }[], predicate: (n: { active: boolean }) => boolean): boolean => {\n` +
             `    if (items.length === 0) return true;\n` +
@@ -3302,7 +3302,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
     it("mixed: function-typed predicate AND value-typed extra param", () => {
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatchingWithLimit } from "./helpers";\n` +
           `export type Ctx = { items: { score: number }[]; threshold: number };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -3310,7 +3310,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyMatchingWithLimit = celFn(\n` +
             `  (\n` +
             `    items: { score: number }[],\n` +
@@ -3339,13 +3339,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // the call-site arrow's body in place.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyOf } from "./helpers";\n` +
           `export type Ctx = { xs: number[] };\n` +
           `export default expr<Ctx>((ctx) => anyOf(ctx.xs, (n) => n > 0));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyOf = celFn(\n` +
             `  (xs: number[], p: (n: number) => boolean): boolean => {\n` +
             `    if (xs.length === 0) return false;\n` +
@@ -3366,13 +3366,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // the helper-parameter-invalid diagnostic.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatching } from "./helpers";\n` +
           `export type Ctx = { items: { kind: string }[]; cb: (n: { kind: string }) => boolean };\n` +
           `export default expr<Ctx>((ctx) => anyMatching(ctx.items, ctx.cb));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyMatching = celFn(\n` +
             `  (items: { kind: string }[], predicate: (n: { kind: string }) => boolean): boolean => {\n` +
             `    if (items.length === 0) return false;\n` +
@@ -3397,13 +3397,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // changing parameter.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { mutating } from "./helpers";\n` +
           `export type Ctx = { items: number[]; threshold: number };\n` +
           `export default expr<Ctx>((ctx) => mutating(ctx.items, ctx.threshold));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const mutating = celFn(\n` +
             `  (items: number[], threshold: number): boolean => {\n` +
             `    if (items.length === 0) return false;\n` +
@@ -3438,7 +3438,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // also has a parameter named `something`.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyOver } from "./helpers";\n` +
           `export type Ctx = { xs: number[] };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -3451,7 +3451,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyOver = celFn(\n` +
             `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
             `    if (xs.length === 0) return false;\n` +
@@ -3475,13 +3475,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // resolver strips ParenthesizedExpression before checking shape.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyOver } from "./helpers";\n` +
           `export type Ctx = { xs: number[] };\n` +
           `export default expr<Ctx>((ctx) => anyOver(ctx.xs, ((n) => n > 0)));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const anyOver = celFn(\n` +
             `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
             `    if (xs.length === 0) return false;\n` +
@@ -3499,7 +3499,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // Same as above but the unwrapper handles TS-only type assertions.
       const cel = celOfZone({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyOver, isPositive } from "./helpers";\n` +
           `export type Ctx = { xs: number[] };\n` +
           `export default expr<Ctx>((ctx) =>\n` +
@@ -3507,7 +3507,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
           `);`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const isPositive = celFn((n: number) => n > 0);\n` +
             `export const anyOver = celFn(\n` +
             `  (xs: number[], pred: (n: number) => boolean): boolean => {\n` +
@@ -3531,13 +3531,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // into the helper module (a file the author isn't compiling).
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { anyMatching, badHelper } from "./helpers";\n` +
           `export type Ctx = { xs: number[] };\n` +
           `export default expr<Ctx>((ctx) => anyMatching(ctx.xs, badHelper));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             // Helper body uses `let` — unsupported.
             `export const badHelper = celFn((n: number) => {\n` +
             `  let x = n;\n` +
@@ -3569,13 +3569,13 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // a param means the recursion isn't a clean passthrough — reject.
       const r = compileWithHelpers({
         zone:
-          `import { expr } from "@celscript/core";\n` +
+          `import { expr } from "@mike-north/celscript-core";\n` +
           `import { dropArg } from "./helpers";\n` +
           `// @ts-expect-error -- intentional arity mismatch for the test\n` +
           `export default expr<{ items: number[]; threshold: number }>((ctx) => dropArg(ctx.items, ctx.threshold));`,
         helpers: {
           "/helpers.ts":
-            `import { celFn } from "@celscript/core";\n` +
+            `import { celFn } from "@mike-north/celscript-core";\n` +
             `export const dropArg = celFn(\n` +
             `  (items: number[], threshold: number): boolean => {\n` +
             `    if (items.length === 0) return false;\n` +
@@ -3612,8 +3612,8 @@ describe("compile — tail-call recursion fold (#3)", () => {
 describe("compile — branded types (#6)", () => {
   function compileTypedExpr(ctxType: string, body: string) {
     const source =
-      `import { expr, timestamp, duration, bytes } from "@celscript/core";\n` +
-      `import type { Timestamp, Duration, Bytes } from "@celscript/core";\n` +
+      `import { expr, timestamp, duration, bytes } from "@mike-north/celscript-core";\n` +
+      `import type { Timestamp, Duration, Bytes } from "@mike-north/celscript-core";\n` +
       `type Ctx = ${ctxType};\n` +
       `export default expr<Ctx>((ctx) => ${body});`;
     return compile(source);
@@ -3920,13 +3920,13 @@ describe("compile — branded types (#6)", () => {
     });
   });
 
-  describe("@celscript/core resolution", () => {
+  describe("@mike-north/celscript-core resolution", () => {
     it("a locally-named function `timestamp` does NOT trigger the constructor lift", () => {
-      // The recognizer requires the callee to resolve to the @celscript/core
+      // The recognizer requires the callee to resolve to the @mike-north/celscript-core
       // export. A user-local `timestamp` shadows the core export and
       // falls through to a non-whitelisted-call rejection.
       const source =
-        `import { expr } from "@celscript/core";\n` +
+        `import { expr } from "@mike-north/celscript-core";\n` +
         `const timestamp = (x: string) => x;\n` +
         `export default expr<{ x: number }>((ctx) => timestamp("2026-01-01") === "ok");`;
       const r = compile(source);

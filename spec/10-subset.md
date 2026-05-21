@@ -8,14 +8,14 @@ The lowering each accepted form produces is specified separately in [`20-lowerin
 
 Every conforming snippet MUST be a single TypeScript module with:
 
-1. An `import { expr } from "@celscript/core";` statement.
+1. An `import { expr } from "@mike-north/celscript-core";` statement.
 2. A `Context` type — either an `export type Context = {…}` declaration or an inline parameter type — describing the data the expression evaluates against.
 3. A default export of the form `export default expr<Context>((ctx) => BODY);` where `BODY` is either a concise-arrow expression or a block-bodied arrow whose shape matches one of the [body shapes](#body-shapes) below.
 
 The default-export shape is the **only** entry point the implementation MUST recognize. A snippet whose default export is not an `expr(...)` call MUST emit `CEL008 INVALID_ZONE_SHAPE`.
 
 ```ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 
 export type Context = { user: { role: string } };
 
@@ -100,7 +100,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat`, `Array.isArray` (namespaced) |
 | `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` |
 | Type-cast constructors | `String(x)`, `Number(x)`, `Boolean(x)` |
-| Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@celscript/core/builtins`) |
+| Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@mike-north/celscript-core/builtins`) |
 
 | Receiver-method combination | Why rejected |
 |---|---|
@@ -226,13 +226,13 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 
 ### celFn helpers
 
-Authors MAY factor sub-expressions out of zones into reusable helpers by wrapping an arrow function with `celFn(...)` from `@celscript/core`. The compiler resolves call sites to their helper declarations via the TypeChecker and inlines each helper body at the call site — every call lowers to a `cel.bind` chain that binds the helper's parameters to the call-site arguments.
+Authors MAY factor sub-expressions out of zones into reusable helpers by wrapping an arrow function with `celFn(...)` from `@mike-north/celscript-core`. The compiler resolves call sites to their helper declarations via the TypeChecker and inlines each helper body at the call site — every call lowers to a `cel.bind` chain that binds the helper's parameters to the call-site arguments.
 
 A `celFn` helper:
 
 | Constraint | Required |
 |---|---|
-| Marker | Wrapped in `celFn(...)` from `@celscript/core`. A locally-named `celFn` is not sufficient — the call must resolve to the `@celscript/core` export. |
+| Marker | Wrapped in `celFn(...)` from `@mike-north/celscript-core`. A locally-named `celFn` is not sufficient — the call must resolve to the `@mike-north/celscript-core` export. |
 | Body | A single arrow expression OR a block matching one of the [body shapes](#body-shapes). The body is compiled as a celscript sub-expression — every restriction that applies to zone bodies applies to helper bodies. |
 | Parameters | Each parameter MUST be a plain identifier. Rest (`...args`), default values (`(x = 0) => …`), destructuring (`({ a }) => …`), and function-typed parameters are all rejected with `HELPER_PARAMETER_INVALID` (`CEL013`). |
 | Recursion | Direct and mutual recursion between helpers are rejected with `HELPER_BODY_INVALID` (`CEL012`), **except** when the body matches the [tail-call recursion fold shape](#tail-call-recursion-fold) — those folds at the call site to a CEL iteration macro and consume the recursion entirely. |
@@ -278,11 +278,11 @@ The full lowering is in [`20-lowering.md § Tail-call recursion fold`](./20-lowe
 
 ### Time and bytes
 
-CEL has three primitive value families with no native TypeScript equivalent: `timestamp`, `duration`, and `bytes`. celscript exposes them as branded types in `@celscript/core` — `string`-shaped at the type level, distinguished by a phantom brand symbol, with constructors that lower to the corresponding CEL casts.
+CEL has three primitive value families with no native TypeScript equivalent: `timestamp`, `duration`, and `bytes`. celscript exposes them as branded types in `@mike-north/celscript-core` — `string`-shaped at the type level, distinguished by a phantom brand symbol, with constructors that lower to the corresponding CEL casts.
 
 ```ts
-import { expr, timestamp, duration } from "@celscript/core";
-import type { Timestamp } from "@celscript/core";
+import { expr, timestamp, duration } from "@mike-north/celscript-core";
+import type { Timestamp } from "@mike-north/celscript-core";
 
 export type Context = { event: { at: Timestamp } };
 
@@ -292,7 +292,7 @@ export default expr<Context>((ctx) =>
 );
 ```
 
-**Constructors.** A conforming implementation MUST recognize calls to `timestamp(...)`, `duration(...)`, and `bytes(...)` whose callee resolves to the `@celscript/core` export and lower them to the corresponding CEL cast. Locally-named functions with the same names (shadowing the import) are NOT recognized — they fall through to the standard non-whitelisted-call rejection.
+**Constructors.** A conforming implementation MUST recognize calls to `timestamp(...)`, `duration(...)`, and `bytes(...)` whose callee resolves to the `@mike-north/celscript-core` export and lower them to the corresponding CEL cast. Locally-named functions with the same names (shadowing the import) are NOT recognized — they fall through to the standard non-whitelisted-call rejection.
 
 | Constructor | Lowering | Literal validation |
 |---|---|---|

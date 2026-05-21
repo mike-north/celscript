@@ -1,0 +1,81 @@
+# Release: open a "Version Packages" PR or publish to GitHub Packages.
+#
+# How it works (changesets/action@v1):
+#   1. On every push to `main`, the action inspects `.changeset/*.md`.
+#   2. If unreleased changesets exist, it opens (or updates) a PR titled
+#      "Version Packages" that bumps versions and consumes the changesets.
+#   3. When that PR merges, no changesets remain — the action runs
+#      `pnpm release` (build + `changeset publish`) and pushes tags.
+#
+# Publishing target: GitHub Packages (https://npm.pkg.github.com), scope
+# @mike-north. Auth uses the workflow's GITHUB_TOKEN — no extra secret
+# is required as long as `packages: write` is granted below.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+# Only one release run at a time. Cancelling mid-publish would leave the
+# registry in a half-applied state, so do NOT cancel in-progress runs.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: version or publish
+    runs-on: ubuntu-latest
+    # `contents: write` — push the version-bump commit and create tags.
+    # `pull-requests: write` — open/update the "Version Packages" PR.
+    # `packages: write` — publish to GitHub Packages via GITHUB_TOKEN.
+    # `id-token: write` — reserved for npm provenance if we later switch
+    # to npmjs.com; harmless on GitHub Packages.
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history so changesets can compute the changelog correctly.
+          fetch-depth: 0
+
+      - name: Enable corepack (pnpm)
+        run: |
+          corepack enable
+          corepack prepare --activate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          # Writes an .npmrc that authenticates publishes to GitHub
+          # Packages using NODE_AUTH_TOKEN (set below to GITHUB_TOKEN).
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@mike-north"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Create release PR or publish
+        uses: changesets/action@v1
+        with:
+          # `pnpm release` already runs `turbo run build` then
+          # `changeset publish`, so we don't need a separate build step.
+          publish: pnpm release
+          # `pnpm changeset version` — bumps versions, consumes changesets,
+          # and updates lockfile. The action commits the result to the
+          # "Version Packages" PR branch.
+          version: pnpm exec changeset version
+          # Commit message for the version-bump PR.
+          commit: "chore(release): version packages"
+          title: "chore(release): version packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The npm CLI inside `changeset publish` reads this for auth
+          # against the GitHub Packages registry configured in .npmrc.
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

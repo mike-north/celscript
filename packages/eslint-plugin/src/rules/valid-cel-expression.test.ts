@@ -13,13 +13,13 @@ tester.run("valid-cel-expression", validCelExpression, {
   valid: [
     {
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ctx.user.role === "admin");
       `,
     },
     {
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ctx.nums.every(n => n > 0));
       `,
     },
@@ -27,14 +27,14 @@ tester.run("valid-cel-expression", validCelExpression, {
   invalid: [
     {
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ctx.role == "admin");
       `,
       errors: [{ messageId: "compileError" }],
     },
     {
       code: `
-        import { expr } from "@celscript/core";
+        import { expr } from "@mike-north/celscript-core";
         export default expr((ctx) => ctx.items.find(x => x > 0));
       `,
       errors: [{ messageId: "compileError" }],

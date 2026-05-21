@@ -318,7 +318,7 @@ Transitive helper calls compose by nesting:
 Helper resolution rules:
 
 - The call-site identifier MUST resolve to a single `VariableDeclaration` whose initializer is a `celFn(...)` call.
-- The `celFn` identifier inside the helper module MUST itself resolve to the `@celscript/core` export — a locally-named `celFn` is not sufficient.
+- The `celFn` identifier inside the helper module MUST itself resolve to the `@mike-north/celscript-core` export — a locally-named `celFn` is not sufficient.
 - Aliased imports (`import { isAdmin as adminCheck } from "./helpers"`) resolve through the alias chain.
 - Direct and mutual recursion are rejected (CEL has no recursion), **except** when the body matches the [Tail-call recursion fold](#tail-call-recursion-fold) shape — those are folded at the call site to a CEL macro instead of being inlined. Recursion detection MUST track the inlining stack across helper boundaries.
 
@@ -379,7 +379,7 @@ The fold runs before the standard helper-inlining path; specifically, before the
 
 ### Time and bytes
 
-The branded value types (`Timestamp` / `Duration` / `Bytes` from `@celscript/core`, issue #6) lower constructors to CEL casts and accessor methods to CEL methods of the same name. Call recognition is symbol-based — the callee MUST resolve to the `@celscript/core` export, not to a locally-named shadow.
+The branded value types (`Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core`, issue #6) lower constructors to CEL casts and accessor methods to CEL methods of the same name. Call recognition is symbol-based — the callee MUST resolve to the `@mike-north/celscript-core` export, not to a locally-named shadow.
 
 #### Constructors
 

@@ -16,14 +16,14 @@ import type { SourceMap, SourceMapEntry } from "./sourcemap.js";
 
 /** Single-zone harness mirroring compile.test.ts's `compileExpr`. */
 function compileExpr(expr: string) {
-  const source = `import { expr } from "@celscript/core";\nexport default expr((ctx) => ${expr});`;
+  const source = `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${expr});`;
   return { source, result: compile(source) };
 }
 
 /** Typed-context harness mirroring compile.test.ts's `compileTyped`. */
 function compileTyped(ctxType: string, body: string) {
   const source =
-    `import { expr } from "@celscript/core";\n` +
+    `import { expr } from "@mike-north/celscript-core";\n` +
     `type Ctx = ${ctxType};\n` +
     `export default expr<Ctx>((ctx) => ${body});`;
   return { source, result: compile(source) };
@@ -255,9 +255,9 @@ describe("sourcemap — for-of macro lift", () => {
 
 describe("sourcemap — cross-file celFn helper inlining", () => {
   it("preserves helper-file positions in the sourcemap", () => {
-    const helperFile = `import { celFn } from "@celscript/core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
+    const helperFile = `import { celFn } from "@mike-north/celscript-core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
     const zoneSource =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `import { isHot } from "./helpers";\n` +
       `export default expr<{ x: number }>((ctx) => isHot(ctx.x));\n`;
 
@@ -305,7 +305,7 @@ describe("sourcemap — zone offset independence", () => {
   // broader source file's offsets.
   it("uses zone-local CEL offsets independent of body's offset in the source", () => {
     const source =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `export default expr<{ a: number }>((ctx) => ctx.a + 1);\n` +
       `export const other = expr<{ b: number }>((ctx) => ctx.b * 2);\n`;
     const result = compile(source);
@@ -385,9 +385,9 @@ describe("sourcemap — findCelSpans()", () => {
   });
 
   it("filters by file", () => {
-    const helperFile = `import { celFn } from "@celscript/core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
+    const helperFile = `import { celFn } from "@mike-north/celscript-core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
     const zoneSource =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `import { isHot } from "./helpers";\n` +
       `export default expr<{ x: number }>((ctx) => isHot(ctx.x));\n`;
     const result = compile(zoneSource, {
@@ -463,9 +463,9 @@ describe("sourcemap — Source Map v3 serialization", () => {
   });
 
   it("includes both files in sources when celFn helper is inlined", () => {
-    const helperFile = `import { celFn } from "@celscript/core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
+    const helperFile = `import { celFn } from "@mike-north/celscript-core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
     const zoneSource =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `import { isHot } from "./helpers";\n` +
       `export default expr<{ x: number }>((ctx) => isHot(ctx.x));\n`;
     const result = compile(zoneSource, {
@@ -496,9 +496,9 @@ describe("sourcemap — determinism", () => {
   });
 
   it("produces byte-identical entries across cross-file compilations", () => {
-    const helperFile = `import { celFn } from "@celscript/core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
+    const helperFile = `import { celFn } from "@mike-north/celscript-core";\nexport const isHot = celFn((n: number) => n > 100);\n`;
     const zoneSource =
-      `import { expr } from "@celscript/core";\n` +
+      `import { expr } from "@mike-north/celscript-core";\n` +
       `import { isHot } from "./helpers";\n` +
       `export default expr<{ x: number }>((ctx) => isHot(ctx.x));\n`;
     const opts = { additionalFiles: { "/helpers.ts": helperFile } };

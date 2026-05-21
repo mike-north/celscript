@@ -4,9 +4,9 @@ celscript's determinism guarantee (P1) is delivered to authors through **three c
 
 | Surface                                                         | Activation                                                           | Latency                         | What it adds beyond the compiler                                                          |
 | --------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
-| **`@celscript/compiler`**                                       | Programmatic, build-time, CI                                         | One-shot per source             | The ground truth — emits CEL, computes diagnostics                                        |
-| **`@celscript/ts-plugin`** (TypeScript Language Service plugin) | The user's editor (VS Code, etc.) when configured in `tsconfig.json` | As the user types               | Diagnostics inline; CEL output on hover                                                   |
-| **`@celscript/eslint-plugin`**                                  | `eslint` runs (editor, pre-commit, CI)                               | Per file save / lint invocation | Same diagnostics as `lint`-level errors; autofixes for the cases that have a faithful one |
+| **`@mike-north/celscript-compiler`**                                       | Programmatic, build-time, CI                                         | One-shot per source             | The ground truth — emits CEL, computes diagnostics                                        |
+| **`@mike-north/celscript-ts-plugin`** (TypeScript Language Service plugin) | The user's editor (VS Code, etc.) when configured in `tsconfig.json` | As the user types               | Diagnostics inline; CEL output on hover                                                   |
+| **`@mike-north/celscript-eslint-plugin`**                                  | `eslint` runs (editor, pre-commit, CI)                               | Per file save / lint invocation | Same diagnostics as `lint`-level errors; autofixes for the cases that have a faithful one |
 
 This document specifies the contract each surface MUST honor for the determinism guarantee to hold end-to-end. The catalog of diagnostic codes is normative across all three surfaces.
 
@@ -25,7 +25,7 @@ A conforming implementation MUST NOT duplicate the compiler's reject/accept deci
 
 ```
                     ┌─────────────────────────────┐
-                    │     @celscript/compiler     │
+                    │     @mike-north/celscript-compiler     │
                     │                             │
                     │  compile(source) → {        │
                     │    cel: string | null,      │
@@ -52,7 +52,7 @@ Every validation rule SHOULD live at the earliest surface that has enough inform
 | Plain TypeScript correctness     | TypeScript checker                                         | Field existence, call arity, type assignability, and ordinary narrowing errors SHOULD appear as normal TypeScript diagnostics in pro-code editors and any formula-bar implementation backed by equivalent type context.                                                                                                                                                                                                                                  |
 | celscript subset and equivalence | Compiler                                                   | Unsupported syntax, invalid zone shapes, non-whitelisted calls, unsafe JS/CEL semantic mismatches, and type-aware celscript rules MUST be compiler diagnostics from the shared catalog.                                                                                                                                                                                                                                                                  |
 | Surface delivery                 | TS-server plugin, ESLint plugin, formula-bar/demo adapters | Delivery surfaces MUST preserve compiler diagnostic code, range intent, and actionable guidance for compiler errors, adapting only presentation to the host UI. Non-error compiler diagnostics MAY be omitted unless a delivery surface explicitly supports them.                                                                                                                                                                                        |
-| CEL target validity              | Build/host validation backstop                             | Build or release pipelines SHOULD parse and type-check emitted CEL under the portable target envelope from [`00-principles.md` § P2](./00-principles.md#p2--capability-envelope) before shipping it. This is a required validation strategy, not yet an `@celscript/compiler` guarantee. A CEL-target failure caused by valid source is a compiler bug; a failure caused by an author-visible construct SHOULD become a first-class `CEL00X` diagnostic. |
+| CEL target validity              | Build/host validation backstop                             | Build or release pipelines SHOULD parse and type-check emitted CEL under the portable target envelope from [`00-principles.md` § P2](./00-principles.md#p2--capability-envelope) before shipping it. This is a required validation strategy, not yet an `@mike-north/celscript-compiler` guarantee. A CEL-target failure caused by valid source is a compiler bug; a failure caused by an author-visible construct SHOULD become a first-class `CEL00X` diagnostic. |
 | Runtime data failures            | CEL host + sourcemap consumers                             | Runtime evaluation SHOULD only be left with data-dependent failures that cannot be known statically, such as malformed dynamic timestamps, divide-by-zero, or context values that violate the declared `Context` shape.                                                                                                                                                                                                                                  |
 
 The goal is to minimize "compiled successfully, failed immediately at CEL runtime" outcomes. If a future change introduces a runtime failure that can be predicted from source, the validation belongs in TypeScript, the compiler, or CEL target checking rather than in host documentation alone.
@@ -218,7 +218,7 @@ Pulling the threads together: the determinism guarantee in [`00-principles.md` �
 
 4. **The compiler** (at build time or in a test runner) is the final gate. The build MUST fail if the compiler emits any error diagnostic.
 
-5. **At runtime**, the CEL host evaluates the compiled output. By P1, the value matches what the same TypeScript would have computed. Authors can also call `policy.eval(ctx)` against the JS evaluator embedded in `@celscript/core` to sanity-check during development.
+5. **At runtime**, the CEL host evaluates the compiled output. By P1, the value matches what the same TypeScript would have computed. Authors can also call `policy.eval(ctx)` against the JS evaluator embedded in `@mike-north/celscript-core` to sanity-check during development.
 
 Steps 2–4 are all consuming the same compiler. The diagnostic an author sees in their editor matches the one CI emits matches the one ESLint surfaces. There is no separate "celscript runtime" disagreement to chase.
 

@@ -5,7 +5,7 @@ A restricted subset of TypeScript that compiles to [Google CEL](https://github.c
 Write policies, predicates, and side-effect-free expressions as **typed TypeScript** — get real IDE support, structural refactoring, and `tsc` checking — then compile down to CEL for use in a CEL runtime.
 
 ```ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 
 export type Context = {
   user?: { role?: string; tags?: string[] };
@@ -31,12 +31,12 @@ cel.bind(__t1, user, __t1 == null ? defaults.role : __t1.role == null ? defaults
 
 | Package                                                | Purpose                                                                                                                                        |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@celscript/core`](./packages/core)                   | Runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import.                                                  |
-| [`@celscript/compiler`](./packages/compiler)           | Walks a typed TS AST and emits CEL. Pure API with no writes; Node host mode builds a real `ts.Program` so the emitter can use the TypeChecker. |
-| [`@celscript/analyzer`](./packages/analyzer)           | Extracts the outer-branching decision tree of a zone for visualization.                                                                        |
-| [`@celscript/eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread.                         |
-| [`@celscript/ts-plugin`](./packages/ts-plugin)         | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover.                                                                    |
-| [`@celscript/demo`](./apps/demo)                       | Live Next.js demo (Monaco editor + React Flow tree).                                                                                           |
+| [`@mike-north/celscript-core`](./packages/core)                   | Runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import.                                                  |
+| [`@mike-north/celscript-compiler`](./packages/compiler)           | Walks a typed TS AST and emits CEL. Pure API with no writes; Node host mode builds a real `ts.Program` so the emitter can use the TypeChecker. |
+| [`@mike-north/celscript-analyzer`](./packages/analyzer)           | Extracts the outer-branching decision tree of a zone for visualization.                                                                        |
+| [`@mike-north/celscript-eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread.                         |
+| [`@mike-north/celscript-ts-plugin`](./packages/ts-plugin)         | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover.                                                                    |
+| [`@mike-north/celscript-demo`](./apps/demo)                       | Live Next.js demo (Monaco editor + React Flow tree).                                                                                           |
 
 ## Snippet format
 
@@ -46,7 +46,7 @@ A celscript snippet is a single TypeScript file with two exports:
 2. **Default export** — the entry point. Wrap an arrow function in the `expr(...)` marker and `export default` it. The compiler walks to the default export, finds the `expr(...)` call, and compiles the arrow body.
 
 ```ts
-import { expr } from "@celscript/core";
+import { expr } from "@mike-north/celscript-core";
 
 export type Context = { foo: string };
 
@@ -81,7 +81,7 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | String methods           | `.toLowerCase` → `lowerAscii`, `.toUpperCase` → `upperAscii`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring`                                                                                                                                                                                                                                                         |
 | `Math` namespace         | `Math.min/max/abs/floor/ceil/round/trunc/sign/sqrt` → `math.…` (math extension)                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Type casts               | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)`                                                                                                                                                                                                                                                                                                                                                              |
-| Branded value types      | `timestamp(iso)` / `duration(d)` / `bytes(b)` from `@celscript/core` lower to the CEL casts of the same name. Comparison, arithmetic, and accessor methods (`.getFullYear()`, `.getHours()`, etc.) on `Timestamp` / `Duration` pass through to the corresponding CEL method form. Cross-brand `===` (e.g. `Timestamp === string`) rejects with `CEL010 STATIC_TYPE_MISMATCH`.                                                                                                          |
+| Branded value types      | `timestamp(iso)` / `duration(d)` / `bytes(b)` from `@mike-north/celscript-core` lower to the CEL casts of the same name. Comparison, arithmetic, and accessor methods (`.getFullYear()`, `.getHours()`, etc.) on `Timestamp` / `Duration` pass through to the corresponding CEL method form. Cross-brand `===` (e.g. `Timestamp === string`) rejects with `CEL010 STATIC_TYPE_MISMATCH`.                                                                                                          |
 | Bindings                 | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Destructuring            | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults                                                                                                                                                                                                                                                                                                                                                 |
 | User-defined helpers     | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers, transitive calls, and the tail-call recursion fold (below); rejects non-tail recursion and non-`celFn` external calls                                                                                                                                                                                                                                      |
@@ -203,6 +203,6 @@ Pre-release. Every feature listed above is in the v0.1 normative surface — see
 - **Restricted tail-call recursion** that folds to CEL iteration.
 - **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix.
 - **Numeric `int` / `double` discipline** at the seam between integer- and float-typed operands — open design question.
-- **Bytes / timestamps / durations** as branded types in `@celscript/core` lowering to the corresponding CEL casts.
+- **Bytes / timestamps / durations** as branded types in `@mike-north/celscript-core` lowering to the corresponding CEL casts.
 
 Issues, design questions, and feature requests welcome.

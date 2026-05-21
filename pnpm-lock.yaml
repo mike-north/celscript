@@ -50,13 +50,13 @@ importers:
 
   apps/demo:
     dependencies:
-      '@celscript/analyzer':
+      '@mike-north/celscript-analyzer':
         specifier: workspace:*
         version: link:../../packages/analyzer
-      '@celscript/compiler':
+      '@mike-north/celscript-compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@celscript/core':
+      '@mike-north/celscript-core':
         specifier: workspace:*
         version: link:../../packages/core
       '@monaco-editor/react':
@@ -102,13 +102,13 @@ importers:
 
   examples/policies:
     dependencies:
-      '@celscript/core':
+      '@mike-north/celscript-core':
         specifier: workspace:*
         version: link:../../packages/core
 
   packages/analyzer:
     dependencies:
-      '@celscript/compiler':
+      '@mike-north/celscript-compiler':
         specifier: workspace:*
         version: link:../compiler
       typescript:
@@ -117,12 +117,12 @@ importers:
 
   packages/compiler:
     dependencies:
-      '@celscript/core':
-        specifier: workspace:*
-        version: link:../core
       '@jridgewell/sourcemap-codec':
         specifier: ^1.5.0
         version: 1.5.5
+      '@mike-north/celscript-core':
+        specifier: workspace:*
+        version: link:../core
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
@@ -131,7 +131,7 @@ importers:
 
   packages/eslint-plugin:
     dependencies:
-      '@celscript/compiler':
+      '@mike-north/celscript-compiler':
         specifier: workspace:*
         version: link:../compiler
       '@typescript-eslint/utils':
@@ -147,7 +147,7 @@ importers:
 
   packages/ts-plugin:
     dependencies:
-      '@celscript/compiler':
+      '@mike-north/celscript-compiler':
         specifier: workspace:*
         version: link:../compiler
       typescript:

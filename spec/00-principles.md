@@ -33,7 +33,7 @@ This is the load-bearing contract. It is what makes celscript a *subset of TS th
 P1 is conformance-checkable by the test harness pattern documented in [`docs/principles.md` § "What 'same value' means precisely"](../docs/principles.md#p1-value-equivalence). The pattern:
 
 1. Compile snippet S to CEL string C.
-2. For each input value `v` in a conformance corpus, evaluate both `S(v)` (via the TS-runtime helper that `@celscript/core` exposes for testing) and `cel-eval(C, v)`.
+2. For each input value `v` in a conformance corpus, evaluate both `S(v)` (via the TS-runtime helper that `@mike-north/celscript-core` exposes for testing) and `cel-eval(C, v)`.
 3. Assert deep equality of the two outputs, OR (if either errors) assert both error.
 
 A spec violation surfaces as one input producing different non-error values on the two sides.
