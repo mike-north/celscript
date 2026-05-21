@@ -75,7 +75,7 @@ This is what makes celscript feel like TS and not "TS-flavored CEL syntax." Auth
 
 | Equivalence group | Implementation MUST accept all |
 |---|---|
-| Membership test on an array | `arr.includes(v)`, `arr.some((x) => x === v)`, `v in arr` (when type-checked as a list) — all three lower correctly per [`20-lowering.md`](./20-lowering.md). |
+| Membership test on an array | `arr.includes(v)`, `arr.some((x) => x === v)` — both lower correctly per [`20-lowering.md`](./20-lowering.md). JS `v in arr` checks index properties, not element membership, so it is rejected under P4. |
 | Method form vs function form for whitelisted string builtins | `s.startsWith(p)` and `startsWith(s, p)` both work — both lower to the same CEL. |
 | Conjunction / disjunction styles | `&&` / `\|\|` / multi-line ternary chains / `switch(true)` rule chains all accepted — see [`20-lowering.md` § Switch lift](./20-lowering.md#switch-statements). |
 | Casting forms | `String(x)` / `(x as string)` / explicit `string(x)` builtin — all accepted where types allow. |
