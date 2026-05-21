@@ -70,6 +70,68 @@ const TYPE_CAST_MAP: Record<string, string> = {
 };
 
 /**
+ * Branded-type constructors from `@celscript/core` (issue #6).
+ *
+ * Each constructor lowers to the corresponding CEL cast at the call site:
+ *
+ *   timestamp(iso) → timestamp("<iso>")
+ *   duration(d)    → duration("<d>")
+ *   bytes(b)       → bytes(b"<b>")    (CEL byte-literal syntax)
+ *
+ * Constructor calls are only recognized when the callee's symbol resolves to
+ * the `@celscript/core` export. A locally-declared `timestamp()` function
+ * shadows the core export and falls through to the regular call-handling
+ * path (which rejects with CEL003 / CEL011 as appropriate).
+ */
+const BRANDED_CONSTRUCTOR_NAMES = ["timestamp", "duration", "bytes"] as const;
+type BrandedConstructorName = (typeof BRANDED_CONSTRUCTOR_NAMES)[number];
+
+function isBrandedConstructorName(name: string): name is BrandedConstructorName {
+  return (BRANDED_CONSTRUCTOR_NAMES as readonly string[]).includes(name);
+}
+
+/**
+ * Accessor methods exposed on a CEL `Timestamp` receiver (issue #6).
+ *
+ * Each entry maps the JS method name to the CEL method name; they're
+ * identical for the supported accessors, but the indirection keeps the
+ * pattern consistent with `STRING_METHOD_MAP` and makes adding renames
+ * trivial.
+ *
+ * The CEL spec defines these as core (no extension needed): every
+ * reference runtime (cel-go, cel-cpp, cel-java) exposes them on the
+ * timestamp type. The TZ-aware overload `.getX(tz)` is intentionally
+ * NOT exposed in v0.1 — the brand declarations don't take a string
+ * argument, and supporting it would require a more nuanced dispatch.
+ */
+const TIMESTAMP_ACCESSOR_MAP: Record<string, string> = {
+  getFullYear: "getFullYear",
+  getMonth: "getMonth",
+  getDate: "getDate",
+  getHours: "getHours",
+  getMinutes: "getMinutes",
+  getSeconds: "getSeconds",
+  getMilliseconds: "getMilliseconds",
+  getDayOfWeek: "getDayOfWeek",
+  getDayOfYear: "getDayOfYear",
+};
+
+/**
+ * Accessor methods exposed on a CEL `Duration` receiver (issue #6).
+ *
+ * CEL durations expose only the "absolute total" accessors — there's no
+ * `getYears` / `getMonths` (those aren't well-defined for a duration
+ * since month length varies). Same renaming convention as
+ * `TIMESTAMP_ACCESSOR_MAP`.
+ */
+const DURATION_ACCESSOR_MAP: Record<string, string> = {
+  getHours: "getHours",
+  getMinutes: "getMinutes",
+  getSeconds: "getSeconds",
+  getMilliseconds: "getMilliseconds",
+};
+
+/**
  * Reference-counted multiset of bound identifier names.
  *
  * Modeled as a `Set<string>` look-alike (the existing callers use `.add`,
@@ -452,7 +514,10 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): string {
         if (result !== null) return result;
       }
 
-      if (typesAreDisjoint(ctx.checker, node.left, node.right)) {
+      if (
+        typesAreDisjoint(ctx.checker, node.left, node.right) ||
+        hasBrandedTypeDisagreement(ctx.checker, node.left, node.right)
+      ) {
         const opText = node.operatorToken.getText();
         ctx.diagnostics.push(
           diag(
@@ -872,6 +937,46 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
         ctx.boundIdentifiers.delete(boundName);
       }
     }
+    // Timestamp / Duration accessor methods (issue #6). The receiver type
+    // drives the routing: a `Timestamp` receiver may call any timestamp
+    // accessor, a `Duration` receiver may call any duration accessor, and
+    // a call to a method that exists on the OTHER brand is rejected so
+    // the author hears about it at compile time. Each accessor takes
+    // zero arguments and lowers as `<t>.method()`.
+    {
+      const timestampAccessor = TIMESTAMP_ACCESSOR_MAP[method];
+      const durationAccessor = DURATION_ACCESSOR_MAP[method];
+      if (timestampAccessor !== undefined || durationAccessor !== undefined) {
+        const receiverType = ctx.checker.getTypeAtLocation(target);
+        const isTimestamp = isBrandedType(receiverType, "Timestamp");
+        const isDuration = isBrandedType(receiverType, "Duration");
+        if (isTimestamp || isDuration) {
+          const accessor = isTimestamp ? timestampAccessor : durationAccessor;
+          if (accessor === undefined) {
+            ctx.diagnostics.push(
+              diag(
+                DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+                `\`.${method}()\` isn't a valid accessor for a \`${isTimestamp ? "Timestamp" : "Duration"}\`. Timestamp accessors: ${Object.keys(TIMESTAMP_ACCESSOR_MAP).join(", ")}. Duration accessors: ${Object.keys(DURATION_ACCESSOR_MAP).join(", ")}.`,
+                node,
+              ),
+            );
+            return "";
+          }
+          if (node.arguments.length !== 0) {
+            ctx.diagnostics.push(
+              diag(
+                DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+                `\`.${method}()\` on a CEL ${isTimestamp ? "Timestamp" : "Duration"} takes no arguments.`,
+                node,
+              ),
+            );
+            return "";
+          }
+          return `${emit(target, ctx)}.${accessor}()`;
+        }
+      }
+    }
+
     // String / scalar method calls that map 1:1 (or via a rename) to a CEL
     // method of the same name. CEL accepts both function and method syntax for
     // these, but the method form reads identically to the JS source.
@@ -933,6 +1038,17 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): string {
       const arg = node.arguments[0];
       if (!arg) return "";
       return `${celCast}(${emit(arg, ctx)})`;
+    }
+
+    // Branded-type constructors from @celscript/core: `timestamp(iso)` /
+    // `duration(d)` / `bytes(b)` → CEL `timestamp("...")` / `duration("...")`
+    // / `bytes(b"...")`. The callee MUST resolve to the @celscript/core
+    // export — a locally-named `timestamp` function falls through.
+    if (isBrandedConstructorName(callee)) {
+      const symbol = ctx.checker.getSymbolAtLocation(node.expression);
+      if (symbol && isFromCelscriptCore(symbol, ctx.checker)) {
+        return emitBrandedConstructor(callee, node, ctx);
+      }
     }
 
     if (isWhitelistedBuiltin(callee)) {
@@ -2404,6 +2520,55 @@ function isAssignableToString(t: ts.Type): boolean {
 }
 
 /**
+ * True iff every branch of `t` is the named branded type from
+ * `@celscript/core` (issue #6).
+ *
+ * Walks both alias resolution (the user wrote `Timestamp` directly) and
+ * the structural form (the intersection `string & { __celTimestampBrand
+ * }` reached via property access through a Context). For union types,
+ * every branch must be the branded type — a single non-branded branch
+ * disqualifies the whole expression.
+ *
+ * Used by the timestamp / duration accessor dispatch in `emitCall` to
+ * confirm the receiver is one of our branded types before emitting the
+ * CEL method form.
+ */
+function isBrandedType(
+  t: ts.Type,
+  brandName: "Timestamp" | "Duration" | "Bytes",
+): boolean {
+  if (t.isUnion()) return t.types.every((b) => isBrandedType(b, brandName));
+  // Direct alias reference: `let t: Timestamp = …`.
+  if (t.aliasSymbol?.name === brandName) {
+    return declarationsAreFromCelscriptCore(t.aliasSymbol.declarations);
+  }
+  // Indirect reference via property access — the alias is preserved
+  // along the chain, so the apparent symbol's name still matches.
+  const sym = t.getSymbol();
+  if (sym?.name === brandName) {
+    return declarationsAreFromCelscriptCore(sym.declarations);
+  }
+  return false;
+}
+
+function declarationsAreFromCelscriptCore(
+  decls: readonly ts.Declaration[] | undefined,
+): boolean {
+  if (!decls) return false;
+  for (const decl of decls) {
+    const fileName = decl.getSourceFile().fileName;
+    if (
+      fileName.includes("__celscript_ambient__") ||
+      fileName.includes("@celscript/core") ||
+      fileName.includes("celscript/core")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * True iff every possible value of `t` is a primitive that CEL's `string()`
  * cast can render — i.e. anything other than a list or map. Used to reject
  * template interpolations whose operand is an aggregate (where the runtime
@@ -2455,6 +2620,45 @@ function hasStaticField(
   const prop = checker.getPropertyOfType(t, name);
   if (!prop) return false;
   return (prop.declarations?.length ?? 0) > 0;
+}
+
+/**
+ * True iff one operand is a branded value type (`Timestamp` / `Duration`
+ * / `Bytes` from `@celscript/core`) and the other side isn't the same
+ * brand (issue #6).
+ *
+ * The brand types are intersections (`string & { … brand … }`) — so
+ * `Timestamp` is structurally assignable to `string`, and the regular
+ * `typesAreDisjoint` check correctly says they aren't disjoint (a
+ * Timestamp value IS a string). But comparing a Timestamp to a plain
+ * string is still a static-type error per P5: the runtime
+ * representations diverge (CEL's `timestamp(...)` returns an opaque
+ * timestamp object, not a string), so the comparison would always
+ * yield `false` in JS and error in CEL.
+ *
+ * The check fires for `===` / `!==` only — value-typed operators
+ * (`<`, `+`, etc.) between Timestamp/Duration ARE meaningful, just
+ * not equality against a non-branded peer.
+ */
+function hasBrandedTypeDisagreement(
+  checker: ts.TypeChecker,
+  left: ts.Expression,
+  right: ts.Expression,
+): boolean {
+  const lt = checker.getTypeAtLocation(left);
+  const rt = checker.getTypeAtLocation(right);
+  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
+  if (lt.flags & opaque || rt.flags & opaque) return false;
+  for (const brand of ["Timestamp", "Duration", "Bytes"] as const) {
+    const lhsBranded = isBrandedType(lt, brand);
+    const rhsBranded = isBrandedType(rt, brand);
+    // If one side is definitely this brand and the other side isn't
+    // assignable to (or itself) this brand, the comparison can't yield
+    // a meaningful boolean.
+    if (lhsBranded && !rhsBranded) return true;
+    if (rhsBranded && !lhsBranded) return true;
+  }
+  return false;
 }
 
 function typesAreDisjoint(
@@ -3841,3 +4045,290 @@ function inlineSubstitutedFunctionParam(
   return result ?? "";
 }
 
+
+// ---------------------------------------------------------------------------
+// Branded-type constructor lowering (spec § Time and bytes, issue #6)
+//
+// timestamp(iso) / duration(d) / bytes(b) constructors from @celscript/core
+// lower to the corresponding CEL casts at the call site. Literal string
+// arguments are validated at compile time:
+//
+//   - timestamp("...") → RFC 3339 grammar (a subset that covers what CEL
+//     accepts portably: a year/month/day, optional time-of-day, optional
+//     fractional seconds, optional timezone offset or 'Z').
+//   - duration("...") → CEL duration grammar (sequence of unit-suffixed
+//     numbers, units: h / m / s / ms / us / µs / ns).
+//   - bytes("...") → emitted as a CEL byte-literal `b"..."`; the inner
+//     content is escaped to keep the literal valid (quotes, backslashes,
+//     non-printable bytes).
+//
+// Non-literal arguments pass through unchanged; the CEL runtime raises an
+// error if the value at evaluation time can't be parsed.
+// ---------------------------------------------------------------------------
+
+/**
+ * Lower a recognized branded-type constructor call into its CEL cast.
+ * The caller has already confirmed the callee resolves to the
+ * `@celscript/core` export.
+ */
+function emitBrandedConstructor(
+  kind: BrandedConstructorName,
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): string {
+  if (call.arguments.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${kind}()\` must be called with exactly one argument.`,
+        call,
+      ),
+    );
+    return "";
+  }
+  const arg = call.arguments[0];
+  if (!arg) return "";
+
+  // Literal-string arguments get format validation at compile time so the
+  // author hears about a bad timestamp / duration before the policy hits
+  // the runtime. Non-literal arguments (variable references, expressions)
+  // pass through to the runtime — CEL parses them on each evaluation.
+  if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
+    const literal = arg.text;
+    const validationError = validateBrandedLiteral(kind, literal);
+    if (validationError !== null) {
+      ctx.diagnostics.push(
+        diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX, validationError, arg),
+      );
+      return "";
+    }
+    if (kind === "bytes") {
+      // CEL byte-literal syntax: prefix the string literal with `b`. The
+      // inner content is the user's literal verbatim — TS already gave us
+      // the unescaped string value via `arg.text`, so we re-escape only
+      // the characters CEL string lexing requires (quotes, backslashes,
+      // and non-printable bytes via `\xHH`).
+      return `bytes(b"${escapeCelBytesLiteral(literal)}")`;
+    }
+    return `${kind}("${escapeCelStringLiteral(literal)}")`;
+  }
+
+  // Non-literal: emit the constructor with the compiled argument.
+  return `${kind}(${emit(arg, ctx)})`;
+}
+
+/**
+ * Validate the textual contents of a branded-type literal at compile time.
+ * Returns `null` on success, or an error message string explaining the
+ * failure. Each validator covers the portable subset that the reference
+ * CEL runtimes (cel-go, cel-cpp, cel-java) accept; runtime divergence
+ * here would defeat the purpose of compile-time validation.
+ */
+function validateBrandedLiteral(
+  kind: BrandedConstructorName,
+  literal: string,
+): string | null {
+  switch (kind) {
+    case "timestamp":
+      return validateRfc3339Timestamp(literal);
+    case "duration":
+      return validateCelDuration(literal);
+    case "bytes":
+      // Bytes literals accept any string — CEL allows arbitrary byte
+      // sequences. The escaper handles non-printable characters at emit
+      // time. No further validation is needed.
+      return null;
+  }
+}
+
+/**
+ * Validate an RFC 3339 timestamp literal. The grammar is documented at
+ * https://datatracker.ietf.org/doc/html/rfc3339#section-5.6, but the
+ * portable CEL subset is narrower: it accepts ISO 8601 timestamps with
+ * a 'T' time separator (not space), a 4-digit year, and either 'Z' or
+ * a `±HH:MM` offset for the timezone.
+ *
+ * We do a syntactic check via a regex and then a semantic check on the
+ * components (month 1–12, day 1–31, etc.) so the diagnostic catches
+ * "2026-13-01" before the CEL runtime would.
+ */
+function validateRfc3339Timestamp(s: string): string | null {
+  // CEL spec requires a full date-time-with-timezone — date-only and naive
+  // (no-tz) datetimes both error at runtime. We mirror that strictly so
+  // the compile-time check actually prevents the runtime error.
+  //
+  // Form: YYYY-MM-DDTHH:MM:SS(.fraction)?(Z | [+-]HH:MM)
+  const re =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/;
+  const m = re.exec(s);
+  if (!m) {
+    return `\`timestamp("...")\` argument is not a valid RFC 3339 timestamp (expected YYYY-MM-DDTHH:MM:SS[.fraction]<Z | ±HH:MM>): ${JSON.stringify(s)}.`;
+  }
+  const [, yyyy, mm, dd, hh, mi, ss, tz, _sign, tzh, tzm] = m;
+  if (
+    yyyy === undefined ||
+    mm === undefined ||
+    dd === undefined ||
+    hh === undefined ||
+    mi === undefined ||
+    ss === undefined ||
+    tz === undefined
+  ) {
+    return `\`timestamp("...")\` internal validation error parsing ${JSON.stringify(s)}.`;
+  }
+  const year = Number(yyyy);
+  const monthN = Number(mm);
+  const dayN = Number(dd);
+  if (monthN < 1 || monthN > 12) {
+    return `\`timestamp("...")\` month out of range (1-12): ${JSON.stringify(s)}.`;
+  }
+  // Day-of-month must be valid for the given month, including February's
+  // 28 / 29 split for leap years. Without this check, "2026-02-31" passes
+  // the static check and falls to the CEL runtime as a parse error.
+  const maxDay = daysInMonth(year, monthN);
+  if (dayN < 1 || dayN > maxDay) {
+    return `\`timestamp("...")\` day out of range (1-${String(maxDay)}) for ${yyyy}-${mm}: ${JSON.stringify(s)}.`;
+  }
+  if (Number(hh) > 23) {
+    return `\`timestamp("...")\` hour out of range (0-23): ${JSON.stringify(s)}.`;
+  }
+  if (Number(mi) > 59) {
+    return `\`timestamp("...")\` minute out of range (0-59): ${JSON.stringify(s)}.`;
+  }
+  // CEL accepts leap-second 60 per the spec; we follow.
+  if (Number(ss) > 60) {
+    return `\`timestamp("...")\` second out of range (0-60): ${JSON.stringify(s)}.`;
+  }
+  // Timezone offset (when not 'Z') must have legal HH and MM components.
+  // Without this check, "+99:99" would pass the regex but fail at runtime.
+  if (tz !== "Z") {
+    const tzHour = Number(tzh);
+    const tzMin = Number(tzm);
+    if (tzHour > 23) {
+      return `\`timestamp("...")\` timezone hour out of range (0-23): ${JSON.stringify(s)}.`;
+    }
+    if (tzMin > 59) {
+      return `\`timestamp("...")\` timezone minute out of range (0-59): ${JSON.stringify(s)}.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Days-in-month, including leap-year handling for February. Proleptic
+ * Gregorian: a year is a leap year iff it's divisible by 4, except
+ * century years that aren't divisible by 400.
+ */
+function daysInMonth(year: number, month: number): number {
+  switch (month) {
+    case 1:
+    case 3:
+    case 5:
+    case 7:
+    case 8:
+    case 10:
+    case 12:
+      return 31;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    case 2: {
+      const isLeap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      return isLeap ? 29 : 28;
+    }
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Validate a CEL duration literal: a sequence of unit-suffixed numbers.
+ * Supported units: `h`, `m`, `s`, `ms`, `us` / `µs`, `ns`. An optional
+ * leading sign is accepted. The grammar matches Go's `time.ParseDuration`
+ * (which the reference cel-go implementation defers to) modulo Unicode
+ * normalization of `µs`.
+ */
+function validateCelDuration(s: string): string | null {
+  if (s === "") {
+    return `\`duration("...")\` argument is empty.`;
+  }
+  // Tokenize: optional leading sign, then one-or-more (number, unit) pairs.
+  // The number can be a decimal (with optional fractional part).
+  const tokenRe = /(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g;
+  let pos = 0;
+  if (s.startsWith("+") || s.startsWith("-")) pos = 1;
+  if (pos === s.length) {
+    return `\`duration("...")\` argument has only a sign: ${JSON.stringify(s)}.`;
+  }
+  tokenRe.lastIndex = pos;
+  let consumed = pos;
+  let matches = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(s)) !== null) {
+    if (m.index !== consumed) break;
+    consumed = m.index + m[0].length;
+    matches += 1;
+  }
+  if (matches === 0 || consumed !== s.length) {
+    return `\`duration("...")\` argument is not a valid CEL duration: ${JSON.stringify(s)}. Expected unit-suffixed numbers like \`60s\`, \`1h30m\`, or \`100ms\`.`;
+  }
+  return null;
+}
+
+/**
+ * Escape a string for emission inside a CEL double-quoted string literal.
+ * CEL string literals follow the same escaping rules as C-style strings;
+ * we escape quotes, backslashes, and the standard whitespace controls.
+ * Non-printable bytes outside the basic set are emitted via `\xHH` so the
+ * CEL parser stays happy regardless of source encoding.
+ */
+function escapeCelStringLiteral(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch === 0x22) out += '\\"';       // "
+    else if (ch === 0x5c) out += "\\\\"; // \
+    else if (ch === 0x0a) out += "\\n";
+    else if (ch === 0x0d) out += "\\r";
+    else if (ch === 0x09) out += "\\t";
+    else if (ch < 0x20 || ch === 0x7f) {
+      out += "\\x" + ch.toString(16).padStart(2, "0");
+    } else {
+      out += s[i] ?? "";
+    }
+  }
+  return out;
+}
+
+/**
+ * Escape a string for emission inside a CEL byte-literal (`b"..."`).
+ *
+ * Bytes literals differ from string literals in one important way: byte
+ * values >= 0x7f are non-printable raw bytes and MUST be escaped as
+ * `\xHH` for portability across CEL runtimes (some parsers reject raw
+ * non-ASCII bytes inside `b"..."`). String literals treat the same
+ * codepoints as valid Unicode content and leave them in place. We
+ * share most of the logic but apply the wider escape range here.
+ */
+function escapeCelBytesLiteral(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch === 0x22) out += '\\"';       // "
+    else if (ch === 0x5c) out += "\\\\"; // \
+    else if (ch === 0x0a) out += "\\n";
+    else if (ch === 0x0d) out += "\\r";
+    else if (ch === 0x09) out += "\\t";
+    else if (ch < 0x20 || ch >= 0x7f) {
+      // Non-printable byte: escape as \xHH. Two-digit zero-padded hex.
+      // Covers DEL (0x7f) and the entire 0x80–0xFF range that previously
+      // emitted raw and broke portability.
+      out += "\\x" + ch.toString(16).padStart(2, "0");
+    } else {
+      out += s[i] ?? "";
+    }
+  }
+  return out;
+}

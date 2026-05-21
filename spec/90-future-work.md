@@ -229,6 +229,8 @@ If the implementation matches the "default to double" path, minor (spec document
 
 ## 90.5 `Timestamp` / `Duration` / `Bytes` branded types
 
+**Status: shipped (2026-05-20).** The branded value types and their constructor + accessor surface are now normative. The full specification lives in [`10-subset.md § Time and bytes`](./10-subset.md#time-and-bytes) and [`20-lowering.md § Time and bytes`](./20-lowering.md#time-and-bytes); the cross-brand `STATIC_TYPE_MISMATCH` defense is in [`30-authoring-surfaces.md`](./30-authoring-surfaces.md). The remainder of this section is preserved for historical context.
+
 ### Goal
 
 Real-world policy code is time-aware. Today celscript has no story for CEL's `timestamp` / `duration` / `bytes` value families.
