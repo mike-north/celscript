@@ -149,8 +149,11 @@ describe("new template spot-checks (spec-derived CEL assertions)", () => {
     //   slot 2 → cel.bind(third, size(segments) > 2 && segments[2] != null ? segments[2] : "fallback", …)
     expect(cel).toBeTruthy();
     expect(cel).toContain("cel.bind(first, segments[0]");
-    // Slot 1 must NOT appear as an indexed access binding (no `segments[1]` bind)
-    expect(cel).not.toContain("cel.bind(_, segments[1]");
+    // Slot 1 must NOT appear anywhere in the lowered CEL — a hole means no
+    // binding and no read. Checking for the literal substring `segments[1]`
+    // catches any temp-bind shape (`cel.bind(_, segments[1] …)` or a direct
+    // access `segments[1]`) that a regression could introduce.
+    expect(cel).not.toContain("segments[1]");
     // Slot 2 has a default guard
     expect(cel).toContain("segments[2]");
     expect(cel).toContain('"fallback"');

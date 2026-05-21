@@ -351,10 +351,15 @@ const abacTiered: Template = {
 //   - composing the result in a downstream comparison
 //
 // `ctx.user` is used as the initializer (rather than the bare `user` that
-// the synthesizer already destructures from ctx) because the compiler's
-// const-binding collection phase sees the initializer before any earlier
-// bindings are in scope. `ctx` is always the context parameter, so
-// `ctx.user` is always valid.
+// the synthesizer already destructures from ctx) because the compiler
+// emits a *destructuring* initializer during the binding-collection phase
+// (`expandDestructuringBinding` in `packages/compiler/src/visit.ts`),
+// before the surrounding `cel.bind` chain registers prior names in
+// `boundIdentifiers`. Flat `const x = user.tier;` works because that path
+// doesn't pre-emit the initializer — only destructuring patterns do. The
+// `ctx.<key>` form always resolves cleanly (the context parameter is
+// always in scope), so we use it as the receiver for destructuring even
+// though authors can write the bare form elsewhere.
 //
 // Lowers to:
 //   cel.bind(user, user,
@@ -382,9 +387,11 @@ return label === "enterprise";`,
 //   - slot 1 skipped (the hole emits no binding and preserves the index)
 //   - slot 2 bound to `third` with a default when the slot is absent or null
 //
-// `ctx.segments` is the initializer (not the bare `segments` name) for the
-// same reason as the object destructuring template above — `ctx` is always
-// in scope as the context parameter.
+// `ctx.segments` is the initializer (not the bare `segments` name) for
+// the same reason as the object destructuring template above — the
+// compiler's destructuring-binding expansion emits the initializer during
+// collection, before prior names register in `boundIdentifiers`. `ctx`
+// is the function parameter and always resolves.
 //
 // Lowers to:
 //   cel.bind(first, segments[0],
