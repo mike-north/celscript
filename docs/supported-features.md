@@ -491,6 +491,60 @@ export const anyMatching = celFn(
 
 Passing a non-inlineable value (a runtime function reference from the Context, an external function from a non-`celFn` module) for a function-typed parameter emits `CEL013 HELPER_PARAMETER_INVALID`.
 
+## Time and bytes (branded value types)
+
+CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `@celscript/core` — `string`-shaped at the type level, distinguished by phantom brand symbols.
+
+```ts
+import { expr, timestamp, duration } from "@celscript/core";
+import type { Timestamp, Duration } from "@celscript/core";
+
+export type Context = {
+  event: { at: Timestamp };
+  window: Duration;
+};
+
+export default expr<Context>((ctx) =>
+  ctx.event.at + ctx.window >= timestamp("2026-01-01T00:00:00Z") &&
+  ctx.event.at.getFullYear() === 2026
+);
+```
+
+→
+
+```cel
+event.at + window >= timestamp("2026-01-01T00:00:00Z") &&
+event.at.getFullYear() == 2026
+```
+
+**Constructors** (literal validation at compile time; non-literals pass through to CEL runtime parsing):
+
+- `timestamp(iso)` → `timestamp("<iso>")` — validates RFC 3339 grammar
+- `duration(d)` → `duration("<d>")` — validates CEL duration grammar (`60s`, `1h30m`, `100ms`, `-2h`)
+- `bytes(b)` → `bytes(b"<b>")` — CEL byte-literal syntax; non-printable bytes escaped as `\xHH`
+
+**Operators.** Comparison and arithmetic between two branded values of the same type pass through. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` is rejected by the brand-disagreement check with `CEL010 STATIC_TYPE_MISMATCH` — even though the brand is structurally a string, the CEL runtime representations diverge.
+
+```ts
+// Allowed
+ctx.start < ctx.end                  // Timestamp < Timestamp
+ctx.start + duration("1h")           // Timestamp + Duration → Timestamp
+ctx.end - ctx.start                  // Timestamp - Timestamp → Duration
+
+// Rejected with CEL010
+ctx.event.at === "2026-01-01T00:00:00Z"   // Timestamp vs string
+ctx.event.at === ctx.window               // Timestamp vs Duration
+```
+
+**Accessors.** Each accessor takes zero arguments and lowers identically:
+
+| Receiver | Methods |
+|---|---|
+| `Timestamp` | `.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()` |
+| `Duration` | `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()` |
+
+The accessors are type-level declarations on the branded types — they exist so the TypeChecker accepts the call inside a zone. At JS runtime, the underlying value is a plain string and the methods don't exist; `expr(...).eval(ctx)` therefore doesn't simulate timestamp accessors faithfully. Plain comparison and arithmetic on `Timestamp` strings DO work at runtime (RFC 3339 sorts lexicographically the same as it sorts as a date).
+
 ## Entry-point shape
 
 ```ts
@@ -546,6 +600,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@celscript/core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
 | 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@celscript/core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |

@@ -276,6 +276,50 @@ Helpers that recurse but don't match the shape MUST emit `RECURSION_SHAPE_UNSUPP
 
 The full lowering is in [`20-lowering.md § Tail-call recursion fold`](./20-lowering.md#tail-call-recursion-fold).
 
+### Time and bytes
+
+CEL has three primitive value families with no native TypeScript equivalent: `timestamp`, `duration`, and `bytes`. celscript exposes them as branded types in `@celscript/core` — `string`-shaped at the type level, distinguished by a phantom brand symbol, with constructors that lower to the corresponding CEL casts.
+
+```ts
+import { expr, timestamp, duration } from "@celscript/core";
+import type { Timestamp } from "@celscript/core";
+
+export type Context = { event: { at: Timestamp } };
+
+export default expr<Context>((ctx) =>
+  ctx.event.at >= timestamp("2026-01-01T00:00:00Z") &&
+  ctx.event.at <= timestamp("2026-12-31T23:59:59Z")
+);
+```
+
+**Constructors.** A conforming implementation MUST recognize calls to `timestamp(...)`, `duration(...)`, and `bytes(...)` whose callee resolves to the `@celscript/core` export and lower them to the corresponding CEL cast. Locally-named functions with the same names (shadowing the import) are NOT recognized — they fall through to the standard non-whitelisted-call rejection.
+
+| Constructor | Lowering | Literal validation |
+|---|---|---|
+| `timestamp(iso)` | `timestamp("<iso>")` | When `iso` is a string literal, RFC 3339 grammar; otherwise pass through. |
+| `duration(d)` | `duration("<d>")` | When `d` is a string literal, CEL duration grammar (unit-suffixed segments `h`, `m`, `s`, `ms`, `us`/`µs`, `ns`); otherwise pass through. |
+| `bytes(b)` | `bytes(b"<b>")` (CEL byte-literal syntax) | None — any string is a valid bytes payload. Non-printable bytes are escaped via `\xHH` at emit. |
+
+**Operators.** Comparison, arithmetic, and equality between two branded values of the same type are supported and pass through to CEL identically. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` MUST emit `STATIC_TYPE_MISMATCH` (`CEL010`) — even though the brand is structurally a `string`, the runtime representations diverge.
+
+| Operation | Result type |
+|---|---|
+| `t1 < t2`, `<=`, `>`, `>=`, `===`, `!==` (both `Timestamp`) | `boolean` |
+| `t + d`, `t - d` (`Timestamp` + `Duration`) | `Timestamp` |
+| `t1 - t2` (two `Timestamp`s) | `Duration` |
+| `d1 + d2`, `d1 - d2` (two `Duration`s) | `Duration` |
+| `bytes1 + bytes2` (two `Bytes`) | `Bytes` (TS widens to `string`; not preserved through `+`) |
+| `bytes1.length` | `number` (lowers to `size(bytes1)`) |
+
+**Accessors.** The branded types expose CEL's built-in accessor methods. Each accessor takes zero arguments and lowers identically.
+
+| Receiver | Methods |
+|---|---|
+| `Timestamp` | `.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()` |
+| `Duration` | `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()` |
+
+The full lowering is in [`20-lowering.md § Time and bytes`](./20-lowering.md#time-and-bytes).
+
 ## Inherently rejected forms
 
 Forms whose defining property can't survive CEL. Each is rejected with a specific diagnostic that names the surviving alternative.

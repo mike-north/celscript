@@ -80,6 +80,7 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | String methods | `.toLowerCase` → `lowerAscii`, `.toUpperCase` → `upperAscii`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring` |
 | `Math` namespace | `Math.min/max/abs/floor/ceil/round/trunc/sign/sqrt` → `math.…` (math extension) |
 | Type casts | `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)` |
+| Branded value types | `timestamp(iso)` / `duration(d)` / `bytes(b)` from `@celscript/core` lower to the CEL casts of the same name. Comparison, arithmetic, and accessor methods (`.getFullYear()`, `.getHours()`, etc.) on `Timestamp` / `Duration` pass through to the corresponding CEL method form. Cross-brand `===` (e.g. `Timestamp === string`) rejects with `CEL010 STATIC_TYPE_MISMATCH`. |
 | Bindings | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks |
 | Destructuring | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults |
 | User-defined helpers | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers, transitive calls, and the tail-call recursion fold (below); rejects non-tail recursion and non-`celFn` external calls |

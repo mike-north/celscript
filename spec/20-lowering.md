@@ -377,6 +377,51 @@ Rejection paths (the compiler MUST surface, not silently fall back to recursive 
 
 The fold runs before the standard helper-inlining path; specifically, before the recursion guard in `tryInlineCelFnCall`. Without that ordering the self-call inside the helper body would trigger `HELPER_BODY_INVALID` (`CEL012`) before the recognizer got a chance to fire.
 
+### Time and bytes
+
+The branded value types (`Timestamp` / `Duration` / `Bytes` from `@celscript/core`, issue #6) lower constructors to CEL casts and accessor methods to CEL methods of the same name. Call recognition is symbol-based — the callee MUST resolve to the `@celscript/core` export, not to a locally-named shadow.
+
+#### Constructors
+
+| TS | CEL | Compile-time validation |
+|---|---|---|
+| `timestamp("2026-01-01T00:00:00Z")` | `timestamp("2026-01-01T00:00:00Z")` | RFC 3339 grammar |
+| `timestamp(<NON-LITERAL>)` | `timestamp(<NON-LITERAL-CEL>)` | None — runtime parses on each eval |
+| `duration("60s")`, `duration("1h30m")` | `duration("...")` | CEL duration grammar (unit-suffixed segments) |
+| `duration(<NON-LITERAL>)` | `duration(<NON-LITERAL-CEL>)` | None |
+| `bytes("hello")` | `bytes(b"hello")` (CEL byte-literal syntax with `b` prefix) | None — any string is a valid bytes payload |
+| `bytes(<NON-LITERAL>)` | `bytes(<NON-LITERAL-CEL>)` | None |
+
+For `bytes(...)` literals, the emitter re-escapes the source string for CEL's byte-literal lexer: quotes / backslashes are backslash-escaped; non-printable bytes (`< 0x20` or `>= 0x7f`) become `\xHH`.
+
+#### Equality between a branded type and a non-matching peer
+
+| TS | CEL |
+|---|---|
+| `<BRAND-X> === <BRAND-X>` (same brand, both sides) | `<X1> == <X2>` |
+| `<BRAND-X> === <BRAND-Y>` (different brand) | **reject** `STATIC_TYPE_MISMATCH` (`CEL010`) |
+| `<BRAND> === string` / `<BRAND> === number` / `<BRAND> === Date` | **reject** `STATIC_TYPE_MISMATCH` (`CEL010`) |
+
+The check fires for `===` / `!==` only. Branded types are structurally `string & {brand}` — assignable to plain `string` — so the regular `typesAreDisjoint` check does NOT catch this case. A separate `hasBrandedTypeDisagreement` check fires when one side is a branded type and the other isn't the same brand.
+
+#### Arithmetic
+
+| TS | CEL | Result type |
+|---|---|---|
+| `<Timestamp> + <Duration>`, `<Timestamp> - <Duration>` | `<t> + <d>`, `<t> - <d>` | `Timestamp` (TS preserves through intersection) |
+| `<Timestamp1> - <Timestamp2>` | `<t1> - <t2>` | `Duration` (per CEL spec) |
+| `<Duration> + <Duration>`, `<Duration> - <Duration>` | `<d1> + <d2>`, `<d1> - <d2>` | `Duration` |
+| `<Bytes> + <Bytes>` (concat) | `<b1> + <b2>` | TS widens to `string` (brand not preserved through `+`); use `.length` or store the result into a `Bytes`-typed variable for further branded operations |
+
+#### Accessor methods
+
+| Receiver | Method | CEL |
+|---|---|---|
+| `Timestamp` | `.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()` | `<t>.<method>()` (identical name; zero arguments) |
+| `Duration` | `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()` | `<d>.<method>()` |
+
+Each accessor takes zero arguments. Passing arguments emits `DISALLOWED_SYNTAX`. The CEL `getX(tz)` time-zone-aware overloads aren't exposed in v0.1 — the brand declarations don't accept a string argument, and a unit's natural lowering doesn't depend on a configurable zone.
+
 ## 20.6 Type-only annotations (erasure)
 
 | TS | CEL |
