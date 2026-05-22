@@ -1,0 +1,406 @@
+/**
+ * Formula Bar chip-view styles.
+ *
+ * Ported from `~/Downloads/Formula editor/styles.css` and scoped under
+ * `.formula-bar-root` so nothing leaks into Monaco panes or other playground
+ * panels. Custom properties are defined in `chips-tokens.css`.
+ *
+ * Sections stripped for this PR (read-only shell):
+ *   - Typeahead dropdown (.dropdown, .cell-input-wrap, .cell-input)
+ *   - Tweaks panel (.page, .brand, .title, .subtitle, .crumbs)
+ *   - Inspector panel (.inspector, .panel, .kv, .tree, .diags)
+ *   - Tooltip (.tt)
+ *   - CEL lowering preview (.lower)
+ * Those come in PR 3 and later.
+ */
+
+/* ============ Shell ============ */
+.formula-bar-root {
+  font-family: "JetBrains Mono", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  color: var(--chip-text);
+}
+
+.formula-bar-root .fb-bar {
+  background: var(--chip-surface);
+  border: 1px solid var(--chip-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* ============ Header strip ============ */
+.formula-bar-root .fb-head {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--chip-surface-2);
+  border-bottom: 1px solid var(--chip-border);
+  gap: 10px;
+}
+
+.formula-bar-root .fb-head .fb-fx {
+  font-family: "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--chip-text-mute);
+  font-size: 15px;
+  width: 20px;
+  text-align: center;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.formula-bar-root .fb-head .fb-lang {
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--chip-text-faint);
+  padding: 2px 6px;
+  border: 1px solid var(--chip-border);
+  border-radius: 4px;
+  background: var(--chip-surface);
+  flex-shrink: 0;
+}
+
+.formula-bar-root .fb-head .fb-label {
+  font-size: 12px;
+  color: var(--chip-text-mute);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.formula-bar-root .fb-head .fb-badge {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--chip-text-faint);
+  padding: 2px 6px;
+  border: 1px solid var(--chip-border);
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* ============ Formula body ============ */
+.formula-bar-root .fb-body {
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.8;
+  position: relative;
+  min-height: 56px;
+}
+
+.formula-bar-root .fb-formula {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  row-gap: 5px;
+  outline: none;
+}
+
+/* ============ Chip primitive ============ */
+.formula-bar-root .chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--chip-text);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  position: relative;
+  white-space: nowrap;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 120ms, box-shadow 120ms, border-color 120ms;
+  /* Chips are buttons; default button outline is suppressed in favor of our custom ring */
+  outline: none;
+}
+
+.formula-bar-root .chip:hover {
+  box-shadow: 0 0 0 1px var(--chip-border-strong);
+}
+
+.formula-bar-root .chip[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--chip-accent), 0 0 0 4px var(--chip-accent-ring);
+  z-index: 2;
+}
+
+/* ============ Chip kinds ============ */
+.formula-bar-root .chip.kind-ctx {
+  color: var(--chip-ctx-fg);
+  background: var(--chip-ctx-bg);
+}
+
+.formula-bar-root .chip.kind-binding {
+  color: var(--chip-binding-fg);
+  background: var(--chip-binding-bg);
+}
+
+.formula-bar-root .chip.kind-ident {
+  color: var(--chip-ident-fg);
+  background: var(--chip-ident-bg);
+}
+
+.formula-bar-root .chip.kind-memberSeg {
+  color: var(--chip-member-fg);
+  background: var(--chip-member-bg);
+}
+
+.formula-bar-root .chip.kind-method {
+  color: var(--chip-method-fg);
+  background: var(--chip-method-bg);
+}
+
+.formula-bar-root .chip.kind-arrayMacro {
+  color: var(--chip-macro-fg);
+  background: var(--chip-macro-bg);
+  font-weight: 600;
+}
+
+.formula-bar-root .chip.kind-string {
+  color: var(--chip-string-fg);
+  background: var(--chip-string-bg);
+}
+
+.formula-bar-root .chip.kind-number {
+  color: var(--chip-number-fg);
+  background: var(--chip-number-bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.formula-bar-root .chip.kind-bool,
+.formula-bar-root .chip.kind-null {
+  color: var(--chip-bool-fg);
+  background: var(--chip-bool-bg);
+}
+
+.formula-bar-root .chip.kind-param {
+  color: var(--chip-param-fg);
+  background: var(--chip-param-bg);
+  font-style: italic;
+}
+
+.formula-bar-root .chip.kind-template {
+  color: var(--chip-string-fg);
+  background: var(--chip-string-bg);
+  font-style: italic;
+}
+
+.formula-bar-root .chip.kind-builtin {
+  color: var(--chip-builtin-fg);
+  background: var(--chip-builtin-bg);
+}
+
+.formula-bar-root .chip.kind-error {
+  color: var(--chip-error-fg);
+  background: var(--chip-error-bg);
+  text-decoration: underline wavy var(--chip-error-fg);
+}
+
+.formula-bar-root .chip.kind-placeholder {
+  color: var(--chip-placeholder-fg);
+  background: var(--chip-placeholder-bg);
+  font-style: italic;
+  border: 1px dashed var(--chip-border-strong);
+}
+
+.formula-bar-root .chip.kind-keyword {
+  color: var(--chip-text-mute);
+  background: transparent;
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+/* ============ Function-callee chips ============ */
+/* Callee chips show an open-paren badge fused to their right edge */
+.formula-bar-root .chip[data-role="callee"] {
+  padding-right: 4px;
+}
+
+.formula-bar-root .chip[data-role="callee"]::after {
+  content: "(";
+  margin-left: 5px;
+  margin-right: -2px;
+  font-weight: 600;
+  color: var(--chip-paren-fg);
+  opacity: 0.78;
+  font-size: 12px;
+}
+
+/* ============ Path connectors ============ */
+.formula-bar-root .chip .chip-conn {
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 11px;
+  margin-right: 1px;
+  color: var(--chip-paren-fg);
+  opacity: 0.55;
+}
+
+.formula-bar-root .chip .chip-name {
+  display: inline-block;
+}
+
+/* Optional chain: faint amber underline cue + connector highlight */
+.formula-bar-root .chip[data-optional="true"] .chip-conn {
+  color: var(--chip-optchain-fg);
+  opacity: 1;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.formula-bar-root .chip[data-optional="true"] {
+  background-image: linear-gradient(to top, rgba(241, 182, 90, 0.30), rgba(241, 182, 90, 0.30));
+  background-size: 100% 1.5px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+}
+
+/* ============ Operators ============ */
+.formula-bar-root .chip.kind-op {
+  color: var(--chip-op-fg);
+  background: transparent;
+  font-weight: 600;
+  padding: 0 4px;
+  margin: 0 2px;
+}
+
+.formula-bar-root .chip.kind-op[data-op-kind="nullish"] {
+  color: var(--chip-nullish-fg);
+}
+
+.formula-bar-root .chip.kind-op[data-op-kind="logical"] {
+  color: var(--chip-text);
+  background: rgba(110, 139, 255, 0.08);
+  border-radius: 4px;
+}
+
+.formula-bar-root .chip.kind-op[data-op-kind="equality"] {
+  color: var(--chip-text-mute);
+}
+
+.formula-bar-root .chip.kind-unary {
+  color: var(--chip-op-fg);
+  background: transparent;
+  font-weight: 600;
+  padding: 0 4px;
+  margin: 0 1px;
+}
+
+.formula-bar-root .chip.kind-arrow {
+  color: var(--chip-arrow-fg);
+  background: transparent;
+  font-weight: 500;
+  padding: 0 4px;
+}
+
+/* ============ Parens ============ */
+.formula-bar-root .chip.kind-paren {
+  color: var(--chip-paren-fg);
+  background: transparent;
+  padding: 0 3px;
+  font-weight: 600;
+  font-size: 13px;
+  margin: 0 -1px;
+  cursor: pointer;
+}
+
+/* The open paren for call/method/macro is visually merged into the callee's
+   fused "(" badge — hide it but keep it in the DOM for the group highlight. */
+.formula-bar-root .chip.kind-paren[data-paren="open"][data-owner-kind="call"],
+.formula-bar-root .chip.kind-paren[data-paren="open"][data-owner-kind="method"],
+.formula-bar-root .chip.kind-paren[data-paren="open"][data-owner-kind="macro"],
+.formula-bar-root .chip.kind-paren[data-paren="open"][data-owner-kind="builtin"] {
+  margin-left: -4px;
+  opacity: 0;
+  width: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+/* Depth-tinted parens */
+.formula-bar-root .chip.kind-paren[data-depth="0"] { color: var(--chip-paren-depth-0); }
+.formula-bar-root .chip.kind-paren[data-depth="1"] { color: var(--chip-paren-depth-1); }
+.formula-bar-root .chip.kind-paren[data-depth="2"] { color: var(--chip-paren-depth-2); }
+.formula-bar-root .chip.kind-paren[data-depth="3"] { color: var(--chip-paren-depth-3); }
+
+/* ============ Punctuation (commas, semicolons) ============ */
+.formula-bar-root .chip.kind-punct {
+  color: var(--chip-text-mute);
+  padding: 0 4px 0 0;
+  margin-left: -3px;
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* Newline punct chips (between block statements) get a block display so they
+   force a visual line break in the flex container. */
+.formula-bar-root .chip.kind-punct[data-newline="true"] {
+  flex-basis: 100%;
+  height: 0;
+  padding: 0;
+  margin: 0;
+  pointer-events: none;
+}
+
+/* ============ Group hover highlighting ============ */
+.formula-bar-root .chip.out-of-group {
+  opacity: 0.32;
+  filter: saturate(0.55);
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+
+.formula-bar-root .chip.in-active-group {
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+
+.formula-bar-root .chip.kind-paren.active-anchor,
+.formula-bar-root .chip[data-role="callee"].active-anchor {
+  background: var(--chip-accent-soft) !important;
+  color: var(--chip-accent) !important;
+  box-shadow: inset 0 0 0 1.5px var(--chip-accent-ring);
+  opacity: 1 !important;
+  filter: none !important;
+}
+
+/* ============ Legend / toolbar ============ */
+.formula-bar-root .fb-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--chip-border);
+  background: var(--chip-surface-2);
+}
+
+.formula-bar-root .fb-legend-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--chip-surface);
+  border: 1px solid var(--chip-border);
+  font-size: 10px;
+  color: var(--chip-text-mute);
+}
+
+.formula-bar-root .fb-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
