@@ -1018,11 +1018,21 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // membership form — which is the syntactic default and what bare CEL
     // would expect for arrays.
     if (method === "includes") {
-      if (node.arguments.length !== 1) {
+      if (node.arguments.length === 0) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
             "`.includes()` must be called with exactly one argument.",
+            node
+          )
+        );
+        return EMPTY_FRAGMENT;
+      }
+      if (node.arguments.length > 1) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.includes()` takes exactly one value argument in celscript. JavaScript's optional `fromIndex` / position argument has no CEL equivalent.",
             node
           )
         );
@@ -1065,6 +1075,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 
     const macro = (ARRAY_MACRO_MAP as Record<string, string | undefined>)[method];
     if (macro !== undefined) {
+      // JavaScript array methods accept an optional `thisArg`, but CEL macros
+      // bind only the element/key and callback body. Reject extra method
+      // arguments before lowering so we never pretend the `this` binding exists.
+      if (node.arguments.length > 1) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` takes exactly one arrow-function callback in celscript. JavaScript's optional \`thisArg\` has no CEL equivalent.`,
+            node
+          )
+        );
+        return EMPTY_FRAGMENT;
+      }
       if (!objectKeysTarget && !typeHasListMethodSemantics(ctx.checker, target)) {
         ctx.diagnostics.push(
           diag(
