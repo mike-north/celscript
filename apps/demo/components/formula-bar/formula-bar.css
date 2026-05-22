@@ -377,6 +377,270 @@
   filter: none !important;
 }
 
+/* ============ Tooltip ============ */
+/*
+ * .fb-tooltip — floating chip tooltip.
+ *
+ * Fixed-positioned so it escapes overflow:hidden containers. The
+ * .fb-tooltip-show modifier makes it visible (opacity + translateY).
+ * Ported from ~/Downloads/Formula editor/styles.css (.tt ruleset).
+ */
+.formula-bar-root .fb-tooltip {
+  position: fixed;
+  z-index: 50;
+  background: #1a1814;
+  color: #faf8f1;
+  border-radius: 8px;
+  padding: 10px 12px;
+  max-width: 320px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 120ms, transform 120ms;
+}
+
+.formula-bar-root .fb-tooltip.fb-tooltip-show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.formula-bar-root .fb-tooltip .fb-tt-kind {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #b5ac97;
+  margin-bottom: 4px;
+  font-family: inherit;
+}
+
+.formula-bar-root .fb-tooltip .fb-tt-mono {
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color: #f2ebd7;
+}
+
+.formula-bar-root .fb-tooltip .fb-tt-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: #c7bfab;
+}
+
+.formula-bar-root .fb-tooltip.fb-tooltip-err {
+  background: #441616;
+}
+
+.formula-bar-root .fb-tooltip.fb-tooltip-err .fb-tt-kind {
+  color: #fca5a5;
+}
+
+.formula-bar-root .fb-tooltip .fb-tt-err-msg {
+  color: #fca5a5;
+}
+
+/* ============ Inspector ============ */
+/*
+ * Two-panel inspector layout — Inspector (1.2fr) + AST (1fr).
+ * Ported from ~/Downloads/Formula editor/styles.css (.inspector ruleset).
+ */
+.formula-bar-root .fb-inspector {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 820px) {
+  .formula-bar-root .fb-inspector {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- Panel shell ---- */
+.formula-bar-root .fb-panel {
+  background: var(--chip-surface);
+  border: 1px solid var(--chip-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.formula-bar-root .fb-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--chip-border);
+  background: var(--chip-surface-2);
+}
+
+.formula-bar-root .fb-panel-title {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin: 0;
+  color: var(--chip-text-mute);
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.formula-bar-root .fb-panel-tag {
+  font-family: inherit;
+  font-size: 10px;
+  color: var(--chip-text-mute);
+  padding: 2px 6px;
+  border: 1px solid var(--chip-border);
+  border-radius: 4px;
+}
+
+.formula-bar-root .fb-panel-body {
+  padding: 12px 14px;
+}
+
+/* ---- Key-value table ---- */
+.formula-bar-root .fb-kv {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  row-gap: 7px;
+  font-size: 12.5px;
+}
+
+.formula-bar-root .fb-kv-k {
+  color: var(--chip-text-mute);
+  font-family: inherit;
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.formula-bar-root .fb-kv-v {
+  color: var(--chip-text);
+}
+
+.formula-bar-root .fb-kv-v code {
+  font-family: inherit;
+  font-size: 11.5px;
+  background: var(--chip-surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--chip-border);
+}
+
+.formula-bar-root .fb-kv-error {
+  color: var(--chip-error-fg);
+}
+
+.formula-bar-root .fb-kv-groups {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* ---- Empty state ---- */
+.formula-bar-root .fb-inspector-empty {
+  color: var(--chip-text-faint);
+  font-size: 12px;
+  font-style: italic;
+  line-height: 1.55;
+}
+
+/* ---- Section title ---- */
+.formula-bar-root .fb-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 8px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chip-text-faint);
+  font-weight: 600;
+}
+
+.formula-bar-root .fb-section-title::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--chip-border);
+}
+
+/* ---- CEL lowering preview ---- */
+.formula-bar-root .fb-lower {
+  font-family: inherit;
+  font-size: 12px;
+  background: var(--chip-surface-2);
+  border: 1px solid var(--chip-border);
+  border-radius: 7px;
+  padding: 9px 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--chip-text);
+  line-height: 1.7;
+}
+
+.formula-bar-root .fb-lower .cel-key {
+  color: #1e40af;
+}
+
+.formula-bar-root .fb-lower .cel-str {
+  color: var(--chip-string-fg);
+}
+
+.formula-bar-root .fb-lower .cel-num {
+  color: var(--chip-number-fg);
+}
+
+/* ---- AST tree ---- */
+.formula-bar-root .fb-tree {
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.formula-bar-root .fb-tree-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 1px 2px;
+  border-radius: 4px;
+  cursor: pointer;
+  outline: none;
+}
+
+.formula-bar-root .fb-tree-row:hover {
+  background: var(--chip-surface-2);
+}
+
+.formula-bar-root .fb-tree-row[data-selected="true"] {
+  background: var(--chip-accent-soft);
+  outline: 1px solid var(--chip-accent-ring);
+}
+
+.formula-bar-root .fb-tree-badge {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--chip-text-mute);
+  background: var(--chip-surface-2);
+  border: 1px solid var(--chip-border);
+  border-radius: 3px;
+  padding: 0 4px;
+  min-width: 50px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.formula-bar-root .fb-tree-lbl {
+  color: var(--chip-text);
+  font-family: inherit;
+}
+
+.formula-bar-root .fb-tree-indent {
+  display: inline-block;
+  width: 14px;
+  flex-shrink: 0;
+}
+
 /* ============ Legend / toolbar ============ */
 .formula-bar-root .fb-legend {
   display: flex;

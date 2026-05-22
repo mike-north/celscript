@@ -4,9 +4,15 @@
  * FormulaBar — top-level chip-view component.
  *
  * Accepts a `ChipNode` AST, calls `flattenForRender()` to produce the linear
- * token stream, and renders a row of chips. Manages selection and active-group
- * hover state internally. No Monaco sync, no body-text regeneration — those
- * come in PR 8.
+ * token stream, and renders a row of chips. Manages selection, active-group
+ * hover state, and tooltip state internally.
+ *
+ * PR 3 additions over PR 2:
+ *  - `useTooltip` hook — shows a floating tooltip on chip hover.
+ *  - `<Tooltip>` — floating tooltip rendered directly in this component.
+ *  - `<Inspector>` — two-panel inspector below the chip strip.
+ *
+ * No Monaco sync, no body-text regeneration — those come in PR 8.
  *
  * Used in Playground when `view === "chips"`.
  */
@@ -14,6 +20,8 @@
 import { useMemo, useState } from "react";
 import { type ChipNode, flattenForRender } from "@mike-north/celscript-chip-ast";
 import { Chip } from "./chip";
+import { Tooltip, useTooltip } from "./tooltip";
+import { Inspector } from "./inspector";
 import "./formula-bar.css";
 import "./chips-tokens.css";
 
@@ -55,7 +63,8 @@ const LEGEND_SWATCHES: SwatchDef[] = [
 // ---------------------------------------------------------------------------
 
 /**
- * Renders a chip-AST as a read-only row of colored chips.
+ * Renders a chip-AST as a read-only row of colored chips with tooltip,
+ * selection, and an inspector panel.
  *
  * Selection state (which chip is "focused") and active-group hover state are
  * managed here. Neither escapes to the parent — wiring to Monaco and body text
@@ -68,6 +77,7 @@ export function FormulaBar({
   const tokens = useMemo(() => flattenForRender(ast), [ast]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
+  const { tip, show, hide } = useTooltip();
 
   const handleSelect = (id: string): void => {
     setSelectedId((prev) => (prev === id ? null : id));
@@ -112,6 +122,8 @@ export function FormulaBar({
                   activeGroup={activeGroup}
                   onSelect={handleSelect}
                   onHoverGroup={handleHoverGroup}
+                  onMouseEnter={show}
+                  onMouseLeave={hide}
                 />
               </div>
             ))}
@@ -132,6 +144,17 @@ export function FormulaBar({
           ))}
         </div>
       </div>
+
+      {/* Floating tooltip — outside the chip strip so it escapes overflow clips */}
+      <Tooltip tip={tip} />
+
+      {/* Inspector panel — below the chip bar */}
+      <Inspector
+        tokens={tokens}
+        selectedId={selectedId}
+        ast={ast}
+        onSelect={handleSelect}
+      />
     </div>
   );
 }
