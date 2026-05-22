@@ -1120,6 +1120,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (param.dotDotDotToken || param.initializer) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` callback parameters cannot use rest or default syntax. CEL macros bind exactly one element value.`,
+            param,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       if (!ts.isIdentifier(param.name)) {
         ctx.diagnostics.push(
           diag(
@@ -1198,6 +1208,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // these, but the method form reads identically to the JS source.
     const stringMethodCel = STRING_METHOD_MAP[method];
     if (stringMethodCel !== undefined) {
+      if (!typeHasStringMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            `\`.${method}()\` is only supported on string receivers. Other receiver types may have custom JavaScript methods that CEL cannot model.`,
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const argFrags: Fragment[] = [];
       for (const arg of node.arguments) {
         if (ts.isArrowFunction(arg)) {

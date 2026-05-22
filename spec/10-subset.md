@@ -105,6 +105,8 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Receiver-method combination | Why rejected |
 |---|---|
 | Array `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
+| Array macro callbacks with extra, rest, defaulted, or destructured parameters | `CEL001 DISALLOWED_SYNTAX` or `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` — CEL macros bind exactly one element value |
+| String methods on statically non-string receivers | `CEL004 UNSUPPORTED_ARRAY_METHOD` — JavaScript objects can define methods with these names, but CEL string methods only apply to strings |
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
 | String `.slice(-n)` (literal negative index) | `CEL001 DISALLOWED_SYNTAX` — CEL `substring` requires non-negative indices |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |

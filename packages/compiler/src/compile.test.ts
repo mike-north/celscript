@@ -249,6 +249,15 @@ describe("compile — array macros", () => {
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
+  it("rejects macro callbacks with rest or default parameters", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "ctx.items.some((...items) => items.length > 0)"),
+      compileTyped("{ items: string[] }", 'ctx.items.every((item = "fallback") => item.length > 0)'),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
 });
 
 describe("compile — builtins", () => {
@@ -366,6 +375,17 @@ describe("compile — string method passthroughs", () => {
     expect(celOf('ctx.path.replace("/old", "/new")')).toBe(
       'path.replace("/old", "/new")'
     );
+  });
+  it("rejects string methods on typed non-string receivers", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", 'ctx.items.startsWith("admin")'),
+      compileTyped("{ user: { name: string } }", "ctx.user.toLowerCase()"),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 });
 
@@ -2153,6 +2173,17 @@ describe("compile — destructuring bindings (#8)", () => {
       // can't survive the lift. Authors should destructure inside the body.
       const r = compileExpr(
         "ctx.users.some(({ active }) => active)"
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DESTRUCTURE_IN_MACRO_CALLBACK
+        )
+      ).toBe(true);
+    });
+
+    it("CEL019: destructured macro callback with a default is still rejected as destructuring", () => {
+      const r = compileExpr(
+        "ctx.users.some(({ active } = { active: false }) => active)"
       );
       expect(
         r.diagnostics.some(
