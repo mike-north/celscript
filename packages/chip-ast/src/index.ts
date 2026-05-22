@@ -1,5 +1,5 @@
 /**
- * Public API of `@celscript/chip-ast`.
+ * Public API of `@mike-north/celscript-chip-ast`.
  *
  * The contract here is consumed by five downstream PRs (chip-bridge,
  * chip-renderer, ts-to-chip, chip-to-ts, demo wiring). Adding or removing

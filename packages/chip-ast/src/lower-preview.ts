@@ -2,7 +2,7 @@
  * Display-only CEL preview for a chip-AST node.
  *
  * **This is NOT the source of truth.** The authoritative TS-to-CEL
- * lowering lives in `@celscript/compiler`. This module ships a small,
+ * lowering lives in `@mike-north/celscript-compiler`. This module ships a small,
  * best-effort renderer so that:
  *
  * - Chip tooltips can show "lowers to CEL `…`" without round-tripping
@@ -13,7 +13,7 @@
  * The string this function returns is the chip view's local approximation.
  * When the real compiler-produced CEL is available (PR 5+), the renderer
  * prefers it. This module exists to keep PR 2/3 functional without
- * requiring a compiler dependency in `@celscript/chip-ast`.
+ * requiring a compiler dependency in `@mike-north/celscript-chip-ast`.
  *
  * Ported from `~/Downloads/Formula editor/flatten.jsx`'s `lowerToCel`,
  * extended for the broader node taxonomy (`unary`, `ternary`,

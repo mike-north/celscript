@@ -22,7 +22,7 @@
  *   - `lowerToCelPreview` (this package): display-only CEL preview used
  *     in tooltips.
  *   - `chipAstToTs` (PR 7): synthesises a TS AST and pretty-prints it.
- *   - `@celscript/chip-bridge` (PR 5): joins chip-AST ranges to the
+ *   - `@mike-north/celscript-chip-bridge` (PR 5): joins chip-AST ranges to the
  *     compiler's source map.
  *
  * The public contract (the exact set of node kinds and their field shapes)

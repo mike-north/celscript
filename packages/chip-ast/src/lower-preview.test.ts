@@ -4,7 +4,7 @@
  * The preview is a tooltip approximation, NOT the real lowering — these
  * tests guard against regressions in the structural rendering (binding
  * gets `ctx.` prepended, `===` becomes `==`, etc.) but make no claim
- * about parity with `@celscript/compiler` output.
+ * about parity with `@mike-north/celscript-compiler` output.
  */
 
 import { describe, expect, it } from "vitest";
