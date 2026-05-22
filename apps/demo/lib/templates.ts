@@ -331,6 +331,217 @@ const abacTiered: Template = {
 };
 
 // ---------------------------------------------------------------------------
+// New templates — cover the TS subset not shown above.
+//
+// Ordering follows the same ascending-complexity convention. Each template
+// targets one or more celscript features from the campaign's coverage list:
+//   A  Object destructuring with rename + default in a const
+//   B  Array destructuring with a skipped slot (hole) and a default value
+//   C  Branded constructors — timestamp / duration / bytes
+//   D  Nested macros — .some whose predicate body contains .every
+//   E  True IIFE binding scope — ((arg) => expr)(value) lowering to cel.bind
+//   F  IIFE with object-destructured parameter
+// ---------------------------------------------------------------------------
+
+// A — Object destructuring with rename and default.
+//
+// `const { tier: label = "free" } = ctx.user;` shows three features at once:
+//   - renaming the property to a different binding name (tier → label)
+//   - providing a default that fires when the property is absent / null
+//   - composing the result in a downstream comparison
+//
+// `ctx.user` is used as the initializer (rather than the bare `user` that
+// the synthesizer already destructures from ctx) because the compiler
+// emits a *destructuring* initializer during the binding-collection phase
+// (`expandDestructuringBinding` in `packages/compiler/src/visit.ts`),
+// before the surrounding `cel.bind` chain registers prior names in
+// `boundIdentifiers`. Flat `const x = user.tier;` works because that path
+// doesn't pre-emit the initializer — only destructuring patterns do. The
+// `ctx.<key>` form always resolves cleanly (the context parameter is
+// always in scope), so we use it as the receiver for destructuring even
+// though authors can write the bare form elsewhere.
+//
+// Lowers to:
+//   cel.bind(user, user,
+//     cel.bind(label, user.tier == null ? "free" : user.tier,
+//       label == "enterprise"))
+const objDestructureRename: Template = {
+  id: "obj-destructure-rename",
+  name: "Object destructuring — rename + default",
+  complexity: 3,
+  description:
+    "`const { tier: label = 'free' } = ctx.user` renames and defaults in one step; lowers to a null-check ternary cel.bind.",
+  kind: "valid",
+  mode: "function-body",
+  context: `export type Context = {
+  user: { tier?: string };
+};`,
+  body: `const { tier: label = "free" } = ctx.user;
+return label === "enterprise";`,
+};
+
+// B — Array destructuring with a hole and a default.
+//
+// `const [first, , third = "fallback"] = ctx.segments;` shows:
+//   - slot 0 bound to `first`
+//   - slot 1 skipped (the hole emits no binding and preserves the index)
+//   - slot 2 bound to `third` with a default when the slot is absent or null
+//
+// `ctx.segments` is the initializer (not the bare `segments` name) for
+// the same reason as the object destructuring template above — the
+// compiler's destructuring-binding expansion emits the initializer during
+// collection, before prior names register in `boundIdentifiers`. `ctx`
+// is the function parameter and always resolves.
+//
+// Lowers to:
+//   cel.bind(first, segments[0],
+//     cel.bind(third,
+//       size(segments) > 2 && segments[2] != null ? segments[2] : "fallback",
+//       first + "/" + third))
+const arrDestructureHoles: Template = {
+  id: "arr-destructure-holes",
+  name: "Array destructuring — holes + default",
+  complexity: 3,
+  description:
+    "`const [first, , third = 'fallback'] = ctx.segments` skips slot 1 and defaults slot 2; lowers to indexed cel.binds.",
+  kind: "valid",
+  mode: "function-body",
+  context: `export type Context = {
+  segments: string[];
+};`,
+  body: `const [first, , third = "fallback"] = ctx.segments;
+return first + "/" + third;`,
+};
+
+// C — Branded constructors: timestamp + duration.
+//
+// Compares an event timestamp to a fixed epoch and checks the operation
+// completed within a duration budget. Both `timestamp(...)` and `duration(...)`
+// lower directly to their CEL equivalents.
+//
+// The extra imports live in the context field so the synthesizer includes them
+// in the generated snippet ahead of the zone. The compiler's import scanner
+// merges the two `@celscript/core` imports, then recognises `timestamp` and
+// `duration` as whitelisted constructors.
+const brandedTimestampWindow: Template = {
+  id: "branded-timestamp-window",
+  name: "Branded constructors — timestamp + duration",
+  complexity: 3,
+  description:
+    "timestamp() and duration() lower to their native CEL equivalents; the comparison checks an event falls inside a maintenance window.",
+  kind: "valid",
+  mode: "expression",
+  context: `import { timestamp, duration } from "@celscript/core";
+import type { Timestamp, Duration } from "@celscript/core";
+
+export type Context = {
+  event: { at: Timestamp; elapsed: Duration };
+};`,
+  body: `event.at >= timestamp("2025-01-01T00:00:00Z") &&
+  event.elapsed <= duration("5m")`,
+};
+
+// C (bytes variant) — bytes branded constructor.
+//
+// Compares a raw payload field against a known byte sequence. The TS string
+// literal is UTF-8 encoded at compile time; the CEL output uses `b"..."` byte
+// literal syntax.
+const brandedBytesCompare: Template = {
+  id: "branded-bytes-compare",
+  name: "Branded constructors — bytes comparison",
+  complexity: 3,
+  description:
+    "bytes() UTF-8 encodes the string literal at compile time; the CEL output uses b\"...\" byte-literal syntax.",
+  kind: "valid",
+  mode: "expression",
+  context: `import { bytes } from "@celscript/core";
+import type { Bytes } from "@celscript/core";
+
+export type Context = {
+  payload: Bytes;
+};`,
+  body: `payload === bytes("AAAA")`,
+};
+
+// D — Nested macros: .some whose predicate body contains .every.
+//
+// "Does any team grant a permission that ALL required scopes cover?"
+// The outer .some iterates over teams; the inner .every checks that every
+// required scope appears in that team's permission list.
+//
+// Lowers to:
+//   teams.exists(t, required.all(s, t.permissions.exists(p, p == s)))
+const nestedMacrosSomeEvery: Template = {
+  id: "nested-macros-some-every",
+  name: "Nested macros — .some(…every(…))",
+  complexity: 4,
+  description:
+    "Outer .some iterates teams; inner .every checks each required scope is covered — demonstrates two levels of CEL macro nesting.",
+  kind: "valid",
+  mode: "expression",
+  context: `export type Context = {
+  teams: { permissions: string[] }[];
+  required: string[];
+};`,
+  body: `teams.some(
+  (t) => required.every((s) => t.permissions.some((p) => p === s))
+)`,
+};
+
+// E — True IIFE binding scope: ((arg) => body)(value).
+//
+// The IIFE form avoids repeating a computed sub-expression:
+//   ((avg) => avg > 100 && avg < 200)((a + b + c) / 3)
+// Unlike the `const`-based form in `iifeSharedSubexpression`, this uses the
+// real immediately-invoked arrow, which the compiler lifts identically to a
+// `cel.bind` for the outer parameter.
+//
+// Lowers to:
+//   cel.bind(avg, (a + b + c) / 3, avg > 100 && avg < 200)
+const iifeArgBinding: Template = {
+  id: "iife-arg-binding",
+  name: "IIFE arg binding — compute once, test twice",
+  complexity: 3,
+  description:
+    "((avg) => avg > 100 && avg < 200)((a + b + c) / 3) — true IIFE form; lowers to cel.bind just like the const spelling.",
+  kind: "valid",
+  mode: "expression",
+  context: `export type Context = {
+  a: number;
+  b: number;
+  c: number;
+};`,
+  body: `((avg) => avg > 100 && avg < 200)((a + b + c) / 3)`,
+};
+
+// F — IIFE with an object-destructured parameter.
+//
+// The compiler lifts IIFE destructuring the same way it lifts object
+// destructuring in `const` — each field becomes its own `cel.bind` layer.
+//
+//   (({ user, req }) => user.role === "admin" || req.method === "GET")(ctx)
+//
+// Lowers to:
+//   cel.bind(user, user, cel.bind(req, req,
+//     user.role == "admin" || req.method == "GET"))
+const iifeObjDestructure: Template = {
+  id: "iife-obj-destructure",
+  name: "IIFE destructured param — object pattern",
+  complexity: 4,
+  description:
+    "(({ user, req }) => …)(ctx) — destructuring in an IIFE parameter; each field expands to its own cel.bind layer.",
+  kind: "valid",
+  mode: "expression",
+  context: `export type Context = {
+  user: { role: string };
+  req: { method: string };
+};`,
+  // `ctx` is the arrow parameter name that synthesizeZone creates; the body
+  // editor exposes it as a bare name so the IIFE argument reads naturally.
+  body: `(({ user, req }) => user.role === "admin" || req.method === "GET")(ctx)`,
+};
+
+// ---------------------------------------------------------------------------
 // Intentional mistakes — compile or lint with diagnostics so visitors can see
 // what the authoring feedback looks like.
 // ---------------------------------------------------------------------------
@@ -396,6 +607,44 @@ const forInArrayMistake: Template = {
 return false;`,
 };
 
+// A classic `for` loop (initializer + condition + incrementor) is not in the
+// macro-lift shape (`for-of` / `for-in` with a single-if body). The compiler
+// rejects it with CEL001 DISALLOWED_SYNTAX so the author gets an actionable
+// message pointing to the allowed `for-of` form.
+const classicForLoop: Template = {
+  id: "diag-classic-for-loop",
+  name: "Mistake: classic `for` loop",
+  complexity: 3,
+  description:
+    "A C-style `for (let i = 0; …)` has no CEL equivalent — triggers CEL001 DISALLOWED_SYNTAX. Use `for-of` or a macro instead.",
+  kind: "diagnostic",
+  mode: "function-body",
+  context: `export type Context = {
+  roles: string[];
+  required: string;
+};`,
+  body: `for (let i = 0; i < roles.length; i++) {
+  if (roles[i] === required) return true;
+}
+return false;`,
+};
+
+// `instanceof` has no CEL equivalent — CEL's type system uses `type(x)` for
+// runtime type checks. The compiler rejects it with CEL001 DISALLOWED_SYNTAX.
+const instanceofCheck: Template = {
+  id: "diag-instanceof",
+  name: "Mistake: `instanceof` check",
+  complexity: 2,
+  description:
+    "instanceof has no CEL equivalent — triggers CEL001 DISALLOWED_SYNTAX. Use `typeof` or a tagged-union discriminant field instead.",
+  kind: "diagnostic",
+  mode: "expression",
+  context: `export type Context = {
+  value: unknown;
+};`,
+  body: `value instanceof Date`,
+};
+
 export const TEMPLATES: readonly Template[] = [
   // Working snippets — ordered by ascending complexity, then by the
   // celscript concept each template foregrounds.
@@ -413,13 +662,22 @@ export const TEMPLATES: readonly Template[] = [
   iifeSharedSubexpression, //          3 — shared sub-expression via const (Function-body)
   typeofDiscriminator, //              3 — typeof narrowing (Expression)
   rbac, //                             3 — multi-clause policy with macro
+  objDestructureRename, //             3 — object destructure rename + default (Function-body)
+  arrDestructureHoles, //              3 — array destructure with hole + default (Function-body)
+  brandedTimestampWindow, //           3 — timestamp + duration branded constructors (Expression)
+  brandedBytesCompare, //              3 — bytes branded constructor (Expression)
+  iifeArgBinding, //                   3 — true IIFE arg binding scope (Expression)
   switchOnTrueRules, //                4 — switch(true) + narrowing (Function-body)
   abacTiered, //                       4 — multi-branch ABAC composition
+  nestedMacrosSomeEvery, //            4 — nested .some(…every(…)) macros (Expression)
+  iifeObjDestructure, //               4 — IIFE with object-destructured param (Expression)
   // Authoring feedback (intentional mistakes) — also ordered by complexity.
   looseEquality, //                    1 — single Tier 1 rejection (==)
   unknownContextField, //              1 — TS type error, surfaces pre-compile
   findNotSupported, //                 2 — unsupported array method
+  instanceofCheck, //                  2 — instanceof → CEL001 DISALLOWED_SYNTAX
   forInArrayMistake, //                3 — type-aware P1 defense
+  classicForLoop, //                   3 — classic for loop → CEL001 DISALLOWED_SYNTAX
 ];
 
 /** The template loaded on first paint. */
