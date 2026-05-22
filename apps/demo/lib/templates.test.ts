@@ -16,7 +16,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile } from "@celscript/compiler";
+import { compile } from "@mike-north/celscript-compiler";
 import { synthesizeZone } from "./synthesize";
 import { TEMPLATES } from "./templates";
 

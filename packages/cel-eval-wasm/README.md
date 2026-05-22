@@ -4,7 +4,7 @@ A browser-friendly CEL evaluator: Google's `cel-go` runtime compiled to
 WebAssembly and wrapped in a Web Worker, with a typed TypeScript API on the
 main thread.
 
-This package is the runtime companion to `@celscript/compiler`. The compiler
+This package is the runtime companion to `@mike-north/celscript-compiler`. The compiler
 takes a celscript TypeScript expression and produces CEL source; this package
 evaluates that CEL source in the browser.
 
