@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-eslint-plugin",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "ESLint rules that surface celscript compiler diagnostics inside cel() zones",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
@@ -26,7 +26,9 @@
       "require": "./dist/index.cjs"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch src",
