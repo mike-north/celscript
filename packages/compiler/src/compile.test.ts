@@ -219,15 +219,26 @@ describe("compile — array .includes()", () => {
   });
   it("rejects a zero-argument .includes()", () => {
     const r = compileExpr("ctx.roles.includes()");
-    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
-      true
-    );
+    const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(diagnostic).toBeDefined();
+    expect(diagnostic?.message).toContain("exactly one argument");
+    expect(diagnostic?.message).not.toContain("fromIndex");
   });
   it("rejects a callback-style .includes()", () => {
     const r = compileExpr('ctx.roles.includes(r => r === "admin")');
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
       true
     );
+  });
+  it("rejects .includes() with a fromIndex argument", () => {
+    for (const r of [
+      compileTyped("{ tags: string[] }", 'ctx.tags.includes("admin", 1)'),
+      compileTyped("{ name: string }", 'ctx.name.includes("a", 1)'),
+    ]) {
+      const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+      expect(diagnostic?.message).toContain("fromIndex");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 });
 
@@ -266,6 +277,29 @@ describe("compile — array macros", () => {
       compileTyped("{ items: string[] }", 'ctx.items.every((item = "fallback") => item.length > 0)'),
     ]) {
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects macro methods with a missing callback using the callback diagnostic", () => {
+    const r = compileTyped("{ items: string[] }", "ctx.items.some()");
+    const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(diagnostic?.message).toContain("requires an arrow-function callback");
+    expect(diagnostic?.message).not.toContain("thisArg");
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects macro methods with a thisArg argument", () => {
+    for (const r of [
+      compileTyped(
+        "{ items: string[]; scope: { prefix: string } }",
+        "ctx.items.some((item) => item.startsWith(ctx.scope.prefix), ctx.scope)"
+      ),
+      compileTyped(
+        "{ labels: Record<string, string>; scope: { prefix: string } }",
+        "Object.keys(ctx.labels).map((key) => key + ctx.scope.prefix, ctx.scope)"
+      ),
+    ]) {
+      const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+      expect(diagnostic?.message).toContain("thisArg");
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
