@@ -115,6 +115,8 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  packages/cel-eval-wasm: {}
+
   packages/compiler:
     dependencies:
       '@jridgewell/sourcemap-codec':

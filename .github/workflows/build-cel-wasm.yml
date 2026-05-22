@@ -1,0 +1,110 @@
+# Build the cel-eval WASM binary on every change to the Go module or the
+# TypeScript wrapper. The artifact is uploaded so other CI workflows (and
+# future PR previews) can download a vetted .wasm without needing Go.
+#
+# Size budget: the binary is enforced ≤ 25 MB raw and ≤ 6 MB gzipped here.
+# The campaign's overall budget is 12 MB gzipped — we're well under it
+# (currently ~22 MB raw / ~4.1 MB gzipped with cel-go v0.28.1 + Go 1.24).
+# If a future cel-go release pushes us over either limit, this workflow
+# fails fast and the offender gets visibility on the PR.
+name: build-cel-wasm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/cel-eval-go/**"
+      - "packages/cel-eval-wasm/**"
+      - ".github/workflows/build-cel-wasm.yml"
+  pull_request:
+    paths:
+      - "tools/cel-eval-go/**"
+      - "packages/cel-eval-wasm/**"
+      - ".github/workflows/build-cel-wasm.yml"
+
+concurrency:
+  group: build-cel-wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build wasm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Go 1.24 is the first release where //go:wasmexport accepts string
+      # parameters and where wasm_exec.js moved under $GOROOT/lib/wasm/.
+      # Both are required by the wrapper.
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          # actions/setup-go caches both build outputs and the module cache
+          # when cache: true (default). We pin the cache key to the Go module
+          # so unrelated workflow runs don't invalidate it.
+          cache: true
+          cache-dependency-path: tools/cel-eval-go/go.sum
+
+      - name: Show Go version
+        run: go version
+
+      - name: Build WASM
+        working-directory: tools/cel-eval-go
+        run: make wasm
+
+      - name: Verify artifacts exist
+        run: |
+          test -f packages/cel-eval-wasm/dist/cel-eval.wasm
+          test -f packages/cel-eval-wasm/dist/wasm_exec.js
+
+      - name: Check size budget
+        run: |
+          set -euo pipefail
+          WASM=packages/cel-eval-wasm/dist/cel-eval.wasm
+          RAW_BYTES=$(stat -c%s "$WASM")
+          gzip -kf "$WASM"
+          GZ_BYTES=$(stat -c%s "$WASM.gz")
+          rm -f "$WASM.gz"
+          RAW_MB=$(awk -v b="$RAW_BYTES" 'BEGIN{printf "%.2f", b/1024/1024}')
+          GZ_MB=$(awk -v b="$GZ_BYTES" 'BEGIN{printf "%.2f", b/1024/1024}')
+          echo "cel-eval.wasm: ${RAW_MB} MB raw, ${GZ_MB} MB gzipped"
+          # 25 MB raw budget: current ~22 MB plus margin. Set tighter once
+          # we have a stable baseline across cel-go releases.
+          MAX_RAW=$((25 * 1024 * 1024))
+          # 6 MB gzipped budget: current ~4.1 MB plus margin. The campaign
+          # plan caps total gzipped transfer at 12 MB; we leave room for
+          # wasm_exec.js (~17 KB) and any future growth.
+          MAX_GZ=$((6 * 1024 * 1024))
+          FAIL=0
+          if [ "$RAW_BYTES" -gt "$MAX_RAW" ]; then
+            echo "::error file=tools/cel-eval-go/main.go::raw WASM size $RAW_BYTES exceeds budget $MAX_RAW. Consider build tags or trimming extensions."
+            FAIL=1
+          fi
+          if [ "$GZ_BYTES" -gt "$MAX_GZ" ]; then
+            echo "::error file=tools/cel-eval-go/main.go::gzipped WASM size $GZ_BYTES exceeds budget $MAX_GZ. Consider build tags or trimming extensions."
+            FAIL=1
+          fi
+          if [ "$FAIL" = "1" ]; then
+            exit 1
+          fi
+          # Emit a structured summary line for downstream PR description
+          # consumers.
+          echo "WASM_RAW_BYTES=$RAW_BYTES" >> "$GITHUB_OUTPUT"
+          echo "WASM_GZ_BYTES=$GZ_BYTES" >> "$GITHUB_OUTPUT"
+        id: budget
+
+      - name: Run Go unit tests
+        working-directory: tools/cel-eval-go
+        run: go test -v ./...
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cel-eval-wasm
+          path: |
+            packages/cel-eval-wasm/dist/cel-eval.wasm
+            packages/cel-eval-wasm/dist/wasm_exec.js
+          if-no-files-found: error
+          retention-days: 14

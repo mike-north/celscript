@@ -1,0 +1,3 @@
+# Native binary from 'go build' (ignored — WASM is the deliverable)
+cel-eval-go
+
