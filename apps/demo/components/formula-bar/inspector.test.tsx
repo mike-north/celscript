@@ -311,4 +311,55 @@ describe("Inspector", () => {
       expect(screen.getByText("unsupported expression syntax", { exact: false })).toBeTruthy();
     });
   });
+
+  // Regression: a binding token with `isLocal: true` (sourced from a
+  // `LocalBindingNode`, e.g. `const [a] = arr`) must route to the
+  // `localBinding` EXPLAIN entry — "local binding introduced by a
+  // pattern" — NOT the `binding` entry that says "destructured from ctx".
+  describe("localBinding vs binding semantics", () => {
+    it("routes a binding token with isLocal=true to the localBinding explainer", () => {
+      const localTok: RenderToken = {
+        id: "lb-tok",
+        kind: "binding",
+        text: "label",
+        depth: 0,
+        groupIds: [],
+        isLocal: true,
+      };
+      render(
+        <Inspector
+          tokens={[localTok]}
+          selectedId="lb-tok"
+          ast={sampleAst}
+          onSelect={vi.fn()}
+        />,
+      );
+      // The localBinding EXPLAIN body mentions "pattern" (e.g. "local
+      // binding introduced by a destructuring pattern or loop variable").
+      // The plain binding EXPLAIN body talks about destructured ctx keys.
+      expect(screen.getByText(/pattern/i, { exact: false })).toBeTruthy();
+    });
+
+    it("routes a binding token without isLocal to the ctx-key explainer", () => {
+      const ctxTok: RenderToken = {
+        id: "ctx-tok",
+        kind: "binding",
+        text: "user",
+        depth: 0,
+        groupIds: [],
+      };
+      render(
+        <Inspector
+          tokens={[ctxTok]}
+          selectedId="ctx-tok"
+          ast={sampleAst}
+          onSelect={vi.fn()}
+        />,
+      );
+      // Phrases unique to the ctx-binding EXPLAIN body — neither
+      // "Equivalent" nor "top of the expression" appears in the
+      // localBinding body, so a match here proves we routed correctly.
+      expect(screen.getByText(/equivalent.*to writing/i, { exact: false })).toBeTruthy();
+    });
+  });
 });

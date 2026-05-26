@@ -216,6 +216,84 @@ describe("TreeRow", () => {
     });
   });
 
+  // Regression: paths with `indexSeg` segments previously summarised as
+  // `?.[` (no index, no closing bracket) and the index expression was
+  // dropped from the tree entirely. The label now closes with `[…]` and
+  // each indexed expression is itself a child row in the tree.
+  describe("path with indexSeg", () => {
+    it("labels indexSeg with [...] and renders the index as a child row", () => {
+      const node: ChipNode = {
+        id: "path-1",
+        kind: "path",
+        range: { start: 0, end: 10 },
+        root: {
+          id: "path-1.root",
+          kind: "binding",
+          text: "arr",
+          range: { start: 0, end: 3 },
+        },
+        segments: [
+          {
+            id: "path-1.seg0",
+            kind: "indexSeg",
+            optional: true,
+            range: { start: 3, end: 6 },
+            index: {
+              id: "path-1.seg0.index",
+              kind: "number",
+              value: 0,
+              raw: "0",
+              range: { start: 5, end: 6 },
+            },
+          },
+        ],
+      };
+      const { container } = renderTree(node);
+      const lbl = requireElement(container, ".fb-tree-lbl");
+      expect(lbl.textContent).toContain("?.[");
+      expect(lbl.textContent).toContain("]");
+      // Tree should have: path row + root row + index row = 3 rows.
+      const rows = container.querySelectorAll(".fb-tree-row");
+      expect(rows.length).toBe(3);
+    });
+  });
+
+  // Regression: tree rows must use `role="treeitem"` (matching the
+  // `role="tree"` container in `inspector.tsx`) and must call
+  // `e.preventDefault()` on Space keypresses to avoid the default page
+  // scroll behavior on a focused, tabbable element.
+  describe("ARIA + keyboard behavior", () => {
+    it("rows have role=treeitem with aria-level matching indent+1", () => {
+      const node: ChipNode = { id: "lvl-0", kind: "ctx", range: { start: 0, end: 3 } };
+      const { container } = renderTree(node);
+      const row = requireElement(container, ".fb-tree-row");
+      expect(row.getAttribute("role")).toBe("treeitem");
+      expect(row.getAttribute("aria-level")).toBe("1");
+    });
+
+    it("calls preventDefault on Space and triggers onSelect", () => {
+      const node: ChipNode = { id: "k-1", kind: "bool", value: true, range: { start: 0, end: 4 } };
+      const onSelect = vi.fn();
+      const { container } = renderTree(node, { onSelect });
+      const row = requireElement(container, ".fb-tree-row");
+      const evt = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      row.dispatchEvent(evt);
+      expect(evt.defaultPrevented).toBe(true);
+      expect(onSelect).toHaveBeenCalledWith("k-1");
+    });
+
+    it("calls preventDefault on Enter and triggers onSelect", () => {
+      const node: ChipNode = { id: "k-2", kind: "bool", value: false, range: { start: 0, end: 5 } };
+      const onSelect = vi.fn();
+      const { container } = renderTree(node, { onSelect });
+      const row = requireElement(container, ".fb-tree-row");
+      const evt = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      row.dispatchEvent(evt);
+      expect(evt.defaultPrevented).toBe(true);
+      expect(onSelect).toHaveBeenCalledWith("k-2");
+    });
+  });
+
   describe("arrPat holes", () => {
     it("renders a hole as a placeholder row", () => {
       const node: ChipNode = {

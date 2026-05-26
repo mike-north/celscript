@@ -67,14 +67,30 @@ function Row({
     <>
       <div
         className="fb-tree-row"
+        // `role="treeitem"` matches the parent's `role="tree"` on
+        // `<div className="fb-tree">` in `inspector.tsx`. ARIA requires
+        // the immediate children of a tree to be treeitems — using
+        // `role="button"` here made the tree structure invalid for
+        // assistive technology.
+        role="treeitem"
+        // ARIA tree levels are 1-based; `indent` is 0 for the root.
+        aria-level={indent + 1}
+        aria-selected={id === selectedId ? true : undefined}
         data-selected={id === selectedId ? "true" : "false"}
+        tabIndex={0}
         onClick={() => {
           onSelect(id);
         }}
-        role="button"
-        tabIndex={0}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") onSelect(id);
+          if (e.key === "Enter" || e.key === " ") {
+            // Without `preventDefault`, Space on a focused element with
+            // `tabIndex={0}` scrolls the page in most browsers — an
+            // accessibility/keyboard UX bug that the Copilot review
+            // flagged. `Enter` doesn't trigger a default scroll, but
+            // preventing both keeps the behavior consistent.
+            e.preventDefault();
+            onSelect(id);
+          }
         }}
       >
         {pads}
@@ -158,20 +174,34 @@ export function TreeRow({
     case "template":
       return row("template", `\`${node.value}\``);
 
-    case "path":
+    case "path": {
+      // The label summarises the full chain. For an `indexSeg` we don't
+      // have a single textual rendering of `seg.index` (it's an arbitrary
+      // ChipNode), so we use `[…]` as a placeholder in the label and
+      // render the index expression as its own child row below. The
+      // `]` is closed here so paths like `arr?.[0]` show as `arr?.[…]`
+      // in the badge rather than the previous unmatched `arr?.[`.
+      const label = node.segments
+        .map((s) =>
+          s.kind === "memberSeg"
+            ? (s.optional ? "?." : ".") + s.text
+            : (s.optional ? "?.[" : "[") + "…]",
+        )
+        .join("");
+      // Children: the root, plus one child row per `indexSeg` so the
+      // expression that selects the element is itself a clickable row
+      // (previously the index expression was dropped entirely).
       return row(
         "path",
-        node.segments
-          .map((s) =>
-            s.kind === "memberSeg"
-              ? (s.optional ? "?." : ".") + s.text
-              : s.optional
-                ? "?.["
-                : "[",
-          )
-          .join(""),
-        child(node.root),
+        label,
+        <>
+          {child(node.root)}
+          {node.segments
+            .filter((s): s is typeof s & { kind: "indexSeg" } => s.kind === "indexSeg")
+            .map((s) => child(s.index))}
+        </>,
       );
+    }
 
     case "binop":
       return row("binop", node.op, (

@@ -73,14 +73,27 @@ export function Inspector({
     [tokens, selectedId],
   );
 
-  // EXPLAIN lookup for the selected token.
-  const info = useMemo(
-    () =>
-      sel !== null
-        ? describeToken(sel.kind, { opKind: sel.opKind })
-        : null,
-    [sel],
-  );
+  // EXPLAIN lookup for the selected token. The derived options mirror
+  // `useTooltip`'s show callback (in `tooltip.tsx`) so the inspector and
+  // tooltip never diverge:
+  //  - `arrayMacro` chips route to the per-macro EXPLAIN entry via
+  //    `tok.text` (which `flattenForRender` sets to the macro name).
+  //  - `binding` chips with `isLocal: true` (i.e. flattened from a
+  //    `LocalBindingNode`) route to the pattern-local explainer instead
+  //    of the destructured-ctx-key one.
+  // Conditional spreads avoid assigning `undefined` to optional fields
+  // under `exactOptionalPropertyTypes`.
+  const info = useMemo(() => {
+    if (sel === null) return null;
+    const opts = {
+      ...(sel.opKind !== undefined ? { opKind: sel.opKind } : {}),
+      ...(sel.kind === "arrayMacro" ? { macroName: sel.text } : {}),
+      ...(sel.kind === "binding" && sel.isLocal === true
+        ? { isLocalBinding: true }
+        : {}),
+    };
+    return describeToken(sel.kind, opts);
+  }, [sel]);
 
   // CEL preview for the whole AST.
   const cel = useMemo(() => lowerToCelPreview(ast), [ast]);

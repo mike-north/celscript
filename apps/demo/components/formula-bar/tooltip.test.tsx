@@ -111,16 +111,17 @@ describe("Tooltip", () => {
     });
 
     it("shows 'Lowers to' hint when EXPLAIN has a cel field", () => {
-      // arrayMacro .some has a CEL lowering hint
+      // `useTooltip().show` now derives `macroName` from `tok.text` for
+      // arrayMacro tokens, so the harness can drive the full path
+      // (hover → tooltip with `.some`'s per-macro EXPLAIN entry which
+      // carries a CEL lowering hint). Earlier this test was a no-op
+      // because the macroName never reached describeToken.
       const tok = makeToken({ kind: "arrayMacro", text: "some" });
       render(<TooltipHarness tok={tok} />);
       fireEvent.mouseEnter(screen.getByTestId("chip"));
       const tooltip = screen.getByRole("tooltip");
-      // The tooltip is displayed without macro-name refinement in this
-      // harness since no opKind is set — it falls back to the base arrayMacro
-      // entry which has no cel field.
-      // To test the CEL hint, directly pass a tip state to <Tooltip>.
-      expect(tooltip).toBeTruthy();
+      expect(tooltip.textContent).toContain("Lowers to");
+      expect(tooltip.textContent).toContain("array.exists");
     });
   });
 

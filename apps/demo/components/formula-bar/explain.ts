@@ -16,9 +16,12 @@
  *   "operator" entry.
  * - `localBinding` is handled separately from `binding`: bindings are
  *   destructured ctx keys; localBindings are pattern-introduced locals.
- *   Both render as `kind: "binding"` tokens, but the inspector distinguishes
- *   them via `tok.error` (the caller must inject a custom description when it
- *   knows the node is a localBinding — see `Inspector.tsx` for the override).
+ *   Both render as `kind: "binding"` tokens (the chip visuals are
+ *   identical), but `flattenForRender` sets `tok.isLocal: true` on the
+ *   localBinding case. Callers pass `isLocalBinding: tok.isLocal === true`
+ *   in `DescribeOptions` and `describeToken` routes to the
+ *   `localBinding` EXPLAIN entry. See `useTooltip().show` in `tooltip.tsx`
+ *   and `Inspector`'s `info` memo in `inspector.tsx`.
  */
 
 import type { RenderTokenKind } from "@mike-north/celscript-chip-ast";

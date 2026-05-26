@@ -7,10 +7,12 @@
  * the `Tooltip` component and the `useTooltip` hook), adapted to TypeScript
  * + the typed `RenderToken` and `Explanation` shapes.
  *
- * The tooltip is absolutely positioned relative to the viewport (via
- * `position: fixed`) so it escapes any `overflow: hidden` container. It is
- * rendered directly in the `FormulaBar` — no React portal needed because the
- * demo's CSS does not clip the formula-bar-root container.
+ * The tooltip uses `position: fixed` so it escapes any `overflow: hidden`
+ * container in the chip strip. It is rendered inline by `FormulaBar`,
+ * NOT through a React portal — the demo's CSS does not clip any ancestor
+ * of `<FormulaBar/>`, so fixed positioning alone is enough. If a future
+ * layout introduces a clipping ancestor, switching to `createPortal` is
+ * the right escape hatch.
  *
  * Styling is in `formula-bar.css` under the `.fb-tooltip` ruleset.
  */
@@ -56,7 +58,27 @@ export function useTooltip(): UseTooltipResult {
 
   const show = useCallback(
     (e: React.MouseEvent, tok: RenderToken, opts: DescribeOptions = {}): void => {
-      const info = describeToken(tok.kind, { opKind: tok.opKind, ...opts });
+      // Derive the per-kind sub-key from the render token itself:
+      //  - For `arrayMacro` chips, `tok.text` is the macro name
+      //    (`.some`, `.every`, …) so describeToken can route to the
+      //    per-macro EXPLAIN entry. Without this, every macro chip
+      //    falls through to the generic "array macro" tooltip.
+      //  - For `binding` chips, `tok.isLocal` distinguishes a
+      //    LocalBindingNode (pattern-local) from a BindingNode
+      //    (destructured ctx key). Without this, every binding chip
+      //    is described as a destructured ctx key.
+      // `opts` from the caller wins (so explicit overrides still work).
+      // Conditional spreads keep the object clean under
+      // `exactOptionalPropertyTypes` — we never assign `undefined` to an
+      // optional property; we just omit it.
+      const derived: DescribeOptions = {
+        ...(tok.opKind !== undefined ? { opKind: tok.opKind } : {}),
+        ...(tok.kind === "arrayMacro" ? { macroName: tok.text } : {}),
+        ...(tok.kind === "binding" && tok.isLocal === true
+          ? { isLocalBinding: true }
+          : {}),
+      };
+      const info = describeToken(tok.kind, { ...derived, ...opts });
       if (info === null) return; // `punct` and other no-tooltip kinds
       const r = e.currentTarget.getBoundingClientRect();
       setTip({

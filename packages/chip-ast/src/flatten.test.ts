@@ -299,6 +299,33 @@ describe("flattenForRender — token counts and text round-trip", () => {
     // Joined source (whitespace stripped): `arr?.[0]` — single `?.`.
     expect(stripWhitespace(joinTokenText(tokens))).toBe("arr?.[0]");
   });
+
+  // Regression: `LocalBindingNode` flattens to a `kind: "binding"` token
+  // (same chip styling as a destructured ctx key) but must carry an
+  // `isLocal: true` flag so the inspector/tooltip can paint the right
+  // "pattern local" vs. "destructured ctx key" semantics. A plain
+  // `BindingNode` must NOT carry the flag.
+  it("emits `isLocal: true` for localBinding tokens and omits it for binding", () => {
+    const tokens = flattenForRender({
+      id: "$",
+      kind: "localBinding",
+      text: "label",
+      range: { start: 0, end: 5 },
+    });
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0]?.kind).toBe("binding");
+    expect(tokens[0]?.isLocal).toBe(true);
+
+    const ctxKey = flattenForRender({
+      id: "$",
+      kind: "binding",
+      text: "user",
+      range: { start: 0, end: 4 },
+    });
+    expect(ctxKey).toHaveLength(1);
+    expect(ctxKey[0]?.kind).toBe("binding");
+    expect(ctxKey[0]?.isLocal).toBeUndefined();
+  });
 });
 
 function stripWhitespace(s: string): string {
