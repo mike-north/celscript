@@ -37,6 +37,16 @@ export interface ChipProps {
    * mouse enter / leave. The parent owns the activeGroup state.
    */
   onHoverGroup: (groupId: string | null) => void;
+  /**
+   * Optional callback fired on mouse enter. Used by the parent to show a
+   * tooltip for this token. Receives the mouse event and the token.
+   */
+  onMouseEnter?: (e: React.MouseEvent, tok: RenderToken) => void;
+  /**
+   * Optional callback fired on mouse leave. Used by the parent to hide the
+   * tooltip.
+   */
+  onMouseLeave?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +159,8 @@ export function Chip({
   activeGroup,
   onSelect,
   onHoverGroup,
+  onMouseEnter,
+  onMouseLeave: onMouseLeaveProp,
 }: ChipProps): React.JSX.Element {
   // Newline punct tokens get a special block treatment so they force a
   // visual line break in the flex formula row.
@@ -164,14 +176,16 @@ export function Chip({
 
   const classes = chipClasses(tok, selected, activeGroup);
 
-  const handleMouseEnter = (): void => {
+  const handleMouseEnter = (e: React.MouseEvent): void => {
     if (tok.groupId !== undefined) {
       onHoverGroup(tok.groupId);
     }
+    onMouseEnter?.(e, tok);
   };
 
   const handleMouseLeave = (): void => {
     onHoverGroup(null);
+    onMouseLeaveProp?.();
   };
 
   const handleClick = (): void => {

@@ -147,6 +147,16 @@ export interface RenderToken {
   readonly flavor?: string;
   /** For unknown/error tokens — a human reason string. */
   readonly error?: string;
+  /**
+   * For `binding` tokens — true when the source AST node was a
+   * `LocalBindingNode` (a pattern-local introduced by `const { … } = …`
+   * or a `for (const x of …)` loop variable), as opposed to a
+   * `BindingNode` (a top-level destructured Context key). Both kinds
+   * paint identical chips, but the inspector and tooltip use this flag
+   * to surface the right "destructured ctx key" vs. "pattern local"
+   * explainer.
+   */
+  readonly isLocal?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -190,12 +200,16 @@ function emit(node: ChipNode, ctx: FlattenCtx): void {
       // "ctx key" from "pattern local" while skimming the strip. The
       // semantic difference shows up only in the inspector tooltip and
       // in the CEL lowering preview (which omits the `ctx.` prefix).
+      // The `isLocal: true` flag carries that semantic distinction onto
+      // the render token so consumers can resolve it without walking
+      // back to the source AST node.
       out.push({
         id: node.id,
         kind: "binding",
         text: node.text,
         depth,
         groupIds,
+        isLocal: true,
       });
       return;
 
