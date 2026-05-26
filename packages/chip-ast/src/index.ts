@@ -83,6 +83,7 @@ export type {
 export { computeIds } from "./ids.js";
 export { flattenForRender } from "./flatten.js";
 export { lowerToCelPreview } from "./lower-preview.js";
+export { tsToChipAst } from "./ts-to-chip.js";
 
 // Sample data (used by PR 2 for the first chip-render slice)
 export { sampleAst, sampleAltAst } from "./samples.js";
