@@ -64,7 +64,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | TS | CEL | P-marker |
 |---|---|---|
 | `OBJ.field` | `<OBJ>.field` (passthrough; context-param strip per [`10-subset.md` § Identifiers](./10-subset.md#107-identifiers-and-bindings)) | P1 |
-| `OBJ[i]` | `<OBJ>[<i>]` | P1 |
+| `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver | `<OBJ>[<i>]` | P1 |
+| `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
 | `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
 | `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)` | P3 |

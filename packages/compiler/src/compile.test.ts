@@ -143,6 +143,27 @@ describe("compile — context access", () => {
   it("preserves array indexing", () => {
     expect(celOf("ctx.items[0]")).toBe("items[0]");
   });
+  it("rejects negative or fractional indexes on typed sequence receivers", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "ctx.items[-1]"),
+      compileTyped("{ items: readonly string[] }", "ctx.items[1.5]"),
+      compileTyped("{ pair: readonly [string, string] }", "ctx.pair[-1]"),
+      compileTyped("{ name: string }", "ctx.name[-1]"),
+      compileTyped("{ items: string[] }", "ctx.items?.[-1]"),
+      compileTyped("{ items?: string[] }", "ctx.items?.[-1]"),
+      compileTyped("{ items: string[] }", "ctx.items[-1 as const]"),
+      compileTyped("{ items: string[] }", "ctx.items[+1.5]"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("non-negative integer")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("surfaces TypeScript errors for invalid typed context properties", () => {
     for (const r of [
       compileTyped("{ user: { role: string } }", 'ctx.user.name === "admin"'),
