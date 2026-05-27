@@ -930,3 +930,76 @@ describe("tsToChipAst — complex composition stays unknown-free", () => {
     expectRoundTrip(body);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regressions from PR #38 review feedback — chip-AST must mirror the
+// compiler's actual accept set, not a superset. Each test in this block
+// pins a divergence the chip view previously had.
+// ---------------------------------------------------------------------------
+
+describe("tsToChipAst — accept-set mirrors the compiler", () => {
+  it("only the four macro names route to MacroNode (some/every/filter/map)", () => {
+    // Compiler's `ARRAY_MACRO_MAP` in packages/compiler/src/builtins.ts
+    // has exactly these four entries. CEL-native spellings like
+    // `exists`/`all`/`exists_one` and JS-only spellings like
+    // `find`/`reduce` are NOT in that map — calling them as methods
+    // compiles to a plain method call that the compiler then rejects.
+    // The chip view used to render them as `macro` chips, which made
+    // the strip lie about what's supported.
+    for (const m of ["some", "every", "filter", "map"]) {
+      const ast = tsToChipAst(`xs.${m}((x) => x)`);
+      expect(findFirstOfKind(ast, "macro")).not.toBeNull();
+    }
+    for (const m of ["exists", "all", "exists_one", "find", "reduce"]) {
+      const ast = tsToChipAst(`xs.${m}((x) => x)`);
+      // No macro chip — the call falls through to `method` so the chip
+      // view's affordance matches what the compiler will accept/reject.
+      expect(findFirstOfKind(ast, "macro")).toBeNull();
+      expect(findFirstOfKind(ast, "method")).not.toBeNull();
+    }
+  });
+
+  it("only String/Number/Boolean are recognized as capitalized JS-cast builtins", () => {
+    // The compiler's `TYPE_CAST_MAP` in packages/compiler/src/visit.ts
+    // accepts only these three. `Int`/`Uint` are not in the map — the
+    // compiler would report them as unbound identifiers, so the chip
+    // view shouldn't visually claim they're supported.
+    for (const cast of ["String", "Number", "Boolean"]) {
+      const ast = tsToChipAst(`${cast}(x)`);
+      const call = findFirstOfKind(ast, "builtinCall");
+      expect(call?.flavor).toBe("cast");
+    }
+    for (const notCast of ["Int", "Uint"]) {
+      const ast = tsToChipAst(`${notCast}(x)`);
+      // Should NOT be a builtinCall — falls through to a regular call
+      // against a (non-whitelisted) identifier.
+      expect(findFirstOfKind(ast, "builtinCall")).toBeNull();
+    }
+  });
+
+  it("lowercase int/double/uint route to cast builtins (compiler whitelists them)", () => {
+    // Per `WHITELISTED_BUILTINS` in packages/compiler/src/builtins.ts.
+    // These are the explicit CEL cast spellings authors can reach for
+    // when they want narrower numeric types.
+    for (const cast of ["int", "double", "uint"]) {
+      const ast = tsToChipAst(`${cast}(x)`);
+      const call = findFirstOfKind(ast, "builtinCall");
+      expect(call?.flavor).toBe("cast");
+    }
+  });
+
+  it("the identifier `undefined` is not styled as a library ident", () => {
+    // The compiler treats `undefined` as an unbound identifier (CEL007).
+    // Styling it as a known library reference (`ident`) in chip view
+    // would mislead authors into thinking it's supported. It should
+    // fall through to the default `binding` path so the chip looks like
+    // any other unrecognized name and the user gets a clear signal from
+    // the compiler diagnostic that follows.
+    const ast = tsToChipAst(`x === undefined`);
+    // The `undefined` reference is the RHS of the binop.
+    if (ast.kind !== "binop") throw new Error("expected binop root");
+    expect(ast.right.kind).toBe("binding");
+    if (ast.right.kind !== "binding") throw new Error("unreachable");
+    expect(ast.right.text).toBe("undefined");
+  });
+});

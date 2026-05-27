@@ -580,20 +580,14 @@ function extractLoopBinding(
  * Names of the array/map macro methods. When a method call has a single
  * arrow-function argument and the method name is one of these, the chip
  * view treats it as a `MacroNode`. Plain method calls (no arrow callback)
- * stay as `MethodNode`. Mirror of `packages/compiler/src/builtins.ts`'s
- * `ARRAY_MACRO_MAP`.
+ * stay as `MethodNode`. Mirrors `packages/compiler/src/builtins.ts`'s
+ * `ARRAY_MACRO_MAP` exactly — extra CEL-native names like `exists`,
+ * `all`, `exists_one`, `find`, `reduce` are NOT recognized by the
+ * compiler, so we don't recognize them here either. Authors who use
+ * them would otherwise see a confusing macro chip in the strip even
+ * though the compiler will reject the call.
  */
-const MACRO_METHOD_NAMES = new Set([
-  "some",
-  "every",
-  "filter",
-  "map",
-  "exists",
-  "all",
-  "exists_one",
-  "find",
-  "reduce",
-]);
+const MACRO_METHOD_NAMES = new Set(["some", "every", "filter", "map"]);
 
 /**
  * Identifier names that, when called bare, are `builtinCall` chips of the
@@ -602,10 +596,23 @@ const MACRO_METHOD_NAMES = new Set([
 const BRAND_CONSTRUCTOR_NAMES = new Set(["timestamp", "duration", "bytes"]);
 
 /**
- * Identifier names that, when called bare, are `builtinCall` chips of the
- * `cast` flavor. Matches `TYPE_CAST_MAP` in the compiler.
+ * JS-style cast identifiers that the compiler maps via `TYPE_CAST_MAP`
+ * (`packages/compiler/src/visit.ts`). Only `String` / `Number` /
+ * `Boolean` are accepted as capitalized JS-constructor calls — `Int`
+ * and `Uint` are NOT in the compiler's set and would be reported as
+ * unbound identifiers. The lowercase CEL casts (`int`, `double`,
+ * `uint`) live in {@link LOWERCASE_CAST_NAMES} below — they're
+ * whitelisted as builtins so they reach the same `cast` chip flavor.
  */
-const CAST_NAMES = new Set(["String", "Number", "Boolean", "Int", "Uint"]);
+const CAST_NAMES = new Set(["String", "Number", "Boolean"]);
+
+/**
+ * Lowercase CEL cast identifiers from the compiler's
+ * `WHITELISTED_BUILTINS` set (`packages/compiler/src/builtins.ts`).
+ * These are bare function calls (`int(x)`, `double(x)`, `uint(x)`)
+ * that lower directly to the CEL cast of the same name.
+ */
+const LOWERCASE_CAST_NAMES = new Set(["int", "double", "uint"]);
 
 function convertExpression(node: ts.Expression, ctx: ConvertCtx): ChipNode {
   // Strip type-only wrappers — the chip view treats `expr as T`, `<T>expr`,
@@ -798,13 +805,22 @@ function convertIdentifier(node: ts.Identifier, ctx: ConvertCtx): CtxNode | Bind
   if (node.text === "ctx") {
     return { id: "", kind: "ctx", range };
   }
+  // Library-like identifiers — known to the chip vocabulary as references
+  // to whitelisted builtins or branded constructors. These render with
+  // ident styling (separate color from a `binding`) so the strip surfaces
+  // "this is a library call site" at a glance.
+  //
+  // `undefined` is deliberately NOT in this set even though it's a valid
+  // JS expression — the compiler treats it as an unbound identifier
+  // (CEL007), and styling it like a recognized library reference would
+  // mislead the author into thinking it's supported.
   if (
     BRAND_CONSTRUCTOR_NAMES.has(node.text) ||
     CAST_NAMES.has(node.text) ||
+    LOWERCASE_CAST_NAMES.has(node.text) ||
     node.text === "Math" ||
     node.text === "Object" ||
-    node.text === "Array" ||
-    node.text === "undefined"
+    node.text === "Array"
   ) {
     return { id: "", kind: "ident", text: node.text, range };
   }
@@ -1240,7 +1256,10 @@ function convertMethodCall(
 
 function identifierBuiltinFlavor(name: string): BuiltinFlavor | null {
   if (BRAND_CONSTRUCTOR_NAMES.has(name)) return "brand";
-  if (CAST_NAMES.has(name)) return "cast";
+  // Capitalized JS-constructor casts and lowercase CEL casts both lower
+  // to a CEL cast — render them as the same `cast` chip flavor so the
+  // strip looks uniform regardless of which spelling the author used.
+  if (CAST_NAMES.has(name) || LOWERCASE_CAST_NAMES.has(name)) return "cast";
   return null;
 }
 

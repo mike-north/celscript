@@ -132,11 +132,15 @@ export function Playground({
   // Parse the debounced body into a chip-AST whenever the body settles.
   // The chip view consumes this directly — it stays in sync with the
   // Monaco-backed source on a 200ms cadence (same as the compile pass).
-  // For an empty body, `tsToChipAst` returns a small placeholder unknown;
-  // the chip view shows a "type a body" hint to keep the strip from
-  // looking broken.
-  const chipAst: ChipNode = useMemo(() => tsToChipAst(debouncedBody), [debouncedBody]);
-  const isBodyEmpty = debouncedBody.trim() === "";
+  // When the body is empty or whitespace-only we skip the parse entirely
+  // (`chipAst === null`) and render an `EmptyBodyChipsPlaceholder` in
+  // place of the chip strip — avoids both an unnecessary `tsToChipAst`
+  // call AND the visual oddness of a strip containing a single
+  // placeholder unknown chip.
+  const chipAst: ChipNode | null = useMemo(
+    () => (debouncedBody.trim() === "" ? null : tsToChipAst(debouncedBody)),
+    [debouncedBody],
+  );
 
   // Synthesize + compile + analyze. The pure-logic path is independent of
   // the editor state — only `debouncedContext / Body / Mode` flow in.
@@ -326,7 +330,7 @@ export function Playground({
       >
         {view === "chips" ? (
           <div style={{ padding: "12px" }}>
-            {isBodyEmpty ? (
+            {chipAst === null ? (
               <EmptyBodyChipsPlaceholder />
             ) : (
               <FormulaBar
