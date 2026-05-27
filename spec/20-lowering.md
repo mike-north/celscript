@@ -232,7 +232,7 @@ Multiple violations in one pattern MUST all be reported (validator surfaces ever
 
 ### `for-of` / `for-in` macro lift
 
-The lift only fires when the block shape matches the constraints in [`10-subset.md` § Loop macro lift](./10-subset.md#loop-macro-lift). Inside the predicate, the loop variable is in scope (added to `boundIdentifiers` during emit).
+The lift only fires when the block shape matches the constraints in [`10-subset.md` § Loop macro lift](./10-subset.md#loop-macro-lift). Inside the predicate, the loop variable is in scope (added to `boundIdentifiers` during emit). `<COND>` MUST be statically boolean; non-boolean, `any`, and `unknown` conditions are rejected before lowering.
 
 | TS | CEL |
 |---|---|

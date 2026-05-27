@@ -2787,6 +2787,16 @@ function tryLiftLoop(
   ctx.boundIdentifiers.add(loopVar);
   try {
     const predicateCel = emit(predicateExpr, ctx);
+    if (!typeAllowsBooleanCondition(ctx.checker, predicateExpr)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`${kind}\` loop condition must be a boolean predicate. JavaScript truthiness coercion has no CEL macro equivalent.`,
+          predicateExpr,
+        ),
+      );
+      return null;
+    }
     const finalPredicate: Fragment = negate
       ? compose("!(", predicateCel, ")")
       : predicateCel;
@@ -3655,13 +3665,20 @@ function typeHasKnownBooleanCastSemantics(checker: ts.TypeChecker, expr: ts.Expr
 }
 
 function typeAllowsBooleanCondition(checker: ts.TypeChecker, expr: ts.Expression): boolean {
-  return typeAllowsBooleanConditionType(checker, checker.getTypeAtLocation(expr), new Set());
+  return expressionAllowsBooleanCondition(checker, expr);
 }
 
 function arrowReturnAllowsBooleanCondition(
   checker: ts.TypeChecker,
   arrow: ts.ArrowFunction,
 ): boolean {
+  if (!ts.isBlock(arrow.body)) {
+    return typeAllowsBooleanCondition(checker, arrow.body);
+  }
+  const last = arrow.body.statements[arrow.body.statements.length - 1];
+  if (last && ts.isReturnStatement(last) && last.expression) {
+    return typeAllowsBooleanCondition(checker, last.expression);
+  }
   const signature = checker.getSignatureFromDeclaration(arrow);
   if (!signature) return false;
   return typeAllowsBooleanConditionType(
@@ -3669,6 +3686,65 @@ function arrowReturnAllowsBooleanCondition(
     checker.getReturnTypeOfSignature(signature),
     new Set(),
   );
+}
+
+function unwrapBooleanConditionSyntax(expr: ts.Expression): ts.Expression {
+  let current = unwrapParens(expr);
+  for (;;) {
+    if (
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current)
+    ) {
+      current = unwrapParens(current.expression);
+    } else {
+      return current;
+    }
+  }
+}
+
+function expressionAllowsBooleanCondition(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  const unwrapped = unwrapBooleanConditionSyntax(expr);
+  const resultTypeAllowed = typeAllowsBooleanConditionType(
+    checker,
+    checker.getTypeAtLocation(unwrapped),
+    new Set(),
+  );
+  if (!resultTypeAllowed) return false;
+
+  // CEL boolean slots do not perform JavaScript truthiness conversion. When
+  // syntax such as `!`, `&&`, `||`, or `?:` can manufacture a boolean from a
+  // non-boolean operand, validate the contributing operands structurally too.
+  if (
+    ts.isPrefixUnaryExpression(unwrapped) &&
+    unwrapped.operator === ts.SyntaxKind.ExclamationToken
+  ) {
+    return expressionAllowsBooleanCondition(checker, unwrapped.operand);
+  }
+
+  if (
+    ts.isBinaryExpression(unwrapped) &&
+    (unwrapped.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+      unwrapped.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return (
+      expressionAllowsBooleanCondition(checker, unwrapped.left) &&
+      expressionAllowsBooleanCondition(checker, unwrapped.right)
+    );
+  }
+
+  if (ts.isConditionalExpression(unwrapped)) {
+    return (
+      expressionAllowsBooleanCondition(checker, unwrapped.condition) &&
+      expressionAllowsBooleanCondition(checker, unwrapped.whenTrue) &&
+      expressionAllowsBooleanCondition(checker, unwrapped.whenFalse)
+    );
+  }
+
+  return true;
 }
 
 function typeHasKnownStringCastSemanticsType(

@@ -292,11 +292,12 @@ return false;
 **Constraints** (any deviation produces a diagnostic with a hint to use `.some()` / `.every()` callbacks directly):
 
 - Loop variable is a single `const` identifier — `let` is rejected; destructured loop vars emit `CEL019` (destructure inside the loop body instead)
-- Loop body is a block containing exactly one statement: `if (cond) return <bool>;`
+- Loop body is a block containing exactly one statement: `if (cond) return <bool>;`, and `cond` must be statically boolean
 - The if has no `else` branch
 - The trailing return is the opposite bool literal — same value would be a no-op
 - No `break`, `continue`, or nested loops
 - `const` declarations are allowed before the loop and bind in scope of the predicate
+- Non-boolean, `any`, or `unknown` loop conditions are rejected instead of relying on JavaScript truthiness
 
 ## Const bindings
 

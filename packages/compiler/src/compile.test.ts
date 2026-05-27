@@ -270,7 +270,13 @@ describe("compile — array macros", () => {
   it("rejects predicate macros whose callbacks return non-boolean or opaque values", () => {
     for (const r of [
       compileTyped("{ items: string[] }", "ctx.items.some((item) => item)"),
+      compileTyped("{ items: string[] }", "ctx.items.some((item) => !!item)"),
+      compileTyped(
+        "{ items: string[] }",
+        "ctx.items.some((item) => { return !!item; })",
+      ),
       compileTyped("{ items: number[] }", "ctx.items.every((item) => item)"),
+      compileTyped("{ items: number[] }", "ctx.items.every((item) => !item)"),
       compileTyped("{ items: { name: string }[] }", "ctx.items.filter((item) => item.name)"),
       compileTyped("{ items: unknown[] }", "ctx.items.some((item) => item)"),
       compileTyped(
@@ -1604,6 +1610,13 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
+  function compileTypedBlock(ctxType: string, body: string) {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
   function celOfBlock(body: string): string {
     const r = compileBlock(body);
     if (r.zones[0]?.cel == null) {
@@ -1651,6 +1664,43 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
         `const target = "admin";\nfor (const r of ctx.roles) { if (r === target) return true; }\nreturn false;`
       )
     ).toBe('cel.bind(target, "admin", roles.exists(r, r == target))');
+  });
+  it("rejects non-boolean or opaque loop predicates before macro lifting", () => {
+    for (const r of [
+      compileTypedBlock(
+        "{ roles: string[] }",
+        `for (const r of ctx.roles) { if (r) return true; }\nreturn false;`,
+      ),
+      compileTypedBlock(
+        "{ roles: string[] }",
+        `for (const r of ctx.roles) { if (!!r) return true; }\nreturn false;`,
+      ),
+      compileTypedBlock(
+        "{ scores: number[] }",
+        `for (const score of ctx.scores) { if (score) return false; }\nreturn true;`,
+      ),
+      compileTypedBlock(
+        "{ scores: number[] }",
+        `for (const score of ctx.scores) { if (!score) return false; }\nreturn true;`,
+      ),
+      compileTypedBlock(
+        "{ values: unknown[] }",
+        `for (const value of ctx.values) { if (value) return true; }\nreturn false;`,
+      ),
+      compileTypedBlock(
+        "{ labels: Record<string, string> }",
+        `for (const key in ctx.labels) { if (ctx.labels[key]) return true; }\nreturn false;`,
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("boolean predicate"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects when the trailing return is the same bool as the if-return", () => {
     const r = compileBlock(
@@ -1705,13 +1755,6 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
     // JS `for-in` over an array yields "0", "1", … — CEL `.exists` on a
     // list yields values. Type-aware rejection redirects authors at the
     // `for-of` form that has matching semantics.
-    function compileTypedBlock(ctxType: string, body: string) {
-      const source =
-        `import { expr } from "@mike-north/celscript-core";\n` +
-        `type Ctx = ${ctxType};\n` +
-        `export default expr<Ctx>((ctx) => {\n${body}\n});`;
-      return compile(source);
-    }
     const r = compileTypedBlock(
       "{ roles: string[] }",
       `for (const r in ctx.roles) { if (r === "admin") return true; }\nreturn false;`
@@ -1725,13 +1768,6 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
     ).toBe(true);
   });
   it("rejects `for-in` over a typed tuple (same hazard as arrays)", () => {
-    function compileTypedBlock(ctxType: string, body: string) {
-      const source =
-        `import { expr } from "@mike-north/celscript-core";\n` +
-        `type Ctx = ${ctxType};\n` +
-        `export default expr<Ctx>((ctx) => {\n${body}\n});`;
-      return compile(source);
-    }
     const r = compileTypedBlock(
       "{ pair: [string, number] }",
       `for (const k in ctx.pair) { if (k === "0") return true; }\nreturn false;`
@@ -2097,6 +2133,10 @@ describe("compile — switch lift", () => {
       compileTypedBlock(
         "{ role: string; fallback: boolean }",
         `switch (true) { case ctx.role: return true; default: return ctx.fallback; }`,
+      ),
+      compileTypedBlock(
+        "{ role: string; fallback: boolean }",
+        `switch (true) { case !!ctx.role: return true; default: return ctx.fallback; }`,
       ),
       compileTypedBlock(
         "{ count: number; fallback: boolean }",

@@ -173,7 +173,7 @@ A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exist
 | Constraint | Required |
 |---|---|
 | Loop variable | Declared with `const` (not `let`, not `var`), a single identifier. Destructured loop variables emit `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) — destructure inside the loop body instead. |
-| Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`. |
+| Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`, where `cond` is statically boolean. Non-boolean, `any`, or `unknown` conditions MUST emit `DISALLOWED_SYNTAX` because JavaScript truthiness coercion has no CEL macro-predicate equivalent. |
 | If branch | No `else`. Body is exactly `return <bool>;` (a `{ return <bool>; }` block is equivalent). |
 | Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
 | Bool-literal opposition | The if-return and the trailing return MUST be opposite booleans (one `true`, one `false`). |
