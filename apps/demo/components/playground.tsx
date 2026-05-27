@@ -10,7 +10,7 @@ import {
 } from "react";
 import { compile, type Diagnostic } from "@mike-north/celscript-compiler";
 import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
-import { sampleAst } from "@mike-north/celscript-chip-ast";
+import { tsToChipAst, type ChipNode } from "@mike-north/celscript-chip-ast";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
@@ -36,9 +36,10 @@ import type { Template } from "../lib/templates";
 
 /**
  * Which authoring view is active in the body pane.
- * - `"code"` — Monaco editor (existing behavior).
- * - `"chips"` — Read-only chip view rendering `sampleAst` from
- *   `@mike-north/celscript-chip-ast`. Live wiring to the actual body text comes in PR 4.
+ * - `"code"` — Monaco editor.
+ * - `"chips"` — Read-only chip view. As of PR 4 it reads from the user's
+ *   actual body text via `tsToChipAst(debouncedBody)`. Bidirectional editing
+ *   (chip → body writeback) ships in PR 7+8.
  */
 type ChipView = "code" | "chips";
 
@@ -126,6 +127,19 @@ export function Playground({
   const inScopeLib = useMemo(
     () => generateInScopeLib(debouncedContext),
     [debouncedContext],
+  );
+
+  // Parse the debounced body into a chip-AST whenever the body settles.
+  // The chip view consumes this directly — it stays in sync with the
+  // Monaco-backed source on a 200ms cadence (same as the compile pass).
+  // When the body is empty or whitespace-only we skip the parse entirely
+  // (`chipAst === null`) and render an `EmptyBodyChipsPlaceholder` in
+  // place of the chip strip — avoids both an unnecessary `tsToChipAst`
+  // call AND the visual oddness of a strip containing a single
+  // placeholder unknown chip.
+  const chipAst: ChipNode | null = useMemo(
+    () => (debouncedBody.trim() === "" ? null : tsToChipAst(debouncedBody)),
+    [debouncedBody],
   );
 
   // Synthesize + compile + analyze. The pure-logic path is independent of
@@ -299,14 +313,14 @@ export function Playground({
       <Panel
         title={
           view === "chips"
-            ? "Body — chip view (sample AST)"
+            ? "Body — chip view (live)"
             : mode === "expression"
               ? "Body — expression"
               : "Body — function block"
         }
         subtitle={
           view === "chips"
-            ? "Read-only chip render of sampleAst from @mike-north/celscript-chip-ast. Live wiring ships in PR 4."
+            ? "Read-only chip render of the body text. Edits in Monaco refresh the chip strip on debounce; bidirectional editing ships in a later PR."
             : mode === "expression"
               ? "Single expression. No `return`, no `const`, no statements."
               : "Statements ending in `return …;`. `const` declarations are supported."
@@ -316,10 +330,18 @@ export function Playground({
       >
         {view === "chips" ? (
           <div style={{ padding: "12px" }}>
-            <FormulaBar
-              ast={sampleAst}
-              label='user.role === "admin" (sample)'
-            />
+            {chipAst === null ? (
+              <EmptyBodyChipsPlaceholder />
+            ) : (
+              <FormulaBar
+                ast={chipAst}
+                label={
+                  mode === "expression"
+                    ? "celscript expression · read-only"
+                    : "celscript function body · read-only"
+                }
+              />
+            )}
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column" }}>
@@ -684,6 +706,28 @@ function Panel({
       >
         {autoHeight ? <div ref={contentRef}>{children}</div> : children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Placeholder shown in the chip pane when the body is empty (or all
+ * whitespace). Avoids handing `tsToChipAst` an empty string and rendering
+ * a bare "no content" unknown chip.
+ */
+function EmptyBodyChipsPlaceholder(): React.JSX.Element {
+  return (
+    <div
+      style={{
+        padding: "16px 20px",
+        border: "1px dashed var(--panel-border, #2a3142)",
+        borderRadius: 6,
+        color: "var(--panel-header-text, #9aa4b2)",
+        fontSize: 13,
+        fontStyle: "italic",
+      }}
+    >
+      Type a body in the Code view to see chips here.
     </div>
   );
 }
