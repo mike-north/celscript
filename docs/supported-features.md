@@ -68,8 +68,8 @@ Symbols:
 | 🆕 `arr.concat(b, c)` | `arr + b + c` | variadic; works on strings too (CEL `+` concatenates both) |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
 | 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
-| 🆕 `[...arr]` | `arr` | sole-spread array literal |
-| 🆕 `[1, ...arr, 2]` | `([1] + arr + [2])` | mixed literal + variable spread; result is parenthesized for safe composition |
+| 🆕 `[...arr]` | `arr` | sole-spread array literal; typed receiver must be list-like |
+| 🆕 `[1, ...arr, 2]` | `([1] + arr + [2])` | mixed literal + variable spread; typed receiver must be list-like; result is parenthesized for safe composition |
 | 🆕 `[1, ...[2, 3], 4]` | `[1, 2, 3, 4]` | statically flattened when the spread operand is itself an array literal (recurses for nested literals) |
 
 ## Map / object merging
@@ -77,9 +77,9 @@ Symbols:
 | TS | CEL output | Notes |
 |---|---|---|
 | 🆕 `map1 + map2` | `map1 + map2` | CEL `+` merges maps. JS `+` on plain objects is string-coercion, so this is type-checked by TS (a no-op for the JS reader but meaningful for CEL); Tier 2 will tighten the equivalence check |
-| 🆕 `{ ...obj }` | `obj` | sole-spread object literal |
-| 🆕 `{ ...a, ...b }` | `(a + b)` | canonical replacement for `Object.assign({}, a, b)` — non-mutating merge with right-side-wins on conflicting keys |
-| 🆕 `{ a: 1, ...obj, b: 2 }` | `({"a": 1} + obj + {"b": 2})` | mixed literal + variable spread; segments grouped so consecutive literal pairs stay together |
+| 🆕 `{ ...obj }` | `obj` | sole-spread object literal; typed receiver must be map/object-shaped |
+| 🆕 `{ ...a, ...b }` | `(a + b)` | canonical replacement for `Object.assign({}, a, b)` — non-mutating merge with right-side-wins on conflicting keys; typed receivers must be map/object-shaped |
+| 🆕 `{ a: 1, ...obj, b: 2 }` | `({"a": 1} + obj + {"b": 2})` | mixed literal + variable spread; typed receiver must be map/object-shaped; segments grouped so consecutive literal pairs stay together |
 | 🆕 `{ a: 1, ...{ b: 2 }, c: 3 }` | `{"a": 1, "b": 2, "c": 3}` | statically flattened when the spread operand is an object literal |
 
 `Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.

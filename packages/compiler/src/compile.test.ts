@@ -885,11 +885,32 @@ describe("compile — array spread (Tier 1 batch F)", () => {
   it("supports a sole variable spread (no extra elements)", () => {
     expect(celOf("[...ctx.arr]")).toBe("arr");
   });
+  it("supports typed array, readonly array, and tuple spreads", () => {
+    expect(celOfTyped("{ items: string[] }", "[...ctx.items]")).toBe("items");
+    expect(celOfTyped("{ items: readonly string[] }", "[...ctx.items]")).toBe("items");
+    expect(celOfTyped("{ pair: readonly [string, string] }", "[...ctx.pair]")).toBe("pair");
+  });
   it("supports two adjacent variable spreads", () => {
     expect(celOf("[...ctx.a, ...ctx.b]")).toBe("(a + b)");
   });
   it("composes with element access (parens prevent precedence issues)", () => {
     expect(celOf("[...ctx.a, ...ctx.b][0]")).toBe("(a + b)[0]");
+  });
+  it("rejects array spread receivers that are not statically list-like", () => {
+    for (const r of [
+      compileTyped("{ name: string }", "[...ctx.name]"),
+      compileTyped("{ value: string | string[] }", "[...ctx.value]"),
+      compileTyped("{ labels: Record<string, string> }", "[...ctx.labels]"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("Array spread")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 });
 
@@ -915,8 +936,33 @@ describe("compile — object spread (Tier 1 batch F)", () => {
     // double-wrap, but the source parens around a bare identifier survive.
     expect(celOf("({ ...ctx.obj })")).toBe("(obj)");
   });
+  it("supports typed object and record spreads", () => {
+    expect(celOfTyped("{ obj: { a: number } }", "({ ...ctx.obj })")).toBe("(obj)");
+    expect(celOfTyped("{ obj: Record<string, string> }", "({ ...ctx.obj })")).toBe("(obj)");
+  });
   it("preserves an empty object literal (author's parens survive)", () => {
     expect(celOf("({})")).toBe("({})");
+  });
+  it("rejects object spread receivers that would not lower to CEL map merge", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "({ ...ctx.items })"),
+      compileTyped("{ value: string[] | { a: string } }", "({ ...ctx.value })"),
+      compileTyped("{ items: readonly string[] & { tag: string } }", "({ ...ctx.items })"),
+      compile(
+        `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { createdAt: Timestamp };\n` +
+          `export default expr<Ctx>((ctx) => ({ ...ctx.createdAt }));`
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("Object spread")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 });
 
