@@ -160,7 +160,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | `typeof x` | 🟡 | — | standalone rejected; `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction); `object`/`undefined`/etc. rejected with redirects |
 | `delete x.y` | ❌ | T1 baseline | mutation (P4) |
 | `void x` | ❌ | T1 baseline | discards a side-effecting value; CEL has no side effects (P4) |
-| `~x` (bitwise NOT) | ✅ | — | `math.bitNot(x)` via the math extension |
+| `~x` (bitwise NOT) | ✅ | — | `math.bitNot(x)` via the math extension; rejects static operands that would require JS 32-bit coercion |
 | `await x` | ❌ | — | no asynchrony (P4) |
 
 ### 13.6 Exponentiation `**`
@@ -180,9 +180,9 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Operator | celscript | Notes |
 |---|---|---|
-| `<<` | ✅ | `math.bitShiftLeft(a, b)` |
-| `>>` | ✅ | `math.bitShiftRight(a, b)` (signed) |
-| `>>>` | ❌ | unsigned shift — CEL `bitShiftRight` is signed; reject with redirect to `int(uint(x) >> n)` if unsigned semantics are needed |
+| `<<` | ✅ | `math.bitShiftLeft(a, b)`; rejects static operands, counts, or overflowing results that would require JS 32-bit coercion/masking |
+| `>>` | ✅ | `math.bitShiftRight(a, b)`; rejects static negative operands because JS sign-extension differs from CEL's unsigned-representation shift; static shift counts must be `0..31` |
+| `>>>` | ❌ | unsigned shift — no direct celscript replacement for JS uint32 coercion and unsigned 32-bit results; use supported `>>` only when the operand is already a non-negative signed-32-bit int |
 
 ### 13.10 Relational
 
@@ -203,9 +203,9 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Operator | celscript | Notes |
 |---|---|---|
-| `&` | ✅ | `math.bitAnd(a, b)` |
-| `\|` | ✅ | `math.bitOr(a, b)` |
-| `^` | ✅ | `math.bitXor(a, b)` |
+| `&` | ✅ | `math.bitAnd(a, b)`; rejects static operands that would require JS 32-bit coercion |
+| `\|` | ✅ | `math.bitOr(a, b)`; rejects static operands that would require JS 32-bit coercion |
+| `^` | ✅ | `math.bitXor(a, b)`; rejects static operands that would require JS 32-bit coercion |
 
 ### 13.13 Logical & nullish
 

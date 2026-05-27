@@ -115,7 +115,7 @@ This is the rule that says "we don't redefine what the keyword means." If `let` 
 | `delete x.y`, `void x` | mutation / side-effect discard | (no replacement — refactor) |
 | `new X()` | object construction | (no replacement — restructure as data) |
 | `class`, `function*`, `async`/`await`, `try`/`catch`/`throw` | method dispatch, prototypes, asynchrony, exceptions | (no replacement) |
-| `>>>` (unsigned right shift) | uint32 interpretation; CEL `math.bitShiftRight` is signed | Explicit `int(uint(x) >> n)` |
+| `>>>` (unsigned right shift) | JS uint32 coercion and unsigned 32-bit result range cannot be preserved by CEL int lowering | No direct replacement; use supported `>>` only when the operand is already a non-negative signed-32-bit int |
 
 ### Boundary with P3
 

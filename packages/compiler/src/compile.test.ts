@@ -1717,14 +1717,44 @@ describe("compile — bitwise operators (math extension)", () => {
   it("lowers `~` to math.bitNot", () => {
     expect(celOf("~ctx.x")).toBe("math.bitNot(x)");
   });
+  it("keeps statically safe integer literals in bitwise operators", () => {
+    expect(celOf("1 & 3")).toBe("math.bitAnd(1, 3)");
+    expect(celOf("1 << 30")).toBe("math.bitShiftLeft(1, 30)");
+    expect(celOf("-1 << 1")).toBe("math.bitShiftLeft(-1, 1)");
+    expect(celOf("8 >> 1")).toBe("math.bitShiftRight(8, 1)");
+    expect(celOf("~-1")).toBe("math.bitNot(-1)");
+  });
+  it("rejects static bitwise operands that would rely on JavaScript 32-bit coercion", () => {
+    for (const r of [
+      compileExpr("1.5 & 1"),
+      compileExpr("1 | 2.5"),
+      compileExpr("~1.5"),
+      compileExpr("2147483648 | 0"),
+      compileExpr("1 << 1.5"),
+      compileExpr("1 << 32"),
+      compileExpr("1 << 31"),
+      compileExpr("1073741824 << 1"),
+      compileExpr("1 >> -1"),
+      compileExpr("-1 >> 1"),
+    ]) {
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("32-bit");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("composes inside a larger expression (author parens preserved)", () => {
     expect(celOf("(ctx.flags & 4) === 4")).toBe("(math.bitAnd(flags, 4)) == 4");
   });
   it("rejects `>>>` (unsigned right shift has no CEL equivalent)", () => {
     const r = compileExpr("ctx.x >>> 1");
-    expect(
-      r.diagnostics.some((d) => d.message.includes("Unsigned right shift"))
-    ).toBe(true);
+    const diagnostic = r.diagnostics.find((d) =>
+      d.message.includes("Unsigned right shift")
+    );
+    expect(diagnostic?.message).toContain("uint32 coercion");
+    expect(diagnostic?.message).toContain("non-negative signed-32-bit");
+    expect(diagnostic?.message).not.toContain("math.bitShiftRight` is signed");
   });
 });
 

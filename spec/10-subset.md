@@ -73,7 +73,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Logical | `&&`, `\|\|`, `!` with statically boolean or opaque operands | statically non-boolean operands in boolean contexts → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent); `??` and `?.` are accepted but as separate features — see § 10.5 |
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
 | Conditional | ternary `?:` with a statically boolean or opaque condition | statically non-boolean conditions → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent) |
-| Bitwise | `&`, `\|`, `^`, `<<`, `>>`, unary `~` | `>>>` → `DISALLOWED_SYNTAX` (CEL `bitShiftRight` is signed) |
+| Bitwise | `&`, `\|`, `^`, `<<`, `>>`, unary `~` | static fractional or out-of-signed-32-bit operands, static `<<` results outside signed 32-bit range, static negative `>>` operands, and static shift counts outside `0..31`, → `DISALLOWED_SYNTAX` (JS 32-bit coercion/masking has no CEL equivalent); `>>>` → `DISALLOWED_SYNTAX` (JS uint32 coercion/result range cannot be preserved; use `>>` only when the operand is already a non-negative signed-32-bit int) |
 | Unary | boolean/opaque `!`, numeric unary `+` (lowered as a no-op), numeric unary `-`, `~` | unary `+` unless the operand is statically numeric → `DISALLOWED_SYNTAX` (CEL has no unary `+` operator); unary `-` on statically non-numeric operands → `DISALLOWED_SYNTAX` (JS numeric coercion has no CEL equivalent); `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
 | Comma `a, b` | **Inherently rejected** — sequencing implies side effects; use a `const` declaration to sequence intermediate values |
 
@@ -355,7 +355,7 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 | `new X()` | `DISALLOWED_SYNTAX` | (no replacement — restructure as data) |
 | `++`, `--`, compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&&=`, `\|\|=`, `??=`), `=` | `DISALLOWED_SYNTAX` | Restructure to use the value |
 | `**` exponentiation | `DISALLOWED_SYNTAX` | (no portable `math.pow` — open) |
-| `>>>` (unsigned right shift) | `DISALLOWED_SYNTAX` | `int(uint(x) >> n)` |
+| `>>>` (unsigned right shift) | `DISALLOWED_SYNTAX` | No direct replacement; use supported `>>` only when the operand is already a non-negative signed-32-bit int |
 | Tagged template literal | `DISALLOWED_SYNTAX` | Inline the tag's effect |
 | `class`, `function`, `function*`, `async`/`await`, `yield` | `DISALLOWED_SYNTAX` | (no replacement) |
 | `try`/`catch`/`throw`/`finally` | `DISALLOWED_SYNTAX` | (no replacement — CEL has no exception model) |
