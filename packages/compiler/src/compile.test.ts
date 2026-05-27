@@ -2875,6 +2875,22 @@ describe("compile — destructuring bindings (#8)", () => {
       }
     });
 
+    it("rejects object defaults whose family cannot share the generated CEL conditional type", () => {
+      const r = compileTypedBlock(
+        "{ obj: { a?: number } }",
+        `  const { a = "zero" } = ctx.obj;\n  return a;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("Destructuring default") &&
+            d.message.includes("same CEL value family")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
     it("allows object destructuring defaults when the source cannot be null", () => {
       expect(
         celOfTypedBlock(
@@ -2962,6 +2978,22 @@ describe("compile — destructuring bindings (#8)", () => {
             d.message.includes("destructuring default") &&
             d.message.includes("null"),
         ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects array defaults whose family cannot share the generated CEL conditional type", () => {
+      const r = compileTypedBlock(
+        "{ arr: number[] }",
+        `  const [a = "zero"] = ctx.arr;\n  return a;`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("Destructuring default") &&
+            d.message.includes("same CEL value family")
+        )
       ).toBe(true);
       expect(r.zones[0]?.cel).toBeNull();
     });

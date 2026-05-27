@@ -205,6 +205,8 @@ When OBJ is the bound context parameter (stripped to `""` per § 10.7), the fiel
 
 Property names that aren't valid CEL identifiers use bracket-string access: `const { "weird-key": v } = obj;` lowers to `cel.bind(v, obj["weird-key"], <BODY>)`.
 
+Default values lower to CEL conditionals, so the default expression MUST share the same CEL value family as the non-null source property value. Statically incompatible default families MUST be rejected before lowering.
+
 #### Array destructuring
 
 | TS | CEL |
@@ -217,6 +219,8 @@ Property names that aren't valid CEL identifiers use bracket-string access: `con
 Indices are positional — a default on slot 0 does NOT renumber slot 1: `const [a = 0, b] = ARR;` still binds `b` to `<ARR>[1]`.
 
 Defaulted array destructuring MUST reject when the source element type can include `null`. The `size()` guard preserves the absent-slot case, but the `!= null` check cannot distinguish an absent slot from an explicit `null` value.
+
+Array defaults follow the same conditional typing rule as object defaults: the default expression MUST share the element's CEL value family, because the lowered expression is a CEL conditional between the existing slot value and the default.
 
 #### IIFE parameter destructuring
 
