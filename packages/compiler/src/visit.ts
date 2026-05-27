@@ -1003,7 +1003,8 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
-      const parts: Fragment[] = [emit(target, ctx), ...node.arguments.map((a) => emit(a, ctx))];
+      const parts = concatParts(target, node.arguments, ctx);
+      if (!parts) return EMPTY_FRAGMENT;
       const joined = interleaveJoin(parts, " + ");
       return wrap(joined, locOf(node));
     }
@@ -2625,6 +2626,69 @@ function objectKeysArgument(expr: ts.Expression): ts.Expression | null {
   return expr.arguments[0] ?? null;
 }
 
+function concatParts(
+  target: ts.Expression,
+  args: ts.NodeArray<ts.Expression>,
+  ctx: EmitContext,
+): Fragment[] | null {
+  // JS array concat spreads array arguments but appends scalar arguments;
+  // CEL `+` only concatenates list-to-list. Use type information to preserve
+  // that distinction when it is knowable, and reject opaque shapes instead of
+  // emitting CEL that must guess at runtime.
+  const receiverType = ctx.checker.getTypeAtLocation(target);
+  if (typeHasKnownStringSemanticsType(ctx.checker, receiverType, new Set())) {
+    const parts: Fragment[] = [emit(target, ctx)];
+    for (const arg of args) {
+      const argType = ctx.checker.getTypeAtLocation(arg);
+      if (!typeHasKnownStringSemanticsType(ctx.checker, argType, new Set())) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.concat()` on a string receiver only accepts statically string arguments in celscript. JavaScript coerces other values to strings, but CEL string concatenation does not.",
+            arg,
+          ),
+        );
+        return null;
+      }
+      parts.push(emit(arg, ctx));
+    }
+    return parts;
+  }
+
+  if (typeHasKnownListSemantics(ctx.checker, target)) {
+    const parts: Fragment[] = [emit(target, ctx)];
+    for (const arg of args) {
+      const argType = ctx.checker.getTypeAtLocation(arg);
+      const argShape = concatArgShape(ctx.checker, argType);
+      if (argShape === "unknown") {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.concat()` on an array receiver needs a statically uniform argument shape. JavaScript spreads array arguments and appends scalar arguments; CEL cannot choose dynamically.",
+            arg,
+          ),
+        );
+        return null;
+      }
+      const argCel = emit(arg, ctx);
+      parts.push(argShape === "list" ? argCel : compose("[", argCel, "]"));
+    }
+    return parts;
+  }
+
+  return [emit(target, ctx), ...args.map((arg) => emit(arg, ctx))];
+}
+
+function concatArgShape(checker: ts.TypeChecker, t: ts.Type): "list" | "scalar" | "unknown" {
+  if (isOpaqueType(t)) return "unknown";
+  if (t.isUnion()) {
+    const branchShapes = new Set(t.types.map((part) => concatArgShape(checker, part)));
+    if (branchShapes.size !== 1) return "unknown";
+    return branchShapes.values().next().value ?? "unknown";
+  }
+  return typeHasKnownListSemanticsType(checker, t, new Set()) ? "list" : "scalar";
+}
+
 /**
  * Detect `typeof X === "T"` / `typeof X !== "T"` and the reversed forms
  * `"T" === typeof X`. Returns the operand and the tag string when the
@@ -3026,6 +3090,30 @@ function isOpaqueType(t: ts.Type): boolean {
  */
 function typeHasStringMethodSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeHasStringMethodSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownStringSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasKnownStringSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasKnownStringSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownStringSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
 }
 
 function typeHasStringMethodSemanticsType(

@@ -338,6 +338,7 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 | `'k' in [array literal]` | `IN_OVER_ARRAY` (`CEL009`) | `arr.includes(k)` |
 | Array macro calls with a second `thisArg` argument, e.g. `arr.some(x => pred(x), thisArg)` | `DISALLOWED_SYNTAX` | Close over an explicit value expression from `ctx`; CEL macros do not bind callback `this` |
 | `.includes(value, fromIndex)` / `.includes(value, position)` on arrays or strings | `DISALLOWED_SYNTAX` | Pre-slice the value before the CEL zone, or use one-argument `.includes(value)` |
+| Typed string `.concat(nonString)` and typed array `.concat(arg)` where the list-vs-scalar shape is opaque or union-ambiguous | `DISALLOWED_SYNTAX` | Pass statically string args to string concat; pass statically known list/scalar args to array concat |
 | `Object.assign(…)` (any form) | `DISALLOWED_SYNTAX` | Object spread `{ ...a, ...b }`. ESLint plugin provides an autofix. |
 | Regex literal `/foo/` | `REGEX_LITERAL` (`CEL006`) | `matches(s, "foo")` |
 | `typeof x === "object"` | `DISALLOWED_SYNTAX` | Test against the value directly |

@@ -727,6 +727,41 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
   it("compiles arr.concat with array-literal args", () => {
     expect(celOf("ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
   });
+  it("wraps scalar arguments to typed array .concat()", () => {
+    expect(celOfTyped("{ items: string[]; extra: string }", "ctx.items.concat(ctx.extra)")).toBe(
+      "items + [extra]"
+    );
+    expect(celOfTyped("{ items: number[] }", "ctx.items.concat(1, [2, 3])")).toBe(
+      "items + [1] + [2, 3]"
+    );
+  });
+  it("rejects typed array .concat() with opaque arguments", () => {
+    for (const r of [
+      compileTyped("{ items: string[]; extra: any }", "ctx.items.concat(ctx.extra)"),
+      compileTyped("{ items: string[]; extra: string | string[] }", "ctx.items.concat(ctx.extra)"),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects typed string .concat() with non-string arguments", () => {
+    for (const r of [
+      compileTyped("{ value: string; suffix: number }", "ctx.value.concat(ctx.suffix)"),
+      compileTyped("{ value: string; suffixes: string[] }", "ctx.value.concat(ctx.suffixes)"),
+      compile(
+        `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { value: string; suffix: Timestamp };\n` +
+          `export default expr<Ctx>((ctx) => ctx.value.concat(ctx.suffix));`
+      ),
+    ]) {
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects zero-arg .concat()", () => {
     const r = compileExpr("ctx.a.concat()");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
