@@ -233,6 +233,7 @@ export default expr<Context>((ctx) => {
 - Each non-empty `case` / `default` body is exactly `return EXPR;` (a `{ return … }` block is fine).
 - A `default` clause is required — the chain of ternaries needs a terminal fallback.
 - Case labels must be literals (string / number / boolean / null / `-number`).
+- Every returned arm/default expression must share one CEL value family, because the lift emits a nested ternary chain with one result type.
 - **Pure fallthrough is supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm. `case "admin": case "editor": return true;` lowers to `(role == "admin" \|\| role == "editor") ? true : …`. Single-label arms are unchanged. Fallthrough into `default` is rejected (`CEL015 UNREACHABLE_CASE_FALLTHROUGH`) because `default` already covers every label.
 - `const` declarations *before* the switch are allowed and bind into scope of every case's expression.
 

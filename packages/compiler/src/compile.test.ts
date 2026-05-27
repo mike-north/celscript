@@ -2392,6 +2392,42 @@ describe("compile — switch lift", () => {
         'isAdmin ? true : public ? true : false)'
     );
   });
+  it("rejects switch arms whose result families cannot share a CEL ternary type", () => {
+    const r = compileTypedBlock(
+      "{ kind: string; count: number; label: string }",
+      `switch (ctx.kind) {\n` +
+        `  case "count": return ctx.count;\n` +
+        `  default: return ctx.label;\n` +
+        `}`,
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("Switch") &&
+          d.message.includes("same CEL value family"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects switch(true) arms whose result families cannot share a CEL ternary type", () => {
+    const r = compileTypedBlock(
+      "{ preferCount: boolean; count: number; label: string }",
+      `switch (true) {\n` +
+        `  case ctx.preferCount: return ctx.count;\n` +
+        `  default: return ctx.label;\n` +
+        `}`,
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("Switch") &&
+          d.message.includes("same CEL value family"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
 });
 
 /**
