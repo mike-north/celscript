@@ -88,8 +88,8 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | `Object.keys(m).{some,every,filter,map,includes}(…)` | Supported (P3 pattern lift) | rewrites to `m.{exists,all,filter,map}(k, …)` or `k in m` |
 | `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
 | `Object.values`, `Object.entries`, `Object.assign`, `Object.hasOwn`, `Object.fromEntries`, … | **Rejected** | no faithful CEL primitive; `Object.assign` redirects to spread |
-| Array spread `[…, ...arr, …]` | Supported | literal-of-literal spread is statically flattened; variable spread emits `+`-concatenation |
-| Object spread `{ …, ...obj, … }` | Supported | same flattening; variable spread emits map `+`-merge |
+| Array spread `[…, ...arr, …]` | Supported when the spread expression is a list/tuple/readonly array or opaque | literal-of-literal spread is statically flattened; variable spread emits `+`-concatenation. Typed non-list iterables such as `string` are rejected because CEL list `+` cannot preserve their spread semantics. |
+| Object spread `{ …, ...obj, … }` | Supported when the spread expression is map/object-shaped or opaque | same flattening; variable spread emits map `+`-merge. Typed arrays are rejected because JS spreads them into numeric object keys, not map merge operands. |
 | Spread in call args `f(...args)` | **Rejected** — no variadic call form in CEL |
 
 ### 10.4 Method calls

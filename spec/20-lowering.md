@@ -30,11 +30,11 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `` `head${X}` `` where `<X>` is not statically string | `"head" + string(<X>)` | P1 |
 | `[X, Y, Z]` (no spreads) | `[<X>, <Y>, <Z>]` | P1 |
 | `[X, ...[Y, Z], W]` (all spreads are literals) | `[<X>, <Y>, <Z>, <W>]` (statically flattened) | P3 |
-| `[X, ...arr, Y]` (mixed literal + variable spread) | `([<X>] + <arr> + [<Y>])` — multi-segment outputs are wrapped in parens for safe composition | P1 + P3 |
-| `[...arr]` (sole variable spread) | `<arr>` | P3 |
+| `[X, ...arr, Y]` (mixed literal + variable spread; `arr` is statically list-like or opaque) | `([<X>] + <arr> + [<Y>])` — multi-segment outputs are wrapped in parens for safe composition | P1 + P3 |
+| `[...arr]` (sole variable spread; `arr` is statically list-like or opaque) | `<arr>` | P3 |
 | `{ a: X, b: Y }` | `{"a": <X>, "b": <Y>}` (keys always quoted) | P1 |
-| `{ ...obj, a: X }` (single literal segment + variable spread) | `(<obj> + {"a": <X>})` | P1 |
-| `{ ...a, ...b }` | `(<a> + <b>)` (canonical Object.assign replacement) | P4 |
+| `{ ...obj, a: X }` (single literal segment + variable spread; `obj` is statically map/object-shaped or opaque) | `(<obj> + {"a": <X>})` | P1 |
+| `{ ...a, ...b }` (each spread is statically map/object-shaped or opaque) | `(<a> + <b>)` (canonical Object.assign replacement) | P4 |
 | `{ a: X, ...{ b: Y }, c: Z }` | `{"a": <X>, "b": <Y>, "c": <Z>}` (statically flattened) | P3 |
 
 ## 20.2 Operators

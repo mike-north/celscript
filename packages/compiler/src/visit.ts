@@ -3797,12 +3797,13 @@ function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): Fr
     }
   };
 
-  const walk = (elements: ts.NodeArray<ts.Expression>): void => {
+  const walk = (elements: ts.NodeArray<ts.Expression>): boolean => {
     for (const el of elements) {
       if (ts.isSpreadElement(el)) {
         if (ts.isArrayLiteralExpression(el.expression)) {
-          walk(el.expression.elements);
+          if (!walk(el.expression.elements)) return false;
         } else {
+          if (!validateArraySpreadExpression(el, ctx)) return false;
           flush();
           segments.push({ kind: "spread", expr: emit(el.expression, ctx) });
         }
@@ -3810,9 +3811,10 @@ function emitArrayLiteral(node: ts.ArrayLiteralExpression, ctx: EmitContext): Fr
         litItems.push(emit(el, ctx));
       }
     }
+    return true;
   };
 
-  walk(node.elements);
+  if (!walk(node.elements)) return EMPTY_FRAGMENT;
   flush();
 
   if (segments.length === 0) return frag("[]", locOf(node));
@@ -3859,12 +3861,13 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
     }
   };
 
-  const walk = (properties: ts.NodeArray<ts.ObjectLiteralElementLike>): void => {
+  const walk = (properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean => {
     for (const prop of properties) {
       if (ts.isSpreadAssignment(prop)) {
         if (ts.isObjectLiteralExpression(prop.expression)) {
-          walk(prop.expression.properties);
+          if (!walk(prop.expression.properties)) return false;
         } else {
+          if (!validateObjectSpreadAssignment(prop, ctx)) return false;
           flush();
           segments.push({ kind: "spread", expr: emit(prop.expression, ctx) });
         }
@@ -3883,9 +3886,10 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
         );
       }
     }
+    return true;
   };
 
-  walk(node.properties);
+  if (!walk(node.properties)) return EMPTY_FRAGMENT;
   flush();
 
   if (segments.length === 0) return frag("{}", locOf(node));
@@ -3909,6 +3913,62 @@ function emitObjectLiteral(node: ts.ObjectLiteralExpression, ctx: EmitContext): 
     compose("(", interleaveJoin(segFrags, " + "), ")"),
     locOf(node),
   );
+}
+
+function validateArraySpreadExpression(el: ts.SpreadElement, ctx: EmitContext): boolean {
+  const t = ctx.checker.getTypeAtLocation(el.expression);
+  if (typeHasListMethodSemanticsType(ctx.checker, t, new Set())) return true;
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Array spread requires a statically list-like receiver in celscript. JavaScript can spread other iterables such as strings, but CEL list concatenation only preserves array/list semantics.",
+      el,
+    ),
+  );
+  return false;
+}
+
+function validateObjectSpreadAssignment(prop: ts.SpreadAssignment, ctx: EmitContext): boolean {
+  const t = ctx.checker.getTypeAtLocation(prop.expression);
+  if (typeHasObjectSpreadSemanticsType(ctx.checker, t, new Set())) return true;
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Object spread requires a statically map/object-shaped receiver in celscript. JavaScript can spread arrays into numeric keys, but CEL map merge only preserves object/map spread semantics.",
+      prop,
+    ),
+  );
+  return false;
+}
+
+function typeHasObjectSpreadSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  // Branded CEL scalars are represented as TS intersections with `string`,
+  // but spreading them would use JS string/object-copy semantics rather than
+  // CEL map merge semantics.
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasObjectSpreadSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.every((part) => typeHasObjectSpreadSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasObjectSpreadSemanticsType(checker, constraint, seen);
+  }
+  if (checker.isTypeAssignableTo(t, checker.getStringType()) || isArrayLikeReceiverType(checker, t)) {
+    return false;
+  }
+  return (t.flags & ts.TypeFlags.Object) !== 0;
 }
 
 /**
