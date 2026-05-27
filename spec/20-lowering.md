@@ -51,7 +51,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X ? Y : Z` | `<X> ? <Y> : <Z>` | P1 |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
-| Unary `+X`, `-X` | `+<X>`, `-<X>` | P1 |
+| Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
+| Unary `-X` | `-<X>` when `X` is statically numeric or opaque; statically non-numeric operands are rejected because JS numeric coercion has no CEL equivalent | P1 |
 | `X & Y` | `math.bitAnd(<X>, <Y>)` | P2 |
 | `X \| Y` | `math.bitOr(<X>, <Y>)` | P2 |
 | `X ^ Y` | `math.bitXor(<X>, <Y>)` | P2 |

@@ -25,7 +25,7 @@ Symbols:
 | `<`, `<=`, `>`, `>=` | identical | |
 | `?:` ternary | identical | |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
-| unary `+`, `-`, `!` | identical | `++`/`--` rejected (mutation) |
+| unary `+`, `-`, `!` | unary `+x` emits `x`; unary `-`/`!` emit identically | unary `+` requires a statically numeric operand because CEL has no unary `+` operator. Unary `-` rejects statically non-numeric operands because JS numeric coercion has no CEL equivalent. `++`/`--` rejected (mutation) |
 | 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension |
 | 🆕 `<<`, `>>` | `math.bitShiftLeft(a, b)`, `math.bitShiftRight(a, b)` | signed shifts; `>>>` (unsigned) rejected — CEL `bitShiftRight` is signed |
 | 🆕 unary `~` | `math.bitNot(x)` | bitwise NOT |

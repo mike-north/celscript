@@ -155,8 +155,8 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Operator | celscript | Batch | Notes |
 |---|---|---|---|
 | `!x` | ✅ | T1 baseline | passes through |
-| Unary `+x` | ✅ | T1 baseline | passes through (numeric identity) |
-| Unary `-x` | ✅ | T1 baseline | passes through |
+| Unary `+x` | ✅ | T1 baseline | stripped for statically numeric operands; other operands rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved |
+| Unary `-x` | ✅ | T1 baseline | passes through for numeric/opaque operands; statically non-numeric operands rejected to avoid JS numeric coercion |
 | `typeof x` | 🟡 | — | standalone rejected; `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction); `object`/`undefined`/etc. rejected with redirects |
 | `delete x.y` | ❌ | T1 baseline | mutation (P4) |
 | `void x` | ❌ | T1 baseline | discards a side-effecting value; CEL has no side effects (P4) |
