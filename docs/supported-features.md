@@ -122,15 +122,15 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension |
-| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | |
-| `Math.abs(x)` | `math.abs(x)` | |
-| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | |
-| 🆕 `Math.trunc(x)` | `math.trunc(x)` | |
-| `Math.sign(x)` | `math.sign(x)` | |
-| 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | |
+| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed |
+| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed |
+| `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
+| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
+| 🆕 `Math.trunc(x)` | `math.trunc(x)` | exactly one statically number-typed argument |
+| `Math.sign(x)` | `math.sign(x)` | exactly one statically number-typed argument |
+| 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | exactly one statically number-typed argument |
 
-`Math.pow`, `Math.log`, `Math.exp`, and trig functions are **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
+Math calls that rely on JavaScript defaults, ignored extra arguments, or non-number `ToNumber` coercion are **rejected**. `Math.pow`, `Math.log`, `Math.exp`, and trig functions are also **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
 
 ## Function calls
 

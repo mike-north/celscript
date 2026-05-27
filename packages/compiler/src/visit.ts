@@ -1057,6 +1057,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (!validateMathCall(method, node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(compose(`math.${celName}(`, args, ")"), locOf(node));
     }
@@ -1954,6 +1957,51 @@ function validateJsStyleCast(
     ),
   );
   return false;
+}
+
+function validateMathCall(
+  method: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  // CEL math functions do not model JavaScript's Math arity defaults, ignored
+  // extra args, or ToNumber coercion, so each whitelisted call shape is checked
+  // before we emit the otherwise simple namespaced lowering.
+  if (method === "min" || method === "max") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`Math.${method}()\` requires at least one argument in celscript. JavaScript returns an infinity sentinel for zero arguments, which CEL cannot represent portably.`,
+          node,
+        ),
+      );
+      return false;
+    }
+  } else if (node.arguments.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`Math.${method}()\` requires exactly one argument in celscript. JavaScript ignores extra arguments or supplies coercion defaults that CEL math functions do not preserve.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
+  for (const arg of node.arguments) {
+    if (!typeHasKnownNumberCastSemantics(ctx.checker, arg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`Math.${method}()\` arguments must be statically number-typed. JavaScript coerces non-number values before calling Math functions, but CEL math functions require numeric operands.`,
+          arg,
+        ),
+      );
+      return false;
+    }
+  }
+  return true;
 }
 
 function validateOneStringArgumentMethod(
