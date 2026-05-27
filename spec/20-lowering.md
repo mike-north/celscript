@@ -43,12 +43,12 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 |---|---|---|
 | `X === Y` | `<X> == <Y>` | P1 |
 | `X !== Y` | `<X> != <Y>` | P1 |
-| `X && Y` | `<X> && <Y>` | P1 |
-| `X \|\| Y` | `<X> \|\| <Y>` | P1 |
-| `!X` | `!<X>` | P1 |
+| `X && Y` | `<X> && <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
+| `X \|\| Y` | `<X> \|\| <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
+| `!X` | `!<X>` when `X` is statically boolean or opaque; statically non-boolean operands are rejected | P1 |
 | `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
-| `X ? Y : Z` | `<X> ? <Y> : <Z>` | P1 |
+| `X ? Y : Z` | `<X> ? <Y> : <Z>` when `X` is statically boolean or opaque; statically non-boolean conditions are rejected | P1 |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
 | Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
@@ -69,9 +69,9 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
 | `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
-| `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)` | P3 |
-| `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)` | P3 |
-| `Object.keys(M).filter(K => <COND>)` | `<M>.filter(K, <COND>)` | P3 |
+| `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
+| `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
+| `Object.keys(M).filter(K => <COND>)` | `<M>.filter(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
 | `Object.keys(M).map(K => <EXPR>)` | `<M>.map(K, <EXPR>)` | P3 |
 | `Object.keys(M).includes(K)` | `<K> in <M>` | P3 |
 | `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
@@ -83,9 +83,9 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 
 | TS | CEL |
 |---|---|
-| `ARR.some(X => <P>)` | `<ARR>.exists(X, <P>)` |
-| `ARR.every(X => <P>)` | `<ARR>.all(X, <P>)` |
-| `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)` |
+| `ARR.some(X => <P>)` | `<ARR>.exists(X, <P>)`; `<P>` must be statically boolean or opaque |
+| `ARR.every(X => <P>)` | `<ARR>.all(X, <P>)`; `<P>` must be statically boolean or opaque |
+| `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)`; `<P>` must be statically boolean or opaque |
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
 | `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
 | `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
@@ -240,8 +240,8 @@ The lift only fires when the block shape matches the constraints in [`10-subset.
 
 | TS | CEL |
 |---|---|
-| `for (const X of <ITER>) { if (<COND>) return true; } return false;` | `<ITER>.exists(X, <COND>)` |
-| `for (const X of <ITER>) { if (<COND>) return false; } return true;` | `<ITER>.all(X, !<COND>)` |
+| `for (const X of <ITER>) { if (<COND>) return true; } return false;` | `<ITER>.exists(X, <COND>)`; `<COND>` must be statically boolean or opaque |
+| `for (const X of <ITER>) { if (<COND>) return false; } return true;` | `<ITER>.all(X, !<COND>)`; `<COND>` must be statically boolean or opaque |
 | Same with `<COND>` of form `!<P>`, lift unwraps | `<ITER>.all(X, <P>)` |
 | `for (const K in <MAP>) { … }` (when `<MAP>` is not array-typed) | Same patterns; CEL macros on maps iterate keys natively |
 | `for (const K in <ARR>)` where `<ARR>` is `Array<T>` / `ReadonlyArray<T>` / tuple | **reject** with `DISALLOWED_SYNTAX` (P1 — JS gives index strings, CEL would give values) |
@@ -273,7 +273,7 @@ A fallthrough chain that terminates in `default` (rather than a labelled arm wit
 
 | TS | CEL |
 |---|---|
-| `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>` |
+| `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>`; case predicates must be statically boolean or opaque |
 
 In this mode case labels are arbitrary boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap.
 
@@ -351,8 +351,8 @@ A `celFn` helper whose body matches the recognized tail-call shape lowers to a C
 
 | Helper body | CEL at call site `helper(<ARG>)` |
 |---|---|
-| `if (xs.length === 0) return false; const [h, ...t] = xs; if (P) return true; return SELF(t);` | `<ARG>.exists(h, P)` |
-| `if (xs.length === 0) return true; const [h, ...t] = xs; if (P) return false; return SELF(t);` | `<ARG>.all(h, !P)` |
+| `if (xs.length === 0) return false; const [h, ...t] = xs; if (P) return true; return SELF(t);` | `<ARG>.exists(h, P)`; `P` must be statically boolean or opaque |
+| `if (xs.length === 0) return true; const [h, ...t] = xs; if (P) return false; return SELF(t);` | `<ARG>.all(h, !P)`; `P` must be statically boolean or opaque |
 | `if (xs.length === 0) return true; const [h, ...t] = xs; if (!P) return false; return SELF(t);` | `<ARG>.all(h, P)` (the leading `!` on the early-arm condition is unwrapped) |
 
 The predicate `P` is compiled in the calling zone's emit context with `h` (the destructured head) added to scope as a bound identifier — the same way macro-callback bound names are tracked elsewhere in the compiler. The macro receiver `<ARG>` is the call-site argument expression compiled in the outer scope (before `h` is bound).

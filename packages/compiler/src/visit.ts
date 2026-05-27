@@ -401,6 +401,16 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
 
   if (ts.isPrefixUnaryExpression(node)) {
     if (node.operator === ts.SyntaxKind.ExclamationToken) {
+      if (!typeHasBooleanOperatorSemantics(ctx.checker, node.operand)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Unary `!` requires a statically boolean operand in celscript. JavaScript truthiness coerces strings, numbers, nullish values, and objects, but CEL boolean operators do not.",
+            node
+          )
+        );
+        return EMPTY_FRAGMENT;
+      }
       return wrap(compose("!", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.MinusToken) {
@@ -454,6 +464,16 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isConditionalExpression(node)) {
+    if (!typeHasBooleanOperatorSemantics(ctx.checker, node.condition)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Ternary conditions must be statically boolean in celscript. JavaScript truthiness coerces strings, numbers, nullish values, and objects, but CEL conditions do not.",
+          node.condition
+        )
+      );
+      return EMPTY_FRAGMENT;
+    }
     const cond = emit(node.condition, ctx);
     const t = emit(node.whenTrue, ctx);
     const f = emit(node.whenFalse, ctx);
@@ -624,11 +644,17 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       );
     }
     case ts.SyntaxKind.AmpersandAmpersandToken:
+      if (!validateLogicalBooleanOperands(node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose(emit(node.left, ctx), " && ", emit(node.right, ctx)),
         locOf(node),
       );
     case ts.SyntaxKind.BarBarToken:
+      if (!validateLogicalBooleanOperands(node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose(emit(node.left, ctx), " || ", emit(node.right, ctx)),
         locOf(node),
@@ -833,6 +859,53 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       );
       return EMPTY_FRAGMENT;
   }
+}
+
+function validateLogicalBooleanOperands(
+  node: ts.BinaryExpression,
+  ctx: EmitContext,
+): boolean {
+  const badOperand = !typeHasBooleanOperatorSemantics(ctx.checker, node.left)
+    ? node.left
+    : !typeHasBooleanOperatorSemantics(ctx.checker, node.right)
+      ? node.right
+      : null;
+  if (badOperand === null) return true;
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Logical \`${node.operatorToken.getText()}\` requires statically boolean operands in celscript. JavaScript truthiness can return/coerce strings, numbers, nullish values, and objects, but CEL logical operators only accept booleans.`,
+      badOperand
+    )
+  );
+  return false;
+}
+
+function macroRequiresBooleanPredicate(method: string): boolean {
+  return method === "some" || method === "every" || method === "filter";
+}
+
+function validateArrowCallbackBooleanPredicate(
+  method: string,
+  callback: ts.ArrowFunction,
+  ctx: EmitContext,
+): boolean {
+  const signature = ctx.checker.getSignatureFromDeclaration(callback);
+  if (!signature) return true;
+  const returnType = ctx.checker.getReturnTypeOfSignature(signature);
+  if (typeHasBooleanOperatorSemanticsType(ctx.checker, returnType, new Set())) {
+    return true;
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`.${method}()\` callback results must be statically boolean in celscript. JavaScript truthiness in predicate callbacks has no CEL equivalent.`,
+      callback.body,
+    ),
+  );
+  return false;
 }
 
 function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
@@ -1198,6 +1271,12 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       const boundIdent = param.name;
       ctx.boundIdentifiers.add(boundName);
       try {
+        if (
+          macroRequiresBooleanPredicate(method) &&
+          !validateArrowCallbackBooleanPredicate(method, callback, ctx)
+        ) {
+          return EMPTY_FRAGMENT;
+        }
         const inner = ts.isBlock(callback.body)
           ? (lowerBlock(callback.body, ctx) ?? EMPTY_FRAGMENT)
           : emit(callback.body, ctx);
@@ -2207,6 +2286,16 @@ function tryLiftLoop(
     predicateExpr = unwrapParens(predicateExpr.operand);
     negate = false;
   }
+  if (!typeHasBooleanOperatorSemantics(ctx.checker, predicateExpr)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Lifted loop predicates must be statically boolean in celscript. JavaScript truthiness in `if` conditions has no CEL macro equivalent.",
+        predicateExpr,
+      ),
+    );
+    return null;
+  }
 
   const iterableCel = emit(loop.expression, ctx);
   ctx.boundIdentifiers.add(loopVar);
@@ -2335,6 +2424,19 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | nul
 
     const labels: Fragment[] = [];
     for (const lc of labelClauses) {
+      if (
+        boolDispatch &&
+        !typeHasBooleanOperatorSemantics(ctx.checker, lc.expression)
+      ) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`switch (true)` case labels must be statically boolean in celscript. JavaScript truthiness in case predicates has no CEL equivalent.",
+            lc.expression,
+          ),
+        );
+        return null;
+      }
       const label = boolDispatch
         ? emit(lc.expression, ctx)
         : caseLabelCel(lc.expression, ctx);
@@ -3177,6 +3279,50 @@ function isAssignableToString(t: ts.Type): boolean {
 
 function isOpaqueType(t: ts.Type): boolean {
   return (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0;
+}
+
+/**
+ * True iff `expr` can safely appear in a CEL boolean context (`!`, `&&`,
+ * `||`, or a ternary condition) without relying on JavaScript truthiness.
+ *
+ * JavaScript accepts arbitrary values here and coerces or returns them;
+ * CEL boolean operators require bool operands. Opaque values keep the
+ * untyped/demo fallback, but statically-known non-boolean branches reject.
+ */
+function typeHasBooleanOperatorSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  return typeHasBooleanOperatorSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasBooleanOperatorSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasBooleanOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasBooleanOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasBooleanOperatorSemanticsType(checker, constraint, seen);
+  }
+  return checker.isTypeAssignableTo(t, checker.getBooleanType());
 }
 
 /**
@@ -5012,6 +5158,16 @@ function emitTailCallMacro(
   ctx.boundIdentifiers.add(shape.headName);
   let predicateCel: Fragment;
   try {
+    if (!typeHasBooleanOperatorSemantics(ctx.checker, shape.predicate)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Folded recursion predicates must be statically boolean in celscript. JavaScript truthiness in helper `if` conditions has no CEL macro equivalent.",
+          shape.predicate,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
     predicateCel = emit(shape.predicate, ctx);
   } finally {
     ctx.boundIdentifiers.delete(shape.headName);

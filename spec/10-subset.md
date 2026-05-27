@@ -70,11 +70,11 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
 | Comparison | `<`, `<=`, `>`, `>=` where both operands are in the same statically known CEL-orderable family | mixed string/number/boolean/brand comparisons → `DISALLOWED_SYNTAX` |
 | Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`) |
-| Logical | `&&`, `\|\|`, `!` | `??` and `?.` are accepted but as separate features — see § 10.5 |
+| Logical | `&&`, `\|\|`, `!` with statically boolean or opaque operands | statically non-boolean operands in boolean contexts → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent); `??` and `?.` are accepted but as separate features — see § 10.5 |
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
-| Conditional | ternary `?:` | — |
+| Conditional | ternary `?:` with a statically boolean or opaque condition | statically non-boolean conditions → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent) |
 | Bitwise | `&`, `\|`, `^`, `<<`, `>>`, unary `~` | `>>>` → `DISALLOWED_SYNTAX` (CEL `bitShiftRight` is signed) |
-| Unary | `!`, numeric unary `+` (lowered as a no-op), numeric unary `-`, `~` | unary `+` unless the operand is statically numeric → `DISALLOWED_SYNTAX` (CEL has no unary `+` operator); unary `-` on statically non-numeric operands → `DISALLOWED_SYNTAX` (JS numeric coercion has no CEL equivalent); `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
+| Unary | boolean/opaque `!`, numeric unary `+` (lowered as a no-op), numeric unary `-`, `~` | unary `+` unless the operand is statically numeric → `DISALLOWED_SYNTAX` (CEL has no unary `+` operator); unary `-` on statically non-numeric operands → `DISALLOWED_SYNTAX` (JS numeric coercion has no CEL equivalent); `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
 | Comma `a, b` | **Inherently rejected** — sequencing implies side effects; use a `const` declaration to sequence intermediate values |
 
 ### 10.3 Member access and structures
@@ -85,7 +85,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Element access `obj[i]` | Supported | passes through |
 | `.length` on string / array | Supported | rewrites to `size(x)` |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | rewrites to `size(m)` |
-| `Object.keys(m).{some,every,filter,map,includes}(…)` | Supported (P3 pattern lift) | rewrites to `m.{exists,all,filter,map}(k, …)` or `k in m` |
+| `Object.keys(m).{some,every,filter,map,includes}(…)` | Supported (P3 pattern lift) | rewrites to `m.{exists,all,filter,map}(k, …)` or `k in m`; predicate callbacks must return statically boolean or opaque values |
 | `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
 | `Object.values`, `Object.entries`, `Object.assign`, `Object.hasOwn`, `Object.fromEntries`, … | **Rejected** | no faithful CEL primitive; `Object.assign` redirects to spread |
 | Array spread `[…, ...arr, …]` | Supported | literal-of-literal spread is statically flattened; variable spread emits `+`-concatenation |
@@ -105,7 +105,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Receiver-method combination | Why rejected |
 |---|---|
 | Array `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
-| Array macro callbacks with extra, rest, defaulted, or destructured parameters | `CEL001 DISALLOWED_SYNTAX` or `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` — CEL macros bind exactly one element value |
+| Array macro callbacks with extra, rest, defaulted, destructured parameters, or statically non-boolean predicate results | `CEL001 DISALLOWED_SYNTAX` or `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` — CEL macros bind exactly one element value and predicate macros require boolean predicates |
 | String methods on statically non-string receivers | `CEL004 UNSUPPORTED_ARRAY_METHOD` — JavaScript objects can define methods with these names, but CEL string methods only apply to strings |
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
 | String `.slice(-n)` (literal negative index) | `CEL001 DISALLOWED_SYNTAX` — CEL `substring` requires non-negative indices |
@@ -162,7 +162,7 @@ A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exist
 | Constraint | Required |
 |---|---|
 | Loop variable | Declared with `const` (not `let`, not `var`), a single identifier. Destructured loop variables emit `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) — destructure inside the loop body instead. |
-| Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`. |
+| Loop body | Exactly one statement: an `if (cond) return <bool-literal>;`; `cond` MUST be statically boolean or opaque. |
 | If branch | No `else`. Body is exactly `return <bool>;` (a `{ return <bool>; }` block is equivalent). |
 | Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
 | Bool-literal opposition | The if-return and the trailing return MUST be opposite booleans (one `true`, one `false`). |
@@ -177,7 +177,7 @@ A `switch` statement MUST satisfy ALL of the following:
 
 | Constraint | Required |
 |---|---|
-| Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary boolean expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
+| Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary statically boolean or opaque expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
 | Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
 | Default clause | Required. The chain of ternaries needs a terminal fallback. |
 | Multiple defaults | Forbidden. |
@@ -256,7 +256,7 @@ A foldable helper:
 | Block body with exactly four statements | (1) length-zero base-case guard, (2) head/tail destructure, (3) predicate arm, (4) recursive tail call. |
 | Length-zero guard | `if (XS.length === 0) return BASE;` where `XS` is the first parameter name and `BASE` is a bool literal. |
 | Destructure | `const [HEAD, ...TAIL] = XS;` — array rest is uniquely accepted here (the recognizer consumes it; the lowered CEL never contains a slice). The binding elements MUST NOT carry default initializers or property-name renames. |
-| Predicate arm | `if (PRED) return EARLY;` (or `if (!PRED) return EARLY;`) where `EARLY` is a bool literal opposite to `BASE`. PRED may reference `HEAD`, any helper parameter except the iterable and `TAIL`, and surrounding zone bindings. |
+| Predicate arm | `if (PRED) return EARLY;` (or `if (!PRED) return EARLY;`) where `EARLY` is a bool literal opposite to `BASE`. PRED must be statically boolean or opaque, and may reference `HEAD`, any helper parameter except the iterable and `TAIL`, and surrounding zone bindings. |
 | Tail call | `return SELF(TAIL, P1, P2, …);` — the helper's own name, taking the destructured tail in position 0 and each extra helper parameter in the same position it was declared. Mutating an extra parameter (`SELF(tail, threshold + 1)`) breaks the passthrough requirement and emits `CEL021`. Recursion outside this position emits `RECURSION_NOT_TAIL_CALL` (`CEL020`). |
 
 Classification of the macro:
