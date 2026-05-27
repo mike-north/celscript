@@ -22,7 +22,7 @@ Symbols:
 | `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion) |
 | `&&`, `\|\|`, `!` | identical | short-circuit semantics match |
 | `+`, `-`, `*`, `/`, `%` | identical | works on numbers; `+` also concatenates strings and lists/maps |
-| `<`, `<=`, `>`, `>=` | identical | |
+| `<`, `<=`, `>`, `>=` | identical where operand families match | mixed string/number/boolean/brand coercion forms are rejected |
 | `?:` ternary | identical | |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
 | unary `+`, `-`, `!` | identical | `++`/`--` rejected (mutation) |

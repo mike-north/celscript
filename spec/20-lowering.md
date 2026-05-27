@@ -93,6 +93,13 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `.concat(X, Y, …)` on an untyped receiver | `<RECEIVER> + <X> + <Y> + …` (untyped fallback) |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
 
+### Relational comparisons
+
+| TS | CEL |
+|---|---|
+| `A < B`, `A <= B`, `A > B`, `A >= B` where both operands are statically in the same CEL-orderable family | identical |
+| Mixed statically known families (`string` vs `number`, `boolean`, branded CEL value vs plain `string` / `number`, multi-family union) | **reject** `DISALLOWED_SYNTAX` — JS coercion is not CEL comparison |
+
 ### String methods
 
 The strings extension on every reference CEL runtime exposes these names. Identity passthroughs use the same name in CEL; renames map JS spellings to the CEL strings-ext names.
