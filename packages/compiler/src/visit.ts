@@ -404,10 +404,30 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       return wrap(compose("!", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.MinusToken) {
+      if (!typeHasNumericOperatorSemantics(ctx.checker, node.operand)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Unary `-` on this operand would rely on JavaScript numeric coercion. CEL unary arithmetic only accepts numeric operands, so use an explicit numeric field or cast.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       return wrap(compose("-", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.PlusToken) {
-      return wrap(compose("+", emit(node.operand, ctx)), locOf(node));
+      if (!typeHasKnownNumericOperatorSemantics(ctx.checker, node.operand)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Unary `+` on this operand would rely on JavaScript numeric coercion. CEL has no unary `+` operator, so celscript only accepts it when TypeScript proves the operand is numeric and can be emitted as a no-op.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      return wrap(emit(node.operand, ctx), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.TildeToken) {
       // Bitwise NOT via the CEL math extension.
@@ -3426,6 +3446,87 @@ function typeHasSequenceIndexSemantics(checker: ts.TypeChecker, t: ts.Type): boo
 
 function isNullishType(t: ts.Type): boolean {
   return (t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;
+}
+
+/**
+ * True iff unary numeric operators can preserve TypeScript/CEL value
+ * equivalence for every statically-known value of `expr`.
+ *
+ * JavaScript permits coercive forms such as `+"1"` and `-true`; CEL does
+ * not. Opaque operands keep the legacy untyped fallback, but once the
+ * TypeChecker proves a non-numeric branch exists we reject instead of
+ * emitting CEL that will fail or compute a different value.
+ */
+function typeHasNumericOperatorSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  return typeHasNumericOperatorSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasKnownNumericOperatorSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  return typeHasKnownNumericOperatorSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasNumericOperatorSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasNumericOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasNumericOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasNumericOperatorSemanticsType(checker, constraint, seen);
+  }
+  return checker.isTypeAssignableTo(t, checker.getNumberType());
+}
+
+function typeHasKnownNumericOperatorSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasKnownNumericOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasKnownNumericOperatorSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownNumericOperatorSemanticsType(checker, constraint, seen);
+  }
+  return checker.isTypeAssignableTo(t, checker.getNumberType());
 }
 
 function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {

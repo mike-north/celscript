@@ -74,7 +74,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
 | Conditional | ternary `?:` | — |
 | Bitwise | `&`, `\|`, `^`, `<<`, `>>`, unary `~` | `>>>` → `DISALLOWED_SYNTAX` (CEL `bitShiftRight` is signed) |
-| Unary | `!`, unary `+`, unary `-`, `~` | `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
+| Unary | `!`, numeric unary `+` (lowered as a no-op), numeric unary `-`, `~` | unary `+` unless the operand is statically numeric → `DISALLOWED_SYNTAX` (CEL has no unary `+` operator); unary `-` on statically non-numeric operands → `DISALLOWED_SYNTAX` (JS numeric coercion has no CEL equivalent); `typeof`, `delete`, `void`, `++`, `--`, `instanceof`, `new`, all assignment operators → `DISALLOWED_SYNTAX` |
 | Comma `a, b` | **Inherently rejected** — sequencing implies side effects; use a `const` declaration to sequence intermediate values |
 
 ### 10.3 Member access and structures

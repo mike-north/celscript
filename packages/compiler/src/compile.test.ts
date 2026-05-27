@@ -192,6 +192,27 @@ describe("compile — operators", () => {
   it("preserves arithmetic", () => {
     expect(celOf("ctx.a + ctx.b * 2")).toBe("a + b * 2");
   });
+  it("preserves unary numeric operators for typed numbers", () => {
+    expect(celOfTyped("{ delta: number }", "-ctx.delta")).toBe("-delta");
+    expect(celOfTyped("{ delta: number }", "+ctx.delta")).toBe("delta");
+    expect(celOf("+5")).toBe("5");
+  });
+  it("rejects unary numeric operators that would rely on JavaScript coercion", () => {
+    for (const r of [
+      compileTyped("{ s: string }", "+ctx.s"),
+      compileTyped("{ s: string }", "-ctx.s"),
+      compileTyped("{ flag: boolean }", "+ctx.flag"),
+      compileTyped("{ flag: boolean }", "-ctx.flag"),
+      compileTyped("{ value: number | string }", "-ctx.value"),
+      compileExpr("+ctx.value"),
+    ]) {
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("numeric coercion");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("preserves comparisons", () => {
     expect(celOf("ctx.age >= 18")).toBe("age >= 18");
   });
