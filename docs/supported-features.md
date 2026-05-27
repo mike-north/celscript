@@ -104,7 +104,7 @@ The callback body can itself be a block with `const` bindings — those nest cle
 |---|---|---|
 | `s.toLowerCase()` | `s.lowerAscii()` | rename to CEL strings-ext function |
 | `s.toUpperCase()` | `s.upperAscii()` | rename |
-| `s.trim()`, `.split(sep)` | identical | identity pass-through |
+| `s.trim()`, `.split("sep")`, `.split("sep", 0)` | identical | split requires a static non-empty string separator; explicit limits other than `0` are rejected |
 | `s.replace(a, b)` | `s.replace(a, b, 1)` | explicit string search and a static replacement literal without `$` tokens required; CEL's limit argument preserves JavaScript string-pattern first-match semantics |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | method form alongside function-form builtin |
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | method form |

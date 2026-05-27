@@ -436,7 +436,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | `.toLowerCase`, `.toUpperCase` | `.lowerAscii`, `.upperAscii` | T1 baseline | strings extension (rename) |
 | `.trim` | `.trim` | T1 baseline | strings extension |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | both method and function forms accepted |
-| `.split` | identical | T1 baseline | strings extension |
+| `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |
 | `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension |
 | `.slice(start, end?)` | `.substring(start, end?)` | T1/C | literal negative indices rejected — CEL's `substring` requires non-negative bounds |

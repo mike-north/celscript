@@ -1392,6 +1392,57 @@ function validateStringMethodBounds(
   node: ts.CallExpression,
   ctx: EmitContext,
 ): boolean {
+  if (method === "split") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` without a separator isn't supported. JavaScript returns the whole string as a one-item array, but CEL requires an explicit separator.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` takes one or two arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.",
+          node,
+        ),
+      );
+      return false;
+    }
+    const [separator, limit] = node.arguments;
+    const staticSeparator = staticStringLiteralValue(separator);
+    if (staticSeparator === null || staticSeparator === "") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` separator must be a statically known non-empty string literal. JavaScript's empty-string separator splits UTF-16 code units, while CEL string splitting follows UTF-8/rune boundaries in common runtimes.",
+          separator,
+        ),
+      );
+      return false;
+    }
+    if (limit) {
+      const value = staticNumericLiteralValue(limit);
+      // CEL's positive split limit keeps the unsplit remainder in the last
+      // element; JS truncates the result array. Literal 0 is the portable
+      // overlap because both languages return an empty list.
+      if (value !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.split()` limit must be the literal `0` when present. JavaScript truncates positive limits and coerces negative/fractional/dynamic limits, while CEL keeps the unsplit remainder for positive limits and treats negative limits as unlimited.",
+            limit,
+          ),
+        );
+        return false;
+      }
+    }
+  }
+
   if (method === "substring") {
     if (node.arguments.length === 0) {
       ctx.diagnostics.push(
