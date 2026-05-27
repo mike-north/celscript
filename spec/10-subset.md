@@ -68,7 +68,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Family | Supported forms | Rejected forms (and replacement) |
 |---|---|---|
 | Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
-| Comparison | `<`, `<=`, `>`, `>=` | — |
+| Comparison | `<`, `<=`, `>`, `>=` where both operands are in the same statically known CEL-orderable family | mixed string/number/boolean/brand comparisons → `DISALLOWED_SYNTAX` |
 | Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`) |
 | Logical | `&&`, `\|\|`, `!` | `??` and `?.` are accepted but as separate features — see § 10.5 |
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
@@ -303,6 +303,8 @@ export default expr<Context>((ctx) =>
 | `bytes(b)` | `bytes(b"<b>")` (CEL byte-literal syntax) | None — any string is a valid bytes payload. Non-printable bytes are escaped via `\xHH` at emit. |
 
 **Operators.** Comparison, arithmetic, and equality between two branded values of the same type are supported and pass through to CEL identically. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` MUST emit `STATIC_TYPE_MISMATCH` (`CEL010`) — even though the brand is structurally a `string`, the runtime representations diverge.
+
+Relational comparison (`<`, `<=`, `>`, `>=`) is likewise limited to operands in the same CEL-orderable family. Mixed brand/string/number comparisons MUST emit `DISALLOWED_SYNTAX` because JavaScript may coerce strings before comparing, while CEL requires comparable runtime types.
 
 The "Result type" column below describes the **CEL** value semantics. TypeScript's `+` and `-` operators on string-extended types always return `string`, so the brand is NOT preserved through arithmetic in the TS type system. The CEL evaluator still treats the result correctly (a `timestamp + duration` evaluates to a CEL timestamp), but TS's local view of the result is widened to `string`.
 

@@ -197,6 +197,83 @@ describe("compile — operators", () => {
   });
 });
 
+describe("compile — relational comparison coercion", () => {
+  it("passes typed number and typed string comparisons through", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a < ctx.b")).toBe(
+      "a < b"
+    );
+    expect(celOfTyped("{ a: string; b: string }", "ctx.a <= ctx.b")).toBe(
+      "a <= b"
+    );
+  });
+
+  it("passes constrained generic number and string comparisons through", () => {
+    for (const source of [
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `export default expr(<T extends string>(ctx: { a: T; b: T }) => ctx.a < ctx.b);`,
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `export default expr(<T extends number>(ctx: { a: T; b: T }) => ctx.a >= ctx.b);`,
+    ]) {
+      const r = compile(source);
+      expect(r.diagnostics).toHaveLength(0);
+      expect(r.zones[0]?.cel).toMatch(/a (?:<|>=) b/);
+    }
+  });
+
+  it("rejects relational comparisons whose TypeScript operands rely on JavaScript coercion", () => {
+    for (const r of [
+      compileTyped("{ s: string; n: number }", "ctx.s < ctx.n"),
+      compileTyped("{ n: number; s: string }", "ctx.n >= ctx.s"),
+      compileTyped("{ s: string; flag: boolean }", "ctx.s > ctx.flag"),
+      compileTyped("{ a: boolean; b: boolean }", "ctx.a < ctx.b"),
+      compileTyped("{ a: Date; b: Date }", "ctx.a < ctx.b"),
+      compileTyped("{ a: { value: number }; b: { value: number } }", "ctx.a < ctx.b"),
+      compile(
+        `import { expr } from "@mike-north/celscript-core";\n` +
+          `interface Timestamp { x: number }\n` +
+          `type Ctx = { a: Timestamp; b: Timestamp };\n` +
+          `export default expr<Ctx>((ctx) => ctx.a < ctx.b);`,
+      ),
+      compileTyped("{ value: string | null; s: string }", "ctx.value < ctx.s"),
+      compileTyped("{ value: string | number; n: number }", "ctx.value < ctx.n"),
+      compileTyped("{ value: string | number; s: string }", "ctx.value <= ctx.s"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects relational comparisons between branded CEL values and plain strings or numbers", () => {
+    for (const r of [
+      compile(
+        `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { t: Timestamp; s: string };\n` +
+          `export default expr<Ctx>((ctx) => ctx.t < ctx.s);`,
+      ),
+      compile(
+        `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { d: Duration; n: number };\n` +
+          `export default expr<Ctx>((ctx) => ctx.d > ctx.n);`,
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("leaves untyped relational comparisons alone when the checker has no proof", () => {
+    expect(celOf("ctx.a < ctx.b")).toBe("a < b");
+  });
+});
+
 describe("compile — `in` operator", () => {
   it("accepts `key in objectLiteral` for key-presence check", () => {
     // JS and CEL both check key membership on an object/map → semantics match.

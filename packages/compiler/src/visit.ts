@@ -618,10 +618,19 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     case ts.SyntaxKind.AsteriskToken:
     case ts.SyntaxKind.SlashToken:
     case ts.SyntaxKind.PercentToken:
+      return wrap(
+        compose(
+          emit(node.left, ctx),
+          ` ${node.operatorToken.getText()} `,
+          emit(node.right, ctx),
+        ),
+        locOf(node),
+      );
     case ts.SyntaxKind.LessThanToken:
     case ts.SyntaxKind.LessThanEqualsToken:
     case ts.SyntaxKind.GreaterThanToken:
     case ts.SyntaxKind.GreaterThanEqualsToken:
+      if (!validateRelationalComparison(node, ctx)) return EMPTY_FRAGMENT;
       return wrap(
         compose(
           emit(node.left, ctx),
@@ -3181,6 +3190,134 @@ function typeHasKnownStringSemanticsType(
     return typeHasKnownStringSemanticsType(checker, constraint, seen);
   }
   return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
+}
+
+function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContext): boolean {
+  const leftFamilies = relationalFamiliesForExpression(node.left, ctx);
+  const rightFamilies = relationalFamiliesForExpression(node.right, ctx);
+  if (leftFamilies.kind === "opaque" || rightFamilies.kind === "opaque") return true;
+  if (
+    leftFamilies.kind === "orderable" &&
+    rightFamilies.kind === "orderable" &&
+    leftFamilies.families.size === 1 &&
+    rightFamilies.families.size === 1
+  ) {
+    const [leftFamily] = leftFamilies.families;
+    if (leftFamily !== "boolean" && rightFamilies.families.has(leftFamily)) {
+      return true;
+    }
+  }
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Relational operator \`${node.operatorToken.getText()}\` requires operands from the same CEL-orderable family. JavaScript may coerce mixed operands before comparing, but CEL will not.`,
+      node.operatorToken,
+    ),
+  );
+  return false;
+}
+
+type RelationalFamily = "number" | "string" | "boolean" | "timestamp" | "duration" | "bytes";
+type RelationalFamilies =
+  | { kind: "opaque" }
+  | { kind: "unsupported" }
+  | { kind: "orderable"; families: Set<RelationalFamily> };
+
+function relationalFamiliesForExpression(
+  expr: ts.Expression,
+  ctx: EmitContext,
+): RelationalFamilies {
+  const arithmeticFamily = brandedArithmeticRelationalFamily(expr, ctx);
+  if (arithmeticFamily !== null) {
+    return { kind: "orderable", families: new Set([arithmeticFamily]) };
+  }
+  return relationalFamilies(ctx.checker, ctx.checker.getTypeAtLocation(expr));
+}
+
+function brandedArithmeticRelationalFamily(
+  expr: ts.Expression,
+  ctx: EmitContext,
+): RelationalFamily | null {
+  const unwrapped = unwrapParens(expr);
+  if (!ts.isBinaryExpression(unwrapped)) return null;
+  const left = ctx.checker.getTypeAtLocation(unwrapped.left);
+  const right = ctx.checker.getTypeAtLocation(unwrapped.right);
+  const leftBrand = brandedRelationalFamilyFromType(left);
+  const rightBrand = brandedRelationalFamilyFromType(right);
+  if (unwrapped.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    if (leftBrand === "timestamp" && rightBrand === "duration") {
+      return "timestamp";
+    }
+    if (leftBrand === "duration" && rightBrand === "duration") {
+      return "duration";
+    }
+    if (leftBrand === "bytes" && rightBrand === "bytes") {
+      return "bytes";
+    }
+  }
+  if (unwrapped.operatorToken.kind === ts.SyntaxKind.MinusToken) {
+    if (leftBrand === "timestamp" && rightBrand === "timestamp") {
+      return "duration";
+    }
+    if (leftBrand === "timestamp" && rightBrand === "duration") {
+      return "timestamp";
+    }
+    if (leftBrand === "duration" && rightBrand === "duration") {
+      return "duration";
+    }
+  }
+  return null;
+}
+
+function relationalFamilies(checker: ts.TypeChecker, t: ts.Type): RelationalFamilies {
+  if (isOpaqueType(t)) return { kind: "opaque" };
+  const brandFamily = brandedRelationalFamilyFromType(t);
+  if (brandFamily !== null) {
+    return { kind: "orderable", families: new Set([brandFamily]) };
+  }
+  if (t.isUnion()) {
+    const families = new Set<RelationalFamily>();
+    for (const part of t.types) {
+      const partFamilies = relationalFamilies(checker, part);
+      if (partFamilies.kind !== "orderable") return partFamilies;
+      for (const family of partFamilies.families) families.add(family);
+    }
+    return { kind: "orderable", families };
+  }
+  if (t.isIntersection()) {
+    const families = new Set<RelationalFamily>();
+    for (const part of t.types) {
+      const partFamilies = relationalFamilies(checker, part);
+      if (partFamilies.kind !== "orderable") continue;
+      for (const family of partFamilies.families) families.add(family);
+    }
+    return families.size > 0 ? { kind: "orderable", families } : { kind: "unsupported" };
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) return relationalFamilies(checker, constraint);
+  if (t.flags & ts.TypeFlags.NumberLike) {
+    return { kind: "orderable", families: new Set(["number"]) };
+  }
+  if (t.flags & ts.TypeFlags.StringLike) {
+    return { kind: "orderable", families: new Set(["string"]) };
+  }
+  if (t.flags & ts.TypeFlags.BooleanLike) {
+    return { kind: "orderable", families: new Set(["boolean"]) };
+  }
+  return { kind: "unsupported" };
+}
+
+function brandedRelationalFamilyFromType(t: ts.Type): "timestamp" | "duration" | "bytes" | null {
+  if (isBrandedType(t, "Timestamp")) {
+    return "timestamp";
+  }
+  if (isBrandedType(t, "Duration")) {
+    return "duration";
+  }
+  if (isBrandedType(t, "Bytes")) {
+    return "bytes";
+  }
+  return null;
 }
 
 function typeHasStringMethodSemanticsType(
