@@ -487,10 +487,51 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
     expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
     expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+    expect(celOf('ctx.s.indexOf("x", 0b1010_1010)')).toBe(
+      's.indexOf("x", 170)'
+    );
   });
   it("passes .lastIndexOf(sub) and .lastIndexOf(sub, from) through", () => {
     expect(celOf('ctx.s.lastIndexOf("x")')).toBe('s.lastIndexOf("x")');
     expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3)');
+  });
+  it("rejects .indexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.indexOf()",
+      'ctx.s.indexOf("x", -1)',
+      'ctx.s.indexOf("x", (-1))',
+      'ctx.s.indexOf("x", -1 as number)',
+      'ctx.s.indexOf("x", 1.5)',
+      'ctx.s.indexOf("x", 1.5 as number)',
+      'ctx.s.indexOf("x", 0, 1)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .lastIndexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.lastIndexOf()",
+      'ctx.s.lastIndexOf("x", -1)',
+      'ctx.s.lastIndexOf("x", (-1))',
+      'ctx.s.lastIndexOf("x", -1 as number)',
+      'ctx.s.lastIndexOf("x", 1.5)',
+      'ctx.s.lastIndexOf("x", 1.5 as number)',
+      'ctx.s.lastIndexOf("x", 0, 1)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
     expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");

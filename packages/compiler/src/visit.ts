@@ -1451,6 +1451,33 @@ function validateStringMethodBounds(
     }
   }
 
+  if (method === "indexOf" || method === "lastIndexOf") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}()\` without a search string isn't supported. JavaScript searches for the string "undefined", but CEL requires an explicit search string.`,
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}()\` takes one or two arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.`,
+          node,
+        ),
+      );
+      return false;
+    }
+    const [, offset] = node.arguments;
+    if (offset && rejectUnsafeStaticStringIndex(method, offset, ctx)) {
+      return false;
+    }
+  }
+
   return true;
 }
 
