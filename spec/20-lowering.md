@@ -75,6 +75,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
 | `Array.isArray(X)` | `type(<X>) == list` | P3 |
 
+Non-computed object-literal keys named `__proto__` MUST emit `DISALLOWED_SYNTAX`. JavaScript treats `__proto__: value` as a prototype setter rather than a normal own data property, while CEL map literals can only create entries. Computed keys are already rejected with the general computed-key diagnostic.
+
 ## 20.4 Method calls — string and array
 
 ### Array macros

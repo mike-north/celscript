@@ -61,7 +61,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Regex literal `/foo/g` | **Inherently rejected** — P4, emits `CEL006` | use `matches(s, "foo")` |
 | Boolean / null literals | Supported | identity passthrough |
 | Array literal `[…]` | Supported | spread elements supported (see § 10.3) |
-| Object literal `{…}` | Supported | keys quoted on emit; spread properties supported (see § 10.3) |
+| Object literal `{…}` | Supported | keys quoted on emit; spread properties supported (see § 10.3); non-computed `__proto__` keys are rejected because JS treats them as prototype setters |
 
 ### 10.2 Operators
 

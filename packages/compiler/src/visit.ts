@@ -4360,7 +4360,20 @@ function emitObjectLiteralKey(
   name: ts.PropertyName,
   ctx: EmitContext,
 ): Fragment | null {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
+    if (name.text === "__proto__") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`__proto__` object-literal keys aren't supported. JavaScript treats non-computed `__proto__: value` as a prototype mutation, not as a normal data property, while CEL map literals only create entries.",
+          name,
+        ),
+      );
+      return null;
+    }
+    return frag(JSON.stringify(name.text), locOf(name));
+  }
+  if (ts.isNumericLiteral(name)) {
     return frag(JSON.stringify(name.text), locOf(name));
   }
   ctx.diagnostics.push(

@@ -81,6 +81,18 @@ describe("compile — literals", () => {
       '({"9007199254740992": "x"})'
     );
   });
+  it("rejects non-computed __proto__ object-literal keys", () => {
+    for (const expr of [
+      '({ __proto__: null })',
+      '({ "__proto__": ctx.value })',
+    ]) {
+      const r = compileExpr(expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
 });
 
 describe("compile — numeric literal forms (Tier 1 batch A)", () => {
