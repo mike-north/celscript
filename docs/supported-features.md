@@ -65,7 +65,8 @@ Symbols:
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
 | `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead (CEL splits the JS-overloaded method into two distinct primitives) |
-| 🆕 `arr.concat(b, c)` | `arr + b + c` | variadic; works on strings too (CEL `+` concatenates both) |
+| 🆕 `arr.concat(other, value)` | `arr + other + [value]` | array receiver and each argument must be statically classifiable; array/tuple args flatten, non-spreadable scalar args append |
+| 🆕 `s.concat(t, "!")` | `s + t + "!"` | string receiver and arguments must be statically strings; JS coercion is rejected |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
 | 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
 | 🆕 `[...arr]` | `arr` | sole-spread array literal; typed receiver must be list-like |
@@ -631,7 +632,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-13 | Tier 2 / G | Foundation upgrade: compiler now builds a `ts.createProgram` with a `TypeChecker` and threads it through the emitter. No user-visible behavior change — all 135 conformance tests pass byte-identical. Unblocks every type-aware Tier 2 feature. |
 | 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
 | 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
-| 2026-05-13 | Tier 1 / E (revised) | `arr.concat(b, c)` → `arr + b + c` (variadic; works for strings too); `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
+| 2026-05-13 | Tier 1 / E (revised) | `arr.concat(other, value)` → `arr + other + [value]` when argument shapes are static; array/tuple args flatten and non-spreadable scalar args append; string concat requires string arguments; `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
 | 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
