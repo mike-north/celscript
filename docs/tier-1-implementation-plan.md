@@ -2,7 +2,7 @@
 
 Concrete, batched plan for the **remaining** Tier 1 work — purely syntactic features that don't require the type checker. Each batch is sized to land as a focused commit, with its own tests and a principles check against [principles.md](./principles.md).
 
-Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.toLowerCase`/`.toUpperCase`/`.trim`/`.split`/`.replace`/etc.), `Math.{min,max,abs,floor,ceil,round,sign}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
+Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.toLowerCase`/`.toUpperCase`/`.trim`/`.split`/`.replace`/etc.), type-constrained `Math.{min,max,abs,floor,ceil,round,trunc,sign,sqrt}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
 
 What follows is everything in Tier 1 that's **not yet shipped**, ordered by smallest blast radius first so each batch can land independently.
 
@@ -86,21 +86,21 @@ Add to `MATH_METHOD_MAP` in [`visit.ts`](../packages/compiler/src/visit.ts):
 |---|---|
 | `Math.sqrt(x)` | `math.sqrt(x)` |
 | `Math.trunc(x)` | `math.trunc(x)` |
-| `Math.pow(b, e)` | `math.pow(b, e)` |
-| `Math.log(x)` | `math.log(x)` (if available in math ext) |
-| `Math.exp(x)` | `math.exp(x)` (if available) |
+| `Math.pow(b, e)` | rejected — not in the portable math extension envelope |
+| `Math.log(x)` | rejected — not in the portable math extension envelope |
+| `Math.exp(x)` | rejected — not in the portable math extension envelope |
 
 ### Implementation
 
-Single-line additions to `MATH_METHOD_MAP`. The `Math.X` dispatch in `emitCall` already handles unknown methods with an actionable diagnostic; no new code paths.
+Single-line additions to `MATH_METHOD_MAP`, plus arity/type validation before lowering. The `Math.X` dispatch in `emitCall` already handles unknown methods with an actionable diagnostic.
 
 ### Tests
 
-One `celOf("Math.sqrt(ctx.x)")` per new method, plus the existing "rejects unsupported Math methods" test still passes for genuinely-unsupported entries (`Math.tan`, etc.).
+One typed `celOf("Math.sqrt(ctx.x)")` per new method, plus coverage that supported methods reject JS-only arity defaults, ignored extra arguments, and non-number coercion. The existing "rejects unsupported Math methods" test still passes for genuinely unsupported entries (`Math.tan`, etc.).
 
 ### Decision
 
-Audit cel-go's `ext.Math()` to confirm which methods are reliably available. Items not in the cel-go math ext shouldn't ship in this batch — defer until we either confirm they're in cel-cpp/cel-java too, or accept the portability cost. Initial safe set: `sqrt`, `pow`, `trunc`. Defer `log`/`exp`/trig.
+Audit cel-go's `ext.Math()` to confirm which methods are reliably available. Items not in the cel-go math ext shouldn't ship in this batch — defer until we either confirm they're in cel-cpp/cel-java too, or accept the portability cost. Initial safe set shipped as `sqrt` and `trunc`; `pow`/`log`/`exp`/trig remain rejected.
 
 ### Principles check
 

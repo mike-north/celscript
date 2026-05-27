@@ -98,7 +98,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|
 | String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers), `.concat` (with statically string arguments) |
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat` (with statically classifiable receiver/arguments), `Array.isArray` (namespaced) |
-| `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` |
+| `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` with statically number-typed arguments; `.min`/`.max` require at least one argument, and the other supported methods require exactly one argument |
 | Type-cast constructors | `String(x)` for statically string/number/boolean operands, `Number(x)` for statically number operands, `Boolean(x)` for statically boolean operands |
 | Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@mike-north/celscript-core/builtins`) |
 
@@ -118,6 +118,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.split()` without a statically known non-empty string-literal separator, with extra arguments, or with any explicit limit other than literal `0` | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments, applies `ToUint32` to limits, truncates positive limits, and splits `""` by UTF-16 code units, while CEL uses different limit/Unicode semantics |
 | String `.replace()` without exactly two arguments, with a statically non-string search argument, or without a statically safe replacement literal | `CEL001 DISALLOWED_SYNTAX` — JavaScript coerces missing/non-string arguments, ignores extras, and expands `$` replacement tokens, while CEL requires string arguments, treats replacements literally, and treats a third argument as a replacement limit |
 | String `.slice()` with no start index, extra arguments, statically negative/fractional index, or statically reversed bounds | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments but CEL `substring` requires explicit ordered non-negative integer indices |
+| Supported `Math.X` calls with invalid arity or non-number/opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript supplies infinity sentinels, ignores extra arguments, or coerces operands with `ToNumber`, while CEL math functions require explicit numeric operands |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 
 ### 10.5 Pattern lifts

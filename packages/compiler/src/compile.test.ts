@@ -775,22 +775,64 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
 
 describe("compile — Math namespace", () => {
   it("compiles Math.min(a, b) to math.least(a, b)", () => {
-    expect(celOf("Math.min(ctx.a, ctx.b)")).toBe("math.least(a, b)");
+    expect(celOfTyped("{ a: number; b: number }", "Math.min(ctx.a, ctx.b)")).toBe(
+      "math.least(a, b)"
+    );
   });
   it("compiles Math.max(a, b) to math.greatest(a, b)", () => {
-    expect(celOf("Math.max(ctx.a, ctx.b)")).toBe("math.greatest(a, b)");
+    expect(celOfTyped("{ a: number; b: number }", "Math.max(ctx.a, ctx.b)")).toBe(
+      "math.greatest(a, b)"
+    );
   });
   it("compiles Math.abs(x)", () => {
-    expect(celOf("Math.abs(ctx.delta)")).toBe("math.abs(delta)");
+    expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");
   });
   it("compiles Math.floor/ceil/round/trunc", () => {
-    expect(celOf("Math.floor(ctx.x)")).toBe("math.floor(x)");
-    expect(celOf("Math.ceil(ctx.x)")).toBe("math.ceil(x)");
-    expect(celOf("Math.round(ctx.x)")).toBe("math.round(x)");
-    expect(celOf("Math.trunc(ctx.x)")).toBe("math.trunc(x)");
+    expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(x)");
+    expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(x)");
+    expect(celOfTyped("{ x: number }", "Math.round(ctx.x)")).toBe("math.round(x)");
+    expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(x)");
   });
   it("compiles Math.sqrt", () => {
-    expect(celOf("Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");
+    expect(celOfTyped("{ x: number }", "Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");
+  });
+  it("rejects Math calls with unsupported arity", () => {
+    for (const expr of [
+      "Math.min()",
+      "Math.max()",
+      "Math.abs(ctx.x, 1)",
+      "Math.floor()",
+      "Math.ceil(ctx.x, 1)",
+      "Math.round()",
+      "Math.trunc(ctx.x, 1)",
+      "Math.sign()",
+      "Math.sqrt(ctx.x, 1)",
+    ]) {
+      const r = compileTyped("{ x: number }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects Math calls whose arguments rely on JavaScript numeric coercion", () => {
+    for (const expr of [
+      "Math.min(ctx.x, ctx.s)",
+      "Math.max(ctx.flag, ctx.x)",
+      "Math.abs(ctx.s)",
+      "Math.floor(ctx.value)",
+      "Math.ceil(ctx.flag)",
+      "Math.round(ctx.s)",
+      "Math.trunc(ctx.value)",
+      "Math.sign(ctx.s)",
+      "Math.sqrt(ctx.flag)",
+    ]) {
+      const r = compileTyped("{ x: number; s: string; flag: boolean; value: any }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects unsupported Math methods (not in the cel math extension)", () => {
     // pow/log/exp/trig aren't in cel-go's math extension — would violate P2.

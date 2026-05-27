@@ -420,9 +420,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension |
-| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor`, … | T1 baseline + B | math extension |
-| `Math.sqrt` | `math.sqrt` | T1/B | math extension |
+| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension; require at least one statically number-typed argument |
+| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor`, … | T1 baseline + B | math extension; require exactly one statically number-typed argument |
+| `Math.sqrt` | `math.sqrt` | T1/B | math extension; requires exactly one statically number-typed argument |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | ❌ | — | not portable across CEL math-extension implementations (P2) |
 | `Math.PI`, `Math.E` constants | ❌ | — | no constant lookups in math ext; inline the literal |
 | `Math.random` | ❌ | — | non-pure (P1) |

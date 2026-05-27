@@ -120,15 +120,15 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension |
-| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | |
-| `Math.abs(x)` | `math.abs(x)` | |
-| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | |
-| 🆕 `Math.trunc(x)` | `math.trunc(x)` | |
-| `Math.sign(x)` | `math.sign(x)` | |
-| 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | |
+| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; at least one statically number-typed argument |
+| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | at least one statically number-typed argument |
+| `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
+| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
+| 🆕 `Math.trunc(x)` | `math.trunc(x)` | exactly one statically number-typed argument |
+| `Math.sign(x)` | `math.sign(x)` | exactly one statically number-typed argument |
+| 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | exactly one statically number-typed argument |
 
-`Math.pow`, `Math.log`, `Math.exp`, and trig functions are **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
+Math calls that rely on JavaScript defaults, ignored extra arguments, or non-number `ToNumber` coercion are **rejected**. `Math.pow`, `Math.log`, `Math.exp`, and trig functions are also **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
 
 ## Function calls
 
@@ -612,6 +612,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | Date | Batch | Additions |
 |---|---|---|
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
+| 2026-05-27 | Math call constraints | Supported `Math.*` calls now reject unsupported arities and non-number operands instead of relying on JavaScript defaults, ignored arguments, or `ToNumber` coercion that CEL math functions cannot preserve. |
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
 | 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@mike-north/celscript-core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
