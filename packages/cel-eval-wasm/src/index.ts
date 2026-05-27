@@ -1,8 +1,8 @@
-// Main-thread API for @celscript/cel-eval-wasm.
+// Main-thread API for @mike-north/celscript-cel-eval-wasm.
 //
 // Usage (browser):
 //
-//   import { CelEvaluator } from "@celscript/cel-eval-wasm";
+//   import { CelEvaluator } from "@mike-north/celscript-cel-eval-wasm";
 //
 //   const evaluator = await CelEvaluator.create({
 //     wasmUrl: "/cel-eval/cel-eval.wasm",
