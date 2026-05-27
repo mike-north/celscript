@@ -80,7 +80,8 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
 | `arr.includes(v)` | `v in arr` | Value membership; not the JS-`in` key check |
-| `str.startsWith / endsWith / contains / matches / trim / split / replace` | identity passthrough | Both function and method forms accepted |
+| `str.startsWith / endsWith / contains / matches / trim / split` | identity passthrough | Both function and method forms accepted |
+| `str.replace(search, replacement)` | `str.replace(search, replacement, 1)` | Static replacement literals only; limit preserves JS first-match string replacement |
 | `str.toLowerCase()` | `str.lowerAscii()` | Renamed to CEL string-ext |
 | `str.toUpperCase()` | `str.upperAscii()` | same |
 | `Math.min / max / abs / floor / ceil / round / sign` | `math.least / greatest / abs / floor / ceil / round / sign` | |

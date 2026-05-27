@@ -416,10 +416,74 @@ describe("compile — string method passthroughs", () => {
   it("compiles .split() identically", () => {
     expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
   });
-  it("compiles .replace() identically", () => {
+  it("rewrites .replace(search, replacement) to preserve JS first-match semantics", () => {
     expect(celOf('ctx.path.replace("/old", "/new")')).toBe(
-      'path.replace("/old", "/new")'
+      'path.replace("/old", "/new", 1)'
     );
+    expect(
+      celOfTyped(
+        "{ s: string; needle: string }",
+        'ctx.s.replace(ctx.needle, "replacement")',
+      ),
+    ).toBe('s.replace(needle, "replacement", 1)');
+  });
+  it("rejects .replace() forms whose JS defaults or ignored args do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.replace()",
+      'ctx.s.replace("x")',
+      'ctx.s.replace("x", "y", 1)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .replace() with statically non-string search arguments", () => {
+    for (const expr of [
+      'ctx.s.replace(ctx.n, "x")',
+      'ctx.s.replace(ctx.flag, "x")',
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .replace() search arguments with CEL branded non-string values", () => {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `import type { Timestamp } from "@mike-north/celscript-core";\n` +
+      `export default expr<{ s: string; t: Timestamp }>((ctx) => ctx.s.replace(ctx.t, "x"));`;
+    const r = compile(source);
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects .replace() replacement values that may use JS replacement tokens or coercion", () => {
+    for (const expr of [
+      'ctx.s.replace("x", ctx.replacement)',
+      'ctx.s.replace("x", ctx.n)',
+      'ctx.s.replace("x", "$&")',
+      'ctx.s.replace("x", "$$")',
+    ]) {
+      const r = compileTyped("{ s: string; replacement: string; n: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects string methods on typed non-string receivers", () => {
     for (const r of [

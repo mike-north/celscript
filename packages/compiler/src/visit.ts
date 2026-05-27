@@ -1277,6 +1277,12 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         }
         argFrags.push(emit(arg, ctx));
       }
+      if (method === "replace") {
+        // CEL's two-arg `replace` replaces all occurrences, while JS
+        // `String.prototype.replace` with a string pattern replaces only
+        // the first. Add CEL's explicit replacement limit to preserve JS.
+        argFrags.push(compose("1"));
+      }
       const targetCel = emit(target, ctx);
       return wrap(
         compose(targetCel, `.${stringMethodCel}(`, joinArgs(argFrags), ")"),
@@ -1478,6 +1484,53 @@ function validateStringMethodBounds(
     }
   }
 
+  if (method === "replace") {
+    if (node.arguments.length < 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` requires explicit search and replacement strings in celscript. JavaScript defaults missing arguments through string coercion, but CEL has no equivalent default.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` takes exactly two arguments in celscript. JavaScript ignores extra arguments, while CEL treats a third argument as a replacement limit.",
+          node,
+        ),
+      );
+      return false;
+    }
+    const [searchArg, replacementArg] = node.arguments;
+    if (searchArg && !typeHasStringValueSemantics(ctx.checker, searchArg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` search argument must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string replacement requires a string search value.",
+          searchArg,
+        ),
+      );
+      return false;
+    }
+    if (replacementArg) {
+      const replacement = staticStringLiteralValue(replacementArg);
+      if (replacement === null || replacement.includes("$")) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.replace()` replacement must be a statically known string literal without `$` replacement tokens. JavaScript expands replacement tokens and coerces dynamic values, but CEL treats the replacement literally.",
+            replacementArg,
+          ),
+        );
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 
@@ -1547,6 +1600,28 @@ function staticNumericLiteralTextValue(text: string): number | null {
   // Unknown/non-finite literals should not drive static string-bound rejection;
   // emit() remains responsible for preserving the normalized literal text.
   return Number.isFinite(value) ? value : null;
+}
+
+function staticStringLiteralValue(node: ts.Expression | undefined): string | null {
+  if (!node) return null;
+  let unwrapped = node;
+  for (;;) {
+    if (ts.isParenthesizedExpression(unwrapped)) {
+      unwrapped = unwrapped.expression;
+    } else if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+    } else {
+      break;
+    }
+  }
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return unwrapped.text;
+  }
+  return null;
 }
 
 /**
@@ -3207,6 +3282,34 @@ function isAssignableToString(t: ts.Type): boolean {
 
 function isOpaqueType(t: ts.Type): boolean {
   return (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0;
+}
+
+function typeHasStringValueSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasStringValueSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasStringValueSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasStringValueSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasStringValueSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasStringValueSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
 }
 
 /**

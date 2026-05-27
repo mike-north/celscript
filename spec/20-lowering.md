@@ -99,7 +99,8 @@ The strings extension on every reference CEL runtime exposes these names. Identi
 | `S.toLowerCase()` | `<S>.lowerAscii()` | rename |
 | `S.toUpperCase()` | `<S>.upperAscii()` | rename |
 | `S.trim()` | `<S>.trim()` | identity |
-| `S.split(P)`, `S.replace(A, B)` | identical | identity |
+| `S.split(P)` | identical | identity |
+| `S.replace(A, B)` | `<S>.replace(<A>, <B>, 1)` | requires a statically string-typed or opaque search value and a statically known replacement string literal without `$` replacement tokens; CEL's two-argument `replace` replaces every occurrence, so celscript emits an explicit limit of `1` to preserve JavaScript string-pattern first-match semantics |
 | `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | both method and function forms accepted (P3) |
 | `S.substring(start, end?)` | identical | requires one or two integer arguments; statically negative, fractional, or reversed bounds rejected because JS coerces/clamps/swaps them and CEL does not |
 | `S.charAt(I)` | identical | requires exactly one statically non-negative integer index; JS's default/extra-arg/fractional/negative-index fallback is rejected |
