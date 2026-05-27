@@ -154,7 +154,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Operator | celscript | Batch | Notes |
 |---|---|---|---|
-| `!x` | ✅ | T1 baseline | passes through |
+| `!x` | ✅ | T1 baseline | passes through for statically boolean/opaque operands; statically non-boolean truthiness rejected |
 | Unary `+x` | ✅ | T1 baseline | stripped for statically numeric operands; other operands rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved |
 | Unary `-x` | ✅ | T1 baseline | passes through for numeric/opaque operands; statically non-numeric operands rejected to avoid JS numeric coercion |
 | `typeof x` | 🟡 | — | standalone rejected; `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction); `object`/`undefined`/etc. rejected with redirects |
@@ -211,14 +211,14 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Operator | celscript | Batch | Notes |
 |---|---|---|---|
-| `&&`, `\|\|` | ✅ | T1 baseline | short-circuit semantics match CEL |
+| `&&`, `\|\|` | ✅ | T1 baseline | short-circuit semantics match CEL for boolean operands; statically non-boolean truthiness rejected |
 | `??` | ✅ | T3/M | `cel.bind(__t, a, __t == null ? d : __t)`; T3/P fuses with optional-chain LHS |
 
 ### 13.14 Conditional `c ? t : f`
 
 | celscript | Notes |
 |---|---|
-| ✅ | T1 baseline. Maps directly to CEL ternary. |
+| ✅ | T1 baseline. Maps directly to CEL ternary when the condition is statically boolean/opaque; statically non-boolean truthiness rejected. |
 
 ### 13.15 Assignment
 

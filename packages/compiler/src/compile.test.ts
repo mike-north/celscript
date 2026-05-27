@@ -189,6 +189,27 @@ describe("compile — operators", () => {
     expect(celOf("ctx.a || ctx.b")).toBe("a || b");
     expect(celOf("!ctx.a")).toBe("!a");
   });
+  it("preserves typed boolean logical operators and ternary conditions", () => {
+    expect(celOfTyped("{ a: boolean; b: boolean }", "ctx.a && !ctx.b || false")).toBe(
+      "a && !b || false"
+    );
+    expect(celOfTyped("{ flag: boolean }", "ctx.flag ? 1 : 0")).toBe("flag ? 1 : 0");
+  });
+  it("rejects typed truthiness where JavaScript would coerce non-boolean values", () => {
+    for (const r of [
+      compileTyped("{ s: string }", "!ctx.s"),
+      compileTyped("{ s: string }", 'ctx.s || "fallback"'),
+      compileTyped("{ s: string; n: number }", "ctx.s && ctx.n"),
+      compileTyped("{ maybe: boolean | null }", "ctx.maybe || false"),
+      compileTyped("{ value: number }", "ctx.value ? 1 : 0"),
+    ]) {
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX
+      );
+      expect(diagnostic?.message).toContain("truthiness");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("preserves arithmetic", () => {
     expect(celOf("ctx.a + ctx.b * 2")).toBe("a + b * 2");
   });
@@ -396,6 +417,27 @@ describe("compile — array macros", () => {
       compileTyped("{ items: string[] }", 'ctx.items.every((item = "fallback") => item.length > 0)'),
     ]) {
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects predicate macros whose callback relies on JavaScript truthiness", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "ctx.items.some((item) => item)"),
+      compileTyped("{ items: string[] }", "ctx.items.every((item) => item)"),
+      compileTyped("{ items: string[] }", "ctx.items.filter((item) => item)"),
+      compileTyped(
+        "{ labels: Record<string, string> }",
+        "Object.keys(ctx.labels).some((key) => key)",
+      ),
+      compileTyped(
+        "{ items: string[] }",
+        'ctx.items.some((item) => { switch (true) { case item.length > 0: return item; default: return ""; } })',
+      ),
+    ]) {
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("truthiness");
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
@@ -1346,6 +1388,13 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
+  function compileTypedBlock(ctxType: string, body: string) {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
   function celOfBlock(body: string): string {
     const r = compileBlock(body);
     if (r.zones[0]?.cel == null) {
@@ -1427,6 +1476,17 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
       r.diagnostics.some((d) => d.message.includes("no `else`"))
     ).toBe(true);
   });
+  it("rejects lifted loop predicates that rely on JavaScript truthiness", () => {
+    const r = compileTypedBlock(
+      "{ roles: string[] }",
+      `for (const r of ctx.roles) { if (r) return true; }\nreturn false;`,
+    );
+    const diagnostic = r.diagnostics.find(
+      (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+    );
+    expect(diagnostic?.message).toContain("truthiness");
+    expect(r.zones[0]?.cel).toBeNull();
+  });
   it("rejects when the loop body has more than one statement", () => {
     const r = compileBlock(
       `for (const r of ctx.roles) { const x = r; if (r === "admin") return true; }\nreturn false;`
@@ -1447,13 +1507,6 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
     // JS `for-in` over an array yields "0", "1", … — CEL `.exists` on a
     // list yields values. Type-aware rejection redirects authors at the
     // `for-of` form that has matching semantics.
-    function compileTypedBlock(ctxType: string, body: string) {
-      const source =
-        `import { expr } from "@mike-north/celscript-core";\n` +
-        `type Ctx = ${ctxType};\n` +
-        `export default expr<Ctx>((ctx) => {\n${body}\n});`;
-      return compile(source);
-    }
     const r = compileTypedBlock(
       "{ roles: string[] }",
       `for (const r in ctx.roles) { if (r === "admin") return true; }\nreturn false;`
@@ -1736,6 +1789,13 @@ describe("compile — switch lift", () => {
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
+  function compileTypedBlock(ctxType: string, body: string) {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
   function celOfBlock(body: string): string {
     const r = compileBlock(body);
     if (r.zones[0]?.cel == null) {
@@ -1826,6 +1886,20 @@ describe("compile — switch lift", () => {
       'user.role == "admin" ? true : ' +
         'user.age >= 18 && req.method == "GET" ? true : false'
     );
+  });
+  it("rejects `switch (true)` labels that rely on JavaScript truthiness", () => {
+    const r = compileTypedBlock(
+      "{ role: string }",
+      `switch (true) {\n` +
+        `  case ctx.role: return true;\n` +
+        `  default: return false;\n` +
+        `}`,
+    );
+    const diagnostic = r.diagnostics.find(
+      (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+    );
+    expect(diagnostic?.message).toContain("truthiness");
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("`switch (true)` still requires a default", () => {
     const r = compileBlock(
@@ -3124,6 +3198,31 @@ describe("compile — tail-call recursion fold (#3)", () => {
           (d) => d.code === DIAGNOSTIC_CODES.RECURSION_NOT_TAIL_CALL,
         ),
       ).toBe(true);
+    });
+
+    it("rejects folded recursion predicates that rely on JavaScript truthiness", () => {
+      const r = compileWithHelpers({
+        zone:
+          `import { expr } from "@mike-north/celscript-core";\n` +
+          `import { anyTruthy } from "./helpers";\n` +
+          `export type Ctx = { roles: string[] };\n` +
+          `export default expr<Ctx>((ctx) => anyTruthy(ctx.roles));`,
+        helpers: {
+          "/helpers.ts":
+            `import { celFn } from "@mike-north/celscript-core";\n` +
+            `export const anyTruthy = celFn((roles: string[]): boolean => {\n` +
+            `  if (roles.length === 0) return false;\n` +
+            `  const [head, ...tail] = roles;\n` +
+            `  if (head) return true;\n` +
+            `  return anyTruthy(tail);\n` +
+            `});`,
+        },
+      });
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("truthiness");
+      expect(r.zones[0]?.cel).toBeNull();
     });
 
     it("CEL021: missing base-case length-zero guard is rejected", () => {

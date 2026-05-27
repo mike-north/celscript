@@ -20,12 +20,12 @@ Symbols:
 | TS | CEL output | Notes |
 |---|---|---|
 | `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion) |
-| `&&`, `\|\|`, `!` | identical | short-circuit semantics match |
+| `&&`, `\|\|`, `!` | identical | operands must be statically boolean or opaque; JS truthiness on strings, numbers, nullish values, or objects is rejected |
 | `+`, `-`, `*`, `/`, `%` | identical | works on numbers; `+` also concatenates strings and lists/maps |
 | `<`, `<=`, `>`, `>=` | identical where operand families match | mixed string/number/boolean/brand coercion forms are rejected |
-| `?:` ternary | identical | |
+| `?:` ternary | identical | condition must be statically boolean or opaque |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
-| unary `+`, `-`, `!` | unary `+x` emits `x`; unary `-`/`!` emit identically | unary `+` requires a statically numeric operand because CEL has no unary `+` operator. Unary `-` rejects statically non-numeric operands because JS numeric coercion has no CEL equivalent. `++`/`--` rejected (mutation) |
+| unary `+`, `-` | unary `+x` emits `x`; unary `-` emits identically | unary `+` requires a statically numeric operand because CEL has no unary `+` operator. Unary `-` rejects statically non-numeric operands because JS numeric coercion has no CEL equivalent. `++`/`--` rejected (mutation) |
 | 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension |
 | 🆕 `<<`, `>>` | `math.bitShiftLeft(a, b)`, `math.bitShiftRight(a, b)` | signed shifts; `>>>` (unsigned) rejected — CEL `bitShiftRight` is signed |
 | 🆕 unary `~` | `math.bitNot(x)` | bitwise NOT |
