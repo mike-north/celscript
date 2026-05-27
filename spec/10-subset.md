@@ -69,7 +69,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|---|
 | Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
 | Comparison | `<`, `<=`, `>`, `>=` where both operands are in the same statically known CEL-orderable family | mixed string/number/boolean/brand comparisons → `DISALLOWED_SYNTAX` |
-| Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`) |
+| Arithmetic | `+`, `-`, `*`, `/`, `%`; binary `+` as string concat only when both operands are statically string-like | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`); binary `+` with string/brand coercion → `DISALLOWED_SYNTAX` |
 | Logical | `&&`, `\|\|`, `!` with statically boolean or opaque operands | statically non-boolean operands in boolean contexts → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent); `??` and `?.` are accepted but as separate features — see § 10.5 |
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
 | Conditional | ternary `?:` with a statically boolean or opaque condition | statically non-boolean conditions → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent) |
@@ -304,7 +304,9 @@ export default expr<Context>((ctx) =>
 | `duration(d)` | `duration("<d>")` | When `d` is a string literal, CEL duration grammar (unit-suffixed segments `h`, `m`, `s`, `ms`, `us`/`µs`, `ns`); otherwise pass through. |
 | `bytes(b)` | `bytes(b"<b>")` (CEL byte-literal syntax) | None — any string is a valid bytes payload. Non-printable bytes are escaped via `\xHH` at emit. |
 
-**Operators.** Comparison, arithmetic, and equality between two branded values of the same type are supported and pass through to CEL identically. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` MUST emit `STATIC_TYPE_MISMATCH` (`CEL010`) — even though the brand is structurally a `string`, the runtime representations diverge.
+**Operators.** Comparison and equality between two branded values of the same type are supported and pass through to CEL identically. Branded arithmetic is supported only for the documented timestamp/duration/bytes pairs below. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` MUST emit `STATIC_TYPE_MISMATCH` (`CEL010`) — even though the brand is structurally a `string`, the runtime representations diverge.
+
+Binary `+` involving branded values is narrower: only the documented CEL arithmetic pairs (`Timestamp + Duration`, `Duration + Duration`, and `Bytes + Bytes`) are accepted. Other brand-plus combinations MUST emit `DISALLOWED_SYNTAX` because TypeScript would treat the brand as a JavaScript string while CEL evaluates it as a timestamp/duration/bytes value.
 
 Relational comparison (`<`, `<=`, `>`, `>=`) is likewise limited to operands in the same CEL-orderable family. Mixed brand/string/number comparisons MUST emit `DISALLOWED_SYNTAX` because JavaScript may coerce strings before comparing, while CEL requires comparable runtime types.
 
