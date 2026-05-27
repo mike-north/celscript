@@ -1,4 +1,4 @@
-# @celscript/cel-eval-wasm
+# @mike-north/celscript-cel-eval-wasm
 
 A browser-friendly CEL evaluator: Google's `cel-go` runtime compiled to
 WebAssembly and wrapped in a Web Worker, with a typed TypeScript API on the
@@ -29,7 +29,7 @@ Building the WASM artifact requires Go **1.24 or later** (the wrapper uses
 TypeScript side has no Go dependency.
 
 ```sh
-pnpm --filter @celscript/cel-eval-wasm build
+pnpm --filter @mike-north/celscript-cel-eval-wasm build
 ```
 
 This runs `make wasm` in `tools/cel-eval-go/` (producing
@@ -45,7 +45,7 @@ typechecks and tests skip when the WASM artifact is missing.
 ### Browser
 
 ```ts
-import { CelEvaluator } from "@celscript/cel-eval-wasm";
+import { CelEvaluator } from "@mike-north/celscript-cel-eval-wasm";
 
 // Copy dist/cel-eval.wasm and dist/wasm_exec.js to your app's public/ folder.
 const evaluator = await CelEvaluator.create({

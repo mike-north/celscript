@@ -1,4 +1,4 @@
-// Public types for @celscript/cel-eval-wasm. Kept in a dedicated module so
+// Public types for @mike-north/celscript-cel-eval-wasm. Kept in a dedicated module so
 // downstream packages can import the types without pulling in the worker
 // implementation.
 

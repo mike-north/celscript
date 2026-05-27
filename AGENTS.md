@@ -6,7 +6,7 @@
 - Treat `spec/` as normative. Start with `spec/README.md`, then use `spec/10-subset.md` and `spec/20-lowering.md` for accept/reject/lowering behavior.
 - The main compiler implementation and conformance tests live in `packages/compiler/src/visit.ts` and `packages/compiler/src/compile.test.ts`.
 - User-facing docs in `docs/` should agree with the normative spec, but when they conflict, the spec wins.
-- Go (1.24+) is required only when building `@celscript/cel-eval-wasm` — the cel-go → WASM evaluator under `tools/cel-eval-go/` and `packages/cel-eval-wasm/`. Other packages need only Node + pnpm; `pnpm install` does not fail when Go is missing.
+- Go (1.24+) is required only when building `@mike-north/celscript-cel-eval-wasm` — the cel-go → WASM evaluator under `tools/cel-eval-go/` and `packages/cel-eval-wasm/`. Other packages need only Node + pnpm; `pnpm install` does not fail when Go is missing.
 
 ## Development rules
 
