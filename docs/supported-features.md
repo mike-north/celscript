@@ -107,11 +107,11 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `s.trim()`, `.split(sep)`, `.replace(a, b)` | identical | identity pass-through |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | method form alongside function-form builtin |
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | method form |
-| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | strings ext |
-| 🆕 `s.charAt(i)` | identical | strings ext has it directly |
+| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | explicit integer start required; statically unsafe bounds and extra args rejected |
+| 🆕 `s.charAt(i)` | identical | exactly one statically non-negative integer index required |
 | 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS) |
 | 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | |
-| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; literal negative indices rejected (CEL substring doesn't support them — use `s.substring(size(s) - n)` for trailing) |
+| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; explicit integer start required; statically unsafe indices and extra args rejected |
 | 🆕 `s.substr(start, length)` | **rejected** | deprecated in JS; use `.substring(start, end)` or `.slice(start, end)` |
 
 ## Math namespace

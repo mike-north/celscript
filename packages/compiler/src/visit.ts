@@ -870,21 +870,40 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (node.arguments.length === 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.slice()` without a start index isn't supported. JavaScript defaults the start to 0, but CEL requires explicit substring bounds; write `.slice(0)`.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      if (node.arguments.length > 2) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.slice()` takes one or two arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       for (const arg of node.arguments) {
-        if (
-          ts.isPrefixUnaryExpression(arg) &&
-          arg.operator === ts.SyntaxKind.MinusToken &&
-          ts.isNumericLiteral(arg.operand)
-        ) {
-          ctx.diagnostics.push(
-            diag(
-              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-              "`.slice(-n)` (negative index) isn't supported — CEL's `substring` requires non-negative indices. Use `s.substring(size(s) - n)` for the last n characters, or `s.substring(0, size(s) - n)` to drop the last n.",
-              arg
-            )
-          );
+        if (rejectUnsafeStaticStringIndex("slice", arg, ctx)) {
           return EMPTY_FRAGMENT;
         }
+      }
+      if (hasStaticallyReversedStringBounds(node.arguments)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.slice(start, end)` with a statically known `start > end` isn't supported. JavaScript returns an empty string, but CEL substring requires ordered bounds; write the intended expression explicitly.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
       }
       const targetCel = emit(target, ctx);
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
@@ -1241,6 +1260,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (!validateStringMethodBounds(method, node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       const argFrags: Fragment[] = [];
       for (const arg of node.arguments) {
         if (ts.isArrowFunction(arg)) {
@@ -1357,6 +1379,139 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     )
   );
   return EMPTY_FRAGMENT;
+}
+
+function validateStringMethodBounds(
+  method: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  if (method === "substring") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.substring()` without a start index isn't supported. JavaScript defaults the start to 0, but CEL requires explicit substring bounds; write `.substring(0)`.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.substring()` takes one or two arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.",
+          node,
+        ),
+      );
+      return false;
+    }
+    for (const arg of node.arguments) {
+      if (rejectUnsafeStaticStringIndex("substring", arg, ctx)) {
+        return false;
+      }
+    }
+    if (hasStaticallyReversedStringBounds(node.arguments)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.substring(start, end)` with a statically known `start > end` isn't supported. JavaScript swaps the bounds, but CEL substring requires ordered bounds; write the bounds in ascending order.",
+          node,
+        ),
+      );
+      return false;
+    }
+  }
+
+  if (method === "charAt") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.charAt()` without an index isn't supported. JavaScript defaults to index 0, but CEL requires an explicit index; write `.charAt(0)`.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 1) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.charAt()` takes exactly one argument in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.",
+          node,
+        ),
+      );
+      return false;
+    }
+    const [index] = node.arguments;
+    if (index && rejectUnsafeStaticStringIndex("charAt", index, ctx)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function rejectUnsafeStaticStringIndex(
+  method: string,
+  node: ts.Expression,
+  ctx: EmitContext,
+): boolean {
+  const value = staticNumericLiteralValue(node);
+  if (value === null || (Number.isInteger(value) && value >= 0)) {
+    return false;
+  }
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`.${method}()\` requires statically known indexes to be non-negative integers. JavaScript coerces fractional indexes and handles negative indexes differently, but CEL string functions require integer non-negative indexes.`,
+      node,
+    ),
+  );
+  return true;
+}
+
+function hasStaticallyReversedStringBounds(args: ts.NodeArray<ts.Expression>): boolean {
+  if (args.length < 2) return false;
+  const start = staticNumericLiteralValue(args[0]);
+  const end = staticNumericLiteralValue(args[1]);
+  return start !== null && end !== null && start > end;
+}
+
+// String-index guards must see through TS-only wrappers because emit() strips
+// them later; otherwise `(-1 as number)` would still lower to a CEL call.
+function staticNumericLiteralValue(node: ts.Expression | undefined): number | null {
+  if (!node) return null;
+  let unwrapped = node;
+  for (;;) {
+    if (ts.isParenthesizedExpression(unwrapped)) {
+      unwrapped = unwrapped.expression;
+    } else if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+    } else {
+      break;
+    }
+  }
+
+  if (ts.isNumericLiteral(unwrapped)) {
+    return Number(unwrapped.text);
+  }
+  if (
+    ts.isPrefixUnaryExpression(unwrapped) &&
+    (unwrapped.operator === ts.SyntaxKind.MinusToken ||
+      unwrapped.operator === ts.SyntaxKind.PlusToken) &&
+    ts.isNumericLiteral(unwrapped.operand)
+  ) {
+    const value = Number(unwrapped.operand.text);
+    return unwrapped.operator === ts.SyntaxKind.MinusToken ? -value : value;
+  }
+  return null;
 }
 
 /**
