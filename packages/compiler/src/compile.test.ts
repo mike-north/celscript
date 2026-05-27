@@ -557,9 +557,51 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("passes .substring(start) and .substring(start, end) through", () => {
     expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2)");
     expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1, 4)");
+    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000)");
+  });
+  it("rejects .substring() forms whose JS defaults or clamps do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.substring()",
+      "ctx.s.substring(-1)",
+      "ctx.s.substring((-1))",
+      "ctx.s.substring(-1 as number)",
+      "ctx.s.substring(0, -1)",
+      "ctx.s.substring(1.5)",
+      "ctx.s.substring(1.5 as number)",
+      "ctx.s.substring(0, 1, 2)",
+      "ctx.s.substring(4, 1)",
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("passes .charAt(i) through (cel-go strings ext has it)", () => {
     expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
+    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170)");
+  });
+  it("rejects .charAt() forms whose JS defaults or empty-string fallback do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.charAt()",
+      "ctx.s.charAt(-1)",
+      "ctx.s.charAt((-1))",
+      "ctx.s.charAt(-1 as number)",
+      "ctx.s.charAt(1.5)",
+      "ctx.s.charAt(1.5 as number)",
+      "ctx.s.charAt(0, 1)",
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
     expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
@@ -572,6 +614,10 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
     expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");
     expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
+    expect(celOf("ctx.s.slice(1_000, 1_001)")).toBe(
+      "s.substring(1000, 1001)"
+    );
+    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16, 32)");
     // Variable args pass through unchanged in shape
     expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
   });
@@ -582,12 +628,23 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     );
     expect(r.zones[0]?.cel).toBeNull();
   });
-  it("rejects `.slice(-n)` with a redirect to `substring(size(s) - n)`", () => {
-    const r = compileExpr("ctx.s.slice(-1)");
-    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
-      true
-    );
-    expect(r.zones[0]?.cel).toBeNull();
+  it("rejects .slice() forms whose JS defaults, coercions, or negative-index semantics do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.slice()",
+      "ctx.s.slice(-1)",
+      "ctx.s.slice((-1))",
+      "ctx.s.slice(-1 as number)",
+      "ctx.s.slice(1.5)",
+      "ctx.s.slice(1.5 as number)",
+      "ctx.s.slice(0, 1, 2)",
+      "ctx.s.slice(4, 1)",
+    ]) {
+      const r = compileExpr(expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects `.substr()` (deprecated in JS, not in CEL)", () => {
     const r = compileExpr("ctx.s.substr(1, 3)");
