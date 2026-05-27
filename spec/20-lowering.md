@@ -46,7 +46,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X && Y` | `<X> && <Y>` | P1 |
 | `X \|\| Y` | `<X> \|\| <Y>` | P1 |
 | `!X` | `!<X>` | P1 |
-| `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
+| `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through; `/` and `%` reject statically zero divisors before lowering | P1 + P5 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
 | `X ? Y : Z` | `<X> ? <Y> : <Z>` | P1 |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |

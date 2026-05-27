@@ -69,7 +69,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|---|
 | Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
 | Comparison | `<`, `<=`, `>`, `>=` | — |
-| Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`) |
+| Arithmetic | `+`, `-`, `*`, `/`, `%` | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`); `/` or `%` with a statically zero divisor → `DISALLOWED_SYNTAX` (JS produces `NaN`/infinity, while CEL errors) |
 | Logical | `&&`, `\|\|`, `!` | `??` and `?.` are accepted but as separate features — see § 10.5 |
 | Membership | `in` over object (where the key is a string literal and the receiver has the field statically declared, this MUST lift to `has(obj.field)` per P5) | `in` over array literals or statically typed arrays → `CEL009 IN_OVER_ARRAY`, use `.includes(x)` |
 | Conditional | ternary `?:` | — |
