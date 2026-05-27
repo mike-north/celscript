@@ -106,6 +106,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|
 | Array `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
 | Array macro callbacks with extra, rest, defaulted, or destructured parameters | `CEL001 DISALLOWED_SYNTAX` or `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` — CEL macros bind exactly one element value |
+| `.some` / `.every` / `.filter` callbacks whose return type is statically non-boolean, `any`, or `unknown` | `CEL001 DISALLOWED_SYNTAX` — JavaScript truthiness coercion has no CEL macro-predicate equivalent |
 | String methods on statically non-string receivers | `CEL004 UNSUPPORTED_ARRAY_METHOD` — JavaScript objects can define methods with these names, but CEL string methods only apply to strings |
 | String `.trim()`, `.toLowerCase()`, `.toUpperCase()` with arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript ignores extra arguments, while CEL exposes zero-argument string functions |
 | String `.startsWith()`, `.endsWith()`, `.contains()`, `.matches()` method forms without exactly one statically string-typed or opaque argument; function forms without exactly two statically string-typed or opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces or overloads arguments, while CEL requires string arguments |

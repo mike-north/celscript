@@ -81,6 +81,8 @@ Non-computed object-literal keys named `__proto__` MUST emit `DISALLOWED_SYNTAX`
 
 ### Array macros
 
+For `.some`, `.every`, and `.filter`, `<P>` MUST be statically boolean. `any`, `unknown`, strings, numbers, lists, maps, and other non-boolean callback returns are rejected before lowering because JavaScript truthiness coercion cannot be represented by CEL predicate macros. `.map` keeps arbitrary celscript-subset expression results.
+
 | TS | CEL |
 |---|---|
 | `ARR.some(X => <P>)` | `<ARR>.exists(X, <P>)` |

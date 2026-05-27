@@ -267,6 +267,27 @@ describe("compile — array macros", () => {
   it("compiles .map to map()", () => {
     expect(celOf("ctx.nums.map(n => n * 2)")).toBe("nums.map(n, n * 2)");
   });
+  it("rejects predicate macros whose callbacks return non-boolean or opaque values", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "ctx.items.some((item) => item)"),
+      compileTyped("{ items: number[] }", "ctx.items.every((item) => item)"),
+      compileTyped("{ items: { name: string }[] }", "ctx.items.filter((item) => item.name)"),
+      compileTyped("{ items: unknown[] }", "ctx.items.some((item) => item)"),
+      compileTyped(
+        "{ labels: Record<string, string> }",
+        "Object.keys(ctx.labels).filter((key) => ctx.labels[key])",
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("boolean predicate"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects array macros on typed string and object receivers", () => {
     for (const r of [
       compileTyped("{ name: string }", "ctx.name.map((c) => c)"),
@@ -2588,10 +2609,10 @@ describe("compile — destructuring bindings (#8)", () => {
     it("introduces a temp receiver for a non-trivial array initializer", () => {
       expect(
         celOfBlock(
-          `  const [first, second] = ctx.users.filter((u) => u.active);\n  return first && second;`
+          `  const [first, second] = ctx.users.filter((u) => u.active === true);\n  return first && second;`
         )
       ).toBe(
-        "cel.bind(__t1, users.filter(u, u.active), cel.bind(first, __t1[0], cel.bind(second, __t1[1], first && second)))"
+        "cel.bind(__t1, users.filter(u, u.active == true), cel.bind(first, __t1[0], cel.bind(second, __t1[1], first && second)))"
       );
     });
 
@@ -2775,9 +2796,9 @@ describe("compile — destructuring bindings (#8)", () => {
       // composes normally with the macro's single-name binding.
       expect(
         celOf(
-          "ctx.users.some((u) => { const { active } = u; return active; })"
+          "ctx.users.some((u) => { const { active } = u; return active === true; })"
         )
-      ).toBe("users.exists(u, cel.bind(active, u.active, active))");
+      ).toBe("users.exists(u, cel.bind(active, u.active, active == true))");
     });
   });
 });

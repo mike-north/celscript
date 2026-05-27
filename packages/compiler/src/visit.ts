@@ -148,6 +148,13 @@ const DURATION_ACCESSOR_MAP: Record<string, string> = {
 const OBJECT_KEYS_RECEIVER_METHODS = new Set(["some", "every", "filter", "map", "includes"]);
 
 /**
+ * CEL predicate macros require the callback body to produce a boolean.
+ * JavaScript's `some` / `every` / `filter` accept any truthy/falsy return
+ * value, but that coercion has no CEL macro equivalent.
+ */
+const PREDICATE_ARRAY_METHODS = new Set(["some", "every", "filter"]);
+
+/**
  * Reference-counted multiset of bound identifier names.
  *
  * Modeled as a `Set<string>` look-alike (the existing callers use `.add`,
@@ -1199,6 +1206,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         const inner = ts.isBlock(callback.body)
           ? (lowerBlock(callback.body, ctx) ?? EMPTY_FRAGMENT)
           : emit(callback.body, ctx);
+        if (
+          PREDICATE_ARRAY_METHODS.has(method) &&
+          !arrowReturnAllowsBooleanCondition(ctx.checker, callback)
+        ) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              `\`.${method}()\` callback must return a boolean predicate. JavaScript truthiness coercion has no CEL macro equivalent.`,
+              callback.body,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
         const targetCel = emit(target, ctx);
         return wrap(
           compose(
@@ -3636,6 +3656,19 @@ function typeHasKnownBooleanCastSemantics(checker: ts.TypeChecker, expr: ts.Expr
 
 function typeAllowsBooleanCondition(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeAllowsBooleanConditionType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function arrowReturnAllowsBooleanCondition(
+  checker: ts.TypeChecker,
+  arrow: ts.ArrowFunction,
+): boolean {
+  const signature = checker.getSignatureFromDeclaration(arrow);
+  if (!signature) return false;
+  return typeAllowsBooleanConditionType(
+    checker,
+    checker.getReturnTypeOfSignature(signature),
+    new Set(),
+  );
 }
 
 function typeHasKnownStringCastSemanticsType(

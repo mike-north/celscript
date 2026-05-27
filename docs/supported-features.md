@@ -66,6 +66,8 @@ Symbols:
 | `arr.map(x => p)` | `arr.map(x, p)` | |
 | `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead (CEL splits the JS-overloaded method into two distinct primitives) |
 | 🆕 `arr.concat(other, value)` | `arr + other + [value]` | array receiver and each argument must be statically classifiable; array/tuple args flatten, non-spreadable scalar args append |
+
+`.some`, `.every`, and `.filter` callbacks must return statically boolean predicates. Non-boolean, `any`, or `unknown` callback returns are rejected instead of relying on JavaScript truthiness.
 | 🆕 `s.concat(t, "!")` | `s + t + "!"` | string receiver and arguments must be statically strings; JS coercion is rejected |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
 | 🆕 `Array.isArray(x)` | `type(x) == list` | namespaced call |
@@ -214,6 +216,8 @@ The arrow's body can be either an expression or a block (the same shapes that wo
 | 🆕 `Object.keys(m).filter(k => p)` | `m.filter(k, p)` |
 | 🆕 `Object.keys(m).map(k => p)` | `m.map(k, p)` |
 | 🆕 `Object.keys(m).includes(k)` | `k in m` |
+
+The `.some`, `.every`, and `.filter` callback predicates follow the same boolean-return rule as array macros.
 
 Other `Object.*` methods (`.values`, `.entries`, `.fromEntries`, `.assign`) are rejected — none have faithful CEL lowerings.
 
