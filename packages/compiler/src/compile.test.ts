@@ -1973,6 +1973,13 @@ describe("compile — switch lift", () => {
       `export default expr((ctx) => {\n${body}\n});`;
     return compile(source);
   }
+  function compileTypedBlock(ctxType: string, body: string) {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => {\n${body}\n});`;
+    return compile(source);
+  }
   function celOfBlock(body: string): string {
     const r = compileBlock(body);
     if (r.zones[0]?.cel == null) {
@@ -2064,9 +2071,38 @@ describe("compile — switch lift", () => {
         'user.age >= 18 && req.method == "GET" ? true : false'
     );
   });
+  it("rejects statically non-boolean `switch (true)` case labels", () => {
+    for (const r of [
+      compileTypedBlock(
+        "{ role: string; fallback: boolean }",
+        `switch (true) { case ctx.role: return true; default: return ctx.fallback; }`,
+      ),
+      compileTypedBlock(
+        "{ count: number; fallback: boolean }",
+        `switch (true) { case ctx.count: return true; default: return ctx.fallback; }`,
+      ),
+      compileTypedBlock(
+        "{ value: unknown; fallback: boolean }",
+        `switch (true) { case ctx.value: return true; default: return ctx.fallback; }`,
+      ),
+      compileTypedBlock(
+        "{ value: any; fallback: boolean }",
+        `switch (true) { case ctx.value: return true; default: return ctx.fallback; }`,
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("must be boolean"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("`switch (true)` still requires a default", () => {
     const r = compileBlock(
-      `switch (true) { case ctx.x: return true; }`
+      `switch (true) { case ctx.x === true: return true; }`
     );
     expect(
       r.diagnostics.some((d) => d.message.includes("must include a `default`"))
@@ -2078,13 +2114,13 @@ describe("compile — switch lift", () => {
         `const isAdmin = ctx.role === "admin";\n` +
           `switch (true) {\n` +
           `  case isAdmin: return true;\n` +
-          `  case ctx.public: return true;\n` +
+          `  case ctx.public === true: return true;\n` +
           `  default: return false;\n` +
           `}`
       )
     ).toBe(
       'cel.bind(isAdmin, role == "admin", ' +
-        'isAdmin ? true : public ? true : false)'
+        'isAdmin ? true : public == true ? true : false)'
     );
   });
 });
@@ -2227,11 +2263,11 @@ describe("compile — switch lift, fallthrough case clauses (#2)", () => {
       expect(
         celOfBlock(
           `switch (true) {\n` +
-            `  case ctx.x: return true;\n` +
+            `  case ctx.x === true: return true;\n` +
             `  default: return false;\n` +
             `}`,
         ),
-      ).toBe("x ? true : false");
+      ).toBe("x == true ? true : false");
     });
   });
 

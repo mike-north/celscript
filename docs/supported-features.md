@@ -239,7 +239,7 @@ export default expr<Context>((ctx) => {
 - **Pure fallthrough is supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm. `case "admin": case "editor": return true;` lowers to `(role == "admin" \|\| role == "editor") ? true : …`. Single-label arms are unchanged. Fallthrough into `default` is rejected (`CEL015 UNREACHABLE_CASE_FALLTHROUGH`) because `default` already covers every label.
 - `const` declarations *before* the switch are allowed and bind into scope of every case's expression.
 
-🆕 **`switch (true) { case <cond>: … }`** is the JS rule-chain idiom — each `case` is an arbitrary boolean predicate (the first match wins). celscript lifts it to nested ternaries without the `discr == label` wrap, so the case labels can be full predicates rather than literal values:
+🆕 **`switch (true) { case <cond>: … }`** is the JS rule-chain idiom — each `case` is a boolean predicate (the first match wins). celscript lifts it to nested ternaries without the `discr == label` wrap, so the case labels can be full predicates rather than literal values. Case labels that are statically non-boolean, `any`, or `unknown` are rejected, since CEL ternary conditions cannot preserve JavaScript's `true === label` comparison semantics for strings, numbers, maps, lists, or opaque values:
 
 ```ts
 switch (true) {

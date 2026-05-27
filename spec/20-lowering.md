@@ -269,7 +269,7 @@ A fallthrough chain that terminates in `default` (rather than a labelled arm wit
 |---|---|
 | `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>` |
 
-In this mode case labels are arbitrary boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap.
+In this mode case labels are boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap. Labels with statically non-boolean, `any`, or `unknown` types MUST be rejected instead of emitted as ternary conditions, because JavaScript would compare them to `true` while CEL requires each condition to already be boolean.
 
 Fallthrough groups in `switch(true)` mode OR the case predicates directly:
 

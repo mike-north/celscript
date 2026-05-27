@@ -2890,9 +2890,22 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | nul
 
     const labels: Fragment[] = [];
     for (const lc of labelClauses) {
-      const label = boolDispatch
-        ? emit(lc.expression, ctx)
-        : caseLabelCel(lc.expression, ctx);
+      let label: Fragment | null;
+      if (boolDispatch) {
+        label = emit(lc.expression, ctx);
+        if (!typeAllowsBooleanCondition(ctx.checker, lc.expression)) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`switch (true)` case labels must be boolean predicates. JavaScript compares each label to `true`, while CEL ternary conditions require a boolean value.",
+              lc.expression,
+            ),
+          );
+          return null;
+        }
+      } else {
+        label = caseLabelCel(lc.expression, ctx);
+      }
       if (label === null) return null;
       labels.push(label);
     }
@@ -3621,6 +3634,10 @@ function typeHasKnownBooleanCastSemantics(checker: ts.TypeChecker, expr: ts.Expr
   return typeHasKnownBooleanCastSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
 
+function typeAllowsBooleanCondition(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeAllowsBooleanConditionType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
 function typeHasKnownStringCastSemanticsType(
   checker: ts.TypeChecker,
   t: ts.Type,
@@ -3682,6 +3699,30 @@ function typeHasKnownBooleanCastSemanticsType(
   const constraint = checker.getBaseConstraintOfType(t);
   if (constraint && constraint !== t) {
     return typeHasKnownBooleanCastSemanticsType(checker, constraint, seen);
+  }
+  return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
+}
+
+function typeAllowsBooleanConditionType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  // Opaque `any` / `unknown` values are not safe as CEL conditions. JavaScript
+  // compares switch labels to the literal `true`; CEL ternaries require an
+  // actual boolean condition and would otherwise fail at runtime.
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeAllowsBooleanConditionType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeAllowsBooleanConditionType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeAllowsBooleanConditionType(checker, constraint, seen);
   }
   return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
 }

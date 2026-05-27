@@ -187,7 +187,7 @@ A `switch` statement MUST satisfy ALL of the following:
 
 | Constraint | Required |
 |---|---|
-| Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary boolean expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
+| Discriminator | Any expression. When the discriminator is the literal `true`, case labels MUST be boolean expressions (rule-chain mode); labels with statically non-boolean, `any`, or `unknown` types MUST emit `DISALLOWED_SYNTAX` because CEL ternary conditions require booleans. Otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
 | Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
 | Default clause | Required. The chain of ternaries needs a terminal fallback. |
 | Multiple defaults | Forbidden. |
