@@ -1012,14 +1012,81 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
   it("passes `map1 + map2` through (CEL `+` merges maps)", () => {
     expect(celOf("ctx.a + ctx.b")).toBe("a + b");
   });
-  it("compiles arr.concat(other) to `arr + other`", () => {
-    expect(celOf("ctx.a.concat(ctx.b)")).toBe("a + b");
+  it("compiles typed array concat array arguments as list concatenation", () => {
+    expect(celOfTyped("{ a: string[]; b: string[] }", "ctx.a.concat(ctx.b)")).toBe(
+      "a + b"
+    );
   });
-  it("compiles variadic arr.concat(b, c) to `arr + b + c`", () => {
-    expect(celOf("ctx.a.concat(ctx.b, ctx.c)")).toBe("a + b + c");
+  it("compiles typed array concat scalar arguments as single appended elements", () => {
+    expect(
+      celOfTyped(
+        "{ a: string[]; b: string[]; value: string; count: number }",
+        "ctx.a.concat(ctx.b, ctx.value, ctx.count)",
+      ),
+    ).toBe("a + b + [value] + [count]");
   });
   it("compiles arr.concat with array-literal args", () => {
-    expect(celOf("ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
+    expect(celOfTyped("{ a: number[] }", "ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
+  });
+  it("compiles typed string concat only when arguments are statically strings", () => {
+    expect(celOfTyped("{ s: string; t: string }", 'ctx.s.concat(ctx.t, "!")')).toBe(
+      's + t + "!"'
+    );
+  });
+  it("rejects concat when receiver or arguments are too opaque to preserve JS flattening/coercion", () => {
+    for (const source of [
+      "ctx.a.concat(ctx.b)",
+      "ctx.a.concat([1, 2])",
+      "ctx.s.concat(ctx.value)",
+    ]) {
+      const r = compileTyped("{ a: any; b: any; s: string; value: any }", source);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects concat arguments typed as ConcatArray because runtime flattening is ambiguous", () => {
+    const r = compileTyped(
+      "{ a: string[]; maybeArray: ConcatArray<string> }",
+      "ctx.a.concat(ctx.maybeArray)",
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects array concat arguments with statically disabled concat spreading", () => {
+    const r = compileTyped(
+      "{ a: string[]; nonSpreadArray: string[] & { [Symbol.isConcatSpreadable]: false } }",
+      "ctx.a.concat(ctx.nonSpreadArray)",
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects scalar concat arguments with statically enabled concat spreading", () => {
+    const r = compileTyped(
+      "{ a: string[]; spreadable: { [Symbol.isConcatSpreadable]: true; length: 1; 0: string } }",
+      "ctx.a.concat(ctx.spreadable)",
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+      true
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects scalar concat arguments with ambiguous concat spreading", () => {
+    for (const ctxType of [
+      "{ a: string[]; spreadable: { [Symbol.isConcatSpreadable]: boolean; length: 1; 0: string } }",
+      "{ a: string[]; spreadable: { [Symbol.isConcatSpreadable]?: true; length: 1; 0: string } }",
+    ]) {
+      const r = compileTyped(ctxType, "ctx.a.concat(ctx.spreadable)");
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects zero-arg .concat()", () => {
     const r = compileExpr("ctx.a.concat()");

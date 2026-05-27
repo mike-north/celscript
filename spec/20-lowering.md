@@ -87,7 +87,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
 | `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
 | `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
-| `ARR.concat(X, Y, …)` where `ARR` is statically string, statically array, OR untyped | `<ARR> + <X> + <Y> + …` |
+| `S.concat(X, Y, …)` where `S`, `X`, and `Y` are statically strings | `<S> + <X> + <Y> + …` |
+| `ARR.concat(LIST, VALUE, …)` where `ARR` and `LIST` are statically arrays/tuples and `VALUE` is statically non-spreadable scalar | `<ARR> + <LIST> + [<VALUE>] + …` |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
 
 ### String methods

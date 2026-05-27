@@ -999,14 +999,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       return EMPTY_FRAGMENT;
     }
 
-    // `arr.concat(other, ...)` → `arr + other + ...`. CEL's `+` operator
-    // concatenates lists and strings with matching JS semantics.
+    // `concat` has two JS families with different coercion/flattening rules.
+    // CEL has separate string `+` and list `+`, so the receiver and every
+    // argument must be classified before we can preserve JavaScript behavior.
     if (method === "concat") {
-      if (!typeHasStringOrListMethodSemantics(ctx.checker, target)) {
+      const receiverKind = concatReceiverKind(ctx.checker, target);
+      if (receiverKind === null) {
         ctx.diagnostics.push(
           diag(
-            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
-            "`.concat()` is only supported on string or array receivers. Other receiver types may have custom JavaScript methods that CEL cannot model.",
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.concat()` requires a statically string or array receiver in celscript. Untyped receivers can be strings or arrays at runtime, and CEL needs a different lowering for each.",
             node.expression.name,
           ),
         );
@@ -1022,7 +1024,12 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
-      const parts: Fragment[] = [emit(target, ctx), ...node.arguments.map((a) => emit(a, ctx))];
+      const parts: Fragment[] = [emit(target, ctx)];
+      for (const arg of node.arguments) {
+        const argFragment = emitConcatArgument(receiverKind, arg, ctx);
+        if (argFragment === null) return EMPTY_FRAGMENT;
+        parts.push(argFragment);
+      }
       const joined = interleaveJoin(parts, " + ");
       return wrap(joined, locOf(node));
     }
@@ -1616,6 +1623,54 @@ function validateStringMethodBounds(
   }
 
   return true;
+}
+
+type ConcatReceiverKind = "string" | "list";
+
+function concatReceiverKind(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): ConcatReceiverKind | null {
+  if (typeHasKnownStringValueSemantics(checker, expr)) return "string";
+  if (typeHasKnownConcatArraySemantics(checker, expr)) return "list";
+  return null;
+}
+
+function emitConcatArgument(
+  receiverKind: ConcatReceiverKind,
+  arg: ts.Expression,
+  ctx: EmitContext,
+): Fragment | null {
+  if (receiverKind === "string") {
+    if (!typeHasKnownStringValueSemantics(ctx.checker, arg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "String `.concat()` arguments must be statically string-typed. JavaScript coerces other values to strings, but CEL string concatenation requires string operands.",
+          arg,
+        ),
+      );
+      return null;
+    }
+    return emit(arg, ctx);
+  }
+
+  if (ts.isArrayLiteralExpression(arg) || typeHasKnownConcatArraySemantics(ctx.checker, arg)) {
+    return emit(arg, ctx);
+  }
+  if (!typeHasKnownConcatScalarSemantics(ctx.checker, arg)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Array `.concat()` arguments must be statically array/tuple-typed or statically non-spreadable scalar values. JavaScript flattens arrays but appends scalars, and CEL needs to know which lowering to emit.",
+        arg,
+      ),
+    );
+    return null;
+  }
+  // JS Array#concat appends a non-array argument as one element. CEL list `+`
+  // only concatenates lists, so wrap known scalar values in a singleton list.
+  return wrap(compose("[", emit(arg, ctx), "]"), locOf(arg));
 }
 
 function validateOneStringArgumentMethod(
@@ -3476,6 +3531,45 @@ function typeHasStringValueSemantics(checker: ts.TypeChecker, expr: ts.Expressio
   return typeHasStringValueSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
 
+function typeHasKnownStringValueSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  return typeHasKnownStringValueSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasKnownStringValueSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasKnownStringValueSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasKnownStringValueSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownStringValueSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
+}
+
 function typeHasStringValueSemanticsType(
   checker: ts.TypeChecker,
   t: ts.Type,
@@ -3541,6 +3635,22 @@ function typeHasKnownListSemantics(checker: ts.TypeChecker, expr: ts.Expression)
   return typeHasKnownListSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
 
+function typeHasKnownConcatArraySemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownConcatArraySemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasKnownConcatScalarSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownConcatScalarSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
 function typeHasKnownListSemanticsType(
   checker: ts.TypeChecker,
   t: ts.Type,
@@ -3563,6 +3673,86 @@ function typeHasKnownListSemanticsType(
   return isArrayLikeReceiverType(checker, t);
 }
 
+function typeHasKnownConcatArraySemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (hasNonTrueConcatSpreadableOverride(checker, t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasKnownConcatArraySemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasKnownConcatArraySemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownConcatArraySemanticsType(checker, constraint, seen);
+  }
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
+  return checker.isArrayType(t) || checker.isTupleType(t);
+}
+
+function typeHasKnownConcatScalarSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasKnownConcatScalarSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.every((part) =>
+      typeHasKnownConcatScalarSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownConcatScalarSemanticsType(checker, constraint, seen);
+  }
+  if (typeLooksConcatSpreadable(t) || hasNonFalseConcatSpreadableOverride(checker, t)) {
+    return false;
+  }
+  return !isArrayLikeReceiverType(checker, t);
+}
+
+function typeLooksConcatSpreadable(t: ts.Type): boolean {
+  const symbolName = t.getSymbol()?.name ?? t.aliasSymbol?.name;
+  return symbolName === "ConcatArray";
+}
+
+function hasNonTrueConcatSpreadableOverride(checker: ts.TypeChecker, t: ts.Type): boolean {
+  const spreadable = concatSpreadableProperty(t);
+  if (!spreadable) return false;
+  const spreadableType = checker.getTypeOfSymbol(spreadable);
+  return checker.typeToString(spreadableType) !== "true";
+}
+
+function hasNonFalseConcatSpreadableOverride(checker: ts.TypeChecker, t: ts.Type): boolean {
+  const spreadable = concatSpreadableProperty(t);
+  if (!spreadable) return false;
+  const spreadableType = checker.getTypeOfSymbol(spreadable);
+  return checker.typeToString(spreadableType) !== "false";
+}
+
+function concatSpreadableProperty(t: ts.Type): ts.Symbol | undefined {
+  return t
+    .getProperties()
+    .find((prop) => prop.escapedName.toString().includes("isConcatSpreadable"));
+}
+
 function typeHasListMethodSemanticsType(
   checker: ts.TypeChecker,
   t: ts.Type,
@@ -3583,17 +3773,6 @@ function typeHasListMethodSemanticsType(
   }
   if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
   return isArrayLikeReceiverType(checker, t);
-}
-
-function typeHasStringOrListMethodSemantics(
-  checker: ts.TypeChecker,
-  expr: ts.Expression,
-): boolean {
-  const t = checker.getTypeAtLocation(expr);
-  return (
-    typeHasStringMethodSemanticsType(checker, t, new Set()) ||
-    typeHasListMethodSemanticsType(checker, t, new Set())
-  );
 }
 
 function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
