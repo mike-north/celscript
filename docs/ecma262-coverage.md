@@ -115,7 +115,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Identifier reference | 13.2.2 | ✅ | — | see 13.1 |
 | Literal (numeric / string / boolean / null) | 13.2.3 | ✅ | T1 | `undefined` is not a literal — it's a global; celscript accepts only `null` in source. JS `undefined` operands at runtime coerce to CEL `null` only when typed as such; otherwise rejected. |
 | Array initializer `[…]` | 13.2.4 | ✅ | T1 + F (spread) | spread of array literals statically flattened; spread of variable lowers to list concat |
-| Object initializer `{…}` | 13.2.5 | ✅ | T1 + F (spread) | keys always quoted in CEL; spread of object literals statically flattened; spread of variable lowers to map `+` merge |
+| Object initializer `{…}` | 13.2.5 | ✅ | T1 + F (spread) | keys always quoted in CEL; spread of object literals statically flattened; spread of variable lowers to map `+` merge; non-computed `__proto__` keys rejected because their special JS object-literal semantics cannot be preserved by CEL map entries |
 | Function expression `function() {…}` | 13.2.6 | ❌ | — | no named-function expressions — celscript uses arrow only |
 | Class expression | 13.2.7 | ❌ | — | no classes |
 | Generator expression | 13.2.8 | ❌ | — | no generators |
