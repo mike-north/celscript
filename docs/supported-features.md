@@ -142,9 +142,9 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| 🆕 `String(x)` | `string(x)` | JS-style cast lowers to CEL `string` |
-| 🆕 `Number(x)` | `double(x)` | `Number` is a 64-bit float in JS; `double` is the closest CEL type. Use explicit `int(x)` when you want CEL integer narrowing |
-| 🆕 `Boolean(x)` | `bool(x)` | |
+| 🆕 `String(x)` | `string(x)` | JS-style cast for statically string, number, or boolean operands |
+| 🆕 `Number(x)` | `double(x)` | only for statically number operands. Use explicit `double(x)` when you want CEL runtime parsing/casting |
+| 🆕 `Boolean(x)` | `bool(x)` | only for statically boolean operands; JS truthiness coercion is rejected |
 
 Unknown identifier calls (anything not in the whitelist or a recognised method) emit `CEL003 NON_WHITELISTED_CALL`.
 
@@ -631,7 +631,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-13 | Tier 1 / F | Array spread (`[1, ...arr, 2]` → `([1] + arr + [2])`; literal-spread statically flattened); object spread (`{ ...a, ...b }` → `(a + b)`; mixed literal+spread grouped into segments); spread in function-call args rejected (no CEL variadic). Parenthesized-expression handler de-duplicates author parens against emitter-added precedence parens. |
 | 2026-05-13 | ESLint autofix | `celscript/no-object-assign` rule rewrites `Object.assign(...)` calls inside `expr()` zones to object spread (parenthesized to handle arrow-body parse ambiguity). Added to the `recommended` config. |
 | 2026-05-13 | Tier 1 / E (revised) | `arr.concat(other, value)` → `arr + other + [value]` when argument shapes are static; array/tuple args flatten and non-spreadable scalar args append; string concat requires string arguments; `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
-| 2026-05-13 | Tier 1 / D | JS-style casts: `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
+| 2026-05-13 | Tier 1 / D | JS-style casts are type constrained: `String(x)` → `string(x)` for string/number/boolean operands, `Number(x)` → `double(x)` for number operands, `Boolean(x)` → `bool(x)` for boolean operands. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
 | 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |
