@@ -48,7 +48,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `!X` | `!<X>` when `X` is statically boolean or opaque; statically non-boolean operands are rejected | P1 |
 | `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
-| `X ? Y : Z` when `X` is statically boolean or opaque and `Y`/`Z` have compatible CEL result types | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type |
+| `X ? Y : Z` when `X` is statically boolean or opaque and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known incompatible value families before lowering |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
 | Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
@@ -147,11 +147,11 @@ Each `?.` step gets exactly one `cel.bind`. The bind name receives the receiver;
 
 | TS | CEL |
 |---|---|
-| `a ?? d` (LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result types) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
+| `a ?? d` (LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
 
 ### Optional chain seam fusion
 
-When `??` directly wraps an outermost optional chain, the implementation MUST emit the fused single-bind form. The fallback is inlined at each `?.` step's null branch and at a final inline null check. The fallback result type MUST be compatible with the optional chain's non-null result type because the fused form is still a CEL conditional.
+When `??` directly wraps an outermost optional chain, the implementation MUST emit the fused single-bind form. The fallback is inlined at each `?.` step's null branch and at a final inline null check. The fallback result family MUST be compatible with the optional chain's non-null result family because the fused form is still a CEL conditional.
 
 | TS | CEL |
 |---|---|
