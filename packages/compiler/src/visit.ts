@@ -388,6 +388,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (isOutermostOptionalChain(node)) {
       return emitOptionalChain(node, ctx);
     }
+    if (!validateElementAccessIndex(node, ctx)) return EMPTY_FRAGMENT;
     const target = emit(node.expression, ctx);
     const idx = emit(node.argumentExpression, ctx);
     return wrap(
@@ -2897,6 +2898,7 @@ function emitOptionalChain(
         nameNode: cursor.name,
       });
     } else {
+      if (!validateElementAccessIndex(cursor, ctx)) return EMPTY_FRAGMENT;
       steps.unshift({
         kind: "index",
         index: emit(cursor.argumentExpression, ctx),
@@ -2953,6 +2955,7 @@ function emitOptionalChainWithFallback(
         nameNode: cursor.name,
       });
     } else {
+      if (!validateElementAccessIndex(cursor, ctx)) return EMPTY_FRAGMENT;
       steps.unshift({
         kind: "index",
         index: emit(cursor.argumentExpression, ctx),
@@ -3057,6 +3060,70 @@ function applyStep(
   return receiver.cel === ""
     ? compose("[", step.index, "]")
     : compose(receiver, "[", step.index, "]");
+}
+
+// JS accepts `arr[-1]` / `arr[1.5]` as ordinary property lookups that
+// typically evaluate to `undefined`; CEL sequence indexes are real list/string
+// indexes and must be non-negative integers. Only reject when the bad index is
+// static and the receiver is known to be a sequence, preserving map lookups and
+// the untyped fallback.
+function validateElementAccessIndex(
+  node: ts.ElementAccessExpression,
+  ctx: EmitContext
+): boolean {
+  const literalIndex = staticNumericIndexValue(node.argumentExpression);
+  if (literalIndex === null) return true;
+  if (Number.isInteger(literalIndex) && literalIndex >= 0) return true;
+
+  const receiverType = ctx.checker.getTypeAtLocation(node.expression);
+  if (!typeHasSequenceIndexSemantics(ctx.checker, receiverType)) return true;
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Negative and fractional indexes on array-like or string receivers aren't supported. JavaScript treats them as object-property lookups, while CEL sequence indexes must be non-negative integers.",
+      node.argumentExpression
+    )
+  );
+  return false;
+}
+
+function staticNumericIndexValue(expr: ts.Expression): number | null {
+  const unwrapped = unwrapTypeOnlyForStaticNumericIndex(expr);
+  if (ts.isNumericLiteral(unwrapped)) return Number(unwrapped.text.replace(/_/g, ""));
+  if (
+    ts.isPrefixUnaryExpression(unwrapped) &&
+    unwrapped.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(unwrapped.operand)
+  ) {
+    return -Number(unwrapped.operand.text.replace(/_/g, ""));
+  }
+  if (
+    ts.isPrefixUnaryExpression(unwrapped) &&
+    unwrapped.operator === ts.SyntaxKind.PlusToken &&
+    ts.isNumericLiteral(unwrapped.operand)
+  ) {
+    return Number(unwrapped.operand.text.replace(/_/g, ""));
+  }
+  return null;
+}
+
+function unwrapTypeOnlyForStaticNumericIndex(expr: ts.Expression): ts.Expression {
+  let unwrapped = expr;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    unwrapped = unwrapParens(unwrapped);
+    if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+      changed = true;
+    }
+  }
+  return unwrapped;
 }
 
 function freshBindName(ctx: EmitContext): string {
@@ -3201,6 +3268,27 @@ function typeHasStringOrListMethodSemantics(
     typeHasStringMethodSemanticsType(checker, t, new Set()) ||
     typeHasListMethodSemanticsType(checker, t, new Set())
   );
+}
+
+function typeHasSequenceIndexSemantics(checker: ts.TypeChecker, t: ts.Type): boolean {
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    const nonNullish = t.types.filter((part) => !isNullishType(part));
+    return (
+      nonNullish.length > 0 &&
+      nonNullish.every((part) => typeHasSequenceIndexSemantics(checker, part))
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasSequenceIndexSemantics(checker, part));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) return typeHasSequenceIndexSemantics(checker, constraint);
+  return isAssignableToString(t) || isArrayLikeReceiverType(checker, t);
+}
+
+function isNullishType(t: ts.Type): boolean {
+  return (t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;
 }
 
 function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
