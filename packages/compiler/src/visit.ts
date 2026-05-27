@@ -310,7 +310,18 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isNumericLiteral(node)) {
-    return frag(normalizeNumericLiteral(node.text), locOf(node));
+    const normalized = normalizeNumericLiteral(node.text);
+    if (isNonFiniteNumericLiteral(normalized)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "A non-finite numeric literal isn't supported. JavaScript evaluates this literal to `Infinity`, but CEL has no portable infinity or NaN value.",
+          node,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
+    return frag(normalized, locOf(node));
   }
   if (ts.isBigIntLiteral(node)) {
     ctx.diagnostics.push(
@@ -1970,6 +1981,13 @@ function staticNumericLiteralTextValue(text: string): number | null {
   // Unknown/non-finite literals should not drive static string-bound rejection;
   // emit() remains responsible for preserving the normalized literal text.
   return Number.isFinite(value) ? value : null;
+}
+
+function isNonFiniteNumericLiteral(normalizedText: string): boolean {
+  // TS accepts exponent literals like `1e309`, whose runtime value is
+  // `Infinity`. Emitting that token would produce invalid CEL, so reject these
+  // at the literal site while ordinary finite decimal/exponent forms pass.
+  return !Number.isFinite(Number(normalizedText));
 }
 
 function staticStringLiteralValue(node: ts.Expression | undefined): string | null {

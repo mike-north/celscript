@@ -52,7 +52,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Decimal numeric `42`, `3.14` | Supported | passes through |
 | Hex / octal / binary numeric `0xFF` / `0o17` / `0b101` | Supported | normalized to decimal at compile time |
 | Numeric separators `1_000_000` | Supported | underscores stripped |
-| Exponent `1e6`, `0.5e-2` | Supported | TS pre-normalizes to expanded decimal |
+| Exponent `1e6`, `0.5e-2` | Supported when finite | TS pre-normalizes to expanded decimal; non-finite literals such as `1e309` are rejected because CEL has no portable infinity/NaN value |
 | BigInt `1n` | **Inherently rejected** — P4 | CEL `int` is signed 64-bit, no arbitrary-precision; use `int("…")` |
 | String literal (single or double quoted) | Supported | re-emitted with double quotes |
 | Template literal without interpolation | Supported | emitted as a plain string literal |

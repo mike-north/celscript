@@ -136,6 +136,22 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
     expect(celOf("1.5")).toBe("1.5");
     expect(celOf("0.5e-2")).toBe("0.005");
   });
+  it("rejects non-finite numeric literals", () => {
+    for (const r of [
+      compileExpr("1e309"),
+      compileExpr("-1e309"),
+      compileExpr("1e999 + 1"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("non-finite numeric literal"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("composes with arithmetic", () => {
     expect(celOf("0xFF + ctx.offset")).toBe("255 + offset");
   });
