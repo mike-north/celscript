@@ -1500,7 +1500,7 @@ function staticNumericLiteralValue(node: ts.Expression | undefined): number | nu
   }
 
   if (ts.isNumericLiteral(unwrapped)) {
-    return Number(unwrapped.text);
+    return staticNumericLiteralTextValue(unwrapped.text);
   }
   if (
     ts.isPrefixUnaryExpression(unwrapped) &&
@@ -1508,10 +1508,18 @@ function staticNumericLiteralValue(node: ts.Expression | undefined): number | nu
       unwrapped.operator === ts.SyntaxKind.PlusToken) &&
     ts.isNumericLiteral(unwrapped.operand)
   ) {
-    const value = Number(unwrapped.operand.text);
+    const value = staticNumericLiteralTextValue(unwrapped.operand.text);
+    if (value === null) return null;
     return unwrapped.operator === ts.SyntaxKind.MinusToken ? -value : value;
   }
   return null;
+}
+
+function staticNumericLiteralTextValue(text: string): number | null {
+  const value = Number(normalizeNumericLiteral(text));
+  // Unknown/non-finite literals should not drive static string-bound rejection;
+  // emit() remains responsible for preserving the normalized literal text.
+  return Number.isFinite(value) ? value : null;
 }
 
 /**

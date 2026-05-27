@@ -498,6 +498,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     expect(celOf("ctx.s.slice(1_000, 1_001)")).toBe(
       "s.substring(1000, 1001)"
     );
+    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16, 32)");
     // Variable args pass through unchanged in shape
     expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
   });
@@ -508,7 +509,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     );
     expect(r.zones[0]?.cel).toBeNull();
   });
-  it("rejects `.slice(-n)` with a redirect to `substring(size(s) - n)`", () => {
+  it("rejects .slice() forms whose JS defaults, coercions, or negative-index semantics do not survive in CEL", () => {
     for (const expr of [
       "ctx.s.slice()",
       "ctx.s.slice(-1)",
