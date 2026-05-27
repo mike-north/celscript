@@ -23,7 +23,7 @@ Symbols:
 | `&&`, `\|\|`, `!` | identical | operands must be statically boolean or opaque; JS truthiness on strings, numbers, nullish values, or objects is rejected |
 | `+`, `-`, `*`, `/`, `%` | identical where operand families match | works on numbers; `+` also concatenates statically string-like pairs and lists/maps. String/brand coercion forms are rejected. |
 | `<`, `<=`, `>`, `>=` | identical where operand families match | mixed string/number/boolean/brand coercion forms are rejected |
-| `?:` ternary | identical | condition must be statically boolean or opaque |
+| `?:` ternary | identical | condition must be statically boolean or opaque; branches must have a compatible CEL result type |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
 | unary `+`, `-` | unary `+x` emits `x`; unary `-` emits identically | unary `+` requires a statically numeric operand because CEL has no unary `+` operator. Unary `-` rejects statically non-numeric operands because JS numeric coercion has no CEL equivalent. `++`/`--` rejected (mutation) |
 | 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension; static operands must already be signed 32-bit integers |
@@ -154,7 +154,7 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 | 🆕 `a?.[i]` | `cel.bind(__t1, a, __t1 == null ? null : __t1[i])` | optional element access |
 | 🆕 `a?.b.c` | `cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)` | chain after `?.` continues normally (matches JS — only one null guard per `?.`) |
 | 🆕 `a?.b?.c` | `cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` | nested binds, one per `?.` |
-| 🆕 `a ?? d` | `cel.bind(__t1, a, __t1 == null ? d : __t1)` | nullish coalescing — `d` when `a` is null/missing, else `a` |
+| 🆕 `a ?? d` | `cel.bind(__t1, a, __t1 == null ? d : __t1)` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback type must match the non-null `a` result type |
 
 Requires the **bindings** extension on the host (same one used by `const`). Each `?.` introduces one `cel.bind` so the receiver is evaluated exactly once even when it appears in both the null check and the success branch.
 
