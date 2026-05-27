@@ -431,7 +431,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `String(x)` cast | `string(x)` | T1/D | cast |
+| `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | `.trim` | T1 baseline | no arguments |
@@ -448,7 +448,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Number(x)` cast | `double(x)` | T1/D | cast |
+| `Number(x)` cast | `double(x)` | T1/D | statically number operands only; explicit `double(x)` remains available |
 | `int(x)`, `double(x)`, `uint(x)` (explicit CEL casts) | identical | T1/D | whitelisted builtins |
 | `Number.parseInt`, `Number.parseFloat` | ❌ | — | not in core |
 | `Number.isNaN`, `isFinite`, etc. | ❌ | — | CEL has no `NaN` |
@@ -457,7 +457,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Boolean(x)` cast | `bool(x)` | T1/D | cast |
+| `Boolean(x)` cast | `bool(x)` | T1/D | statically boolean operands only; JS truthiness coercion rejected |
 
 ### `Array` prototype (ECMA § 23.1)
 

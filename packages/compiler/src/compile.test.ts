@@ -1567,14 +1567,45 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
 });
 
 describe("compile — type casts (Tier 1 batch D)", () => {
-  it("compiles JS-style String(x) to CEL string(x)", () => {
-    expect(celOf("String(ctx.n)")).toBe("string(n)");
+  it("compiles JS-style String(x) for statically string, number, and boolean operands", () => {
+    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.s)")).toBe(
+      "string(s)"
+    );
+    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.n)")).toBe(
+      "string(n)"
+    );
+    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.flag)")).toBe(
+      "string(flag)"
+    );
   });
-  it("compiles JS-style Number(x) to CEL double(x)", () => {
-    expect(celOf("Number(ctx.s)")).toBe("double(s)");
+  it("compiles JS-style Number(x) only for statically number operands", () => {
+    expect(celOfTyped("{ n: number }", "Number(ctx.n)")).toBe("double(n)");
   });
-  it("compiles JS-style Boolean(x) to CEL bool(x)", () => {
-    expect(celOf("Boolean(ctx.x)")).toBe("bool(x)");
+  it("compiles JS-style Boolean(x) only for statically boolean operands", () => {
+    expect(celOfTyped("{ flag: boolean }", "Boolean(ctx.flag)")).toBe("bool(flag)");
+  });
+  it("rejects JS-style casts that rely on JavaScript-only coercion semantics", () => {
+    for (const expr of [
+      "String(ctx.items)",
+      "String(ctx.record)",
+      "String(ctx.value)",
+      "Number(ctx.s)",
+      "Number(ctx.flag)",
+      "Number(ctx.value)",
+      "Boolean(ctx.s)",
+      "Boolean(ctx.n)",
+      "Boolean(ctx.items)",
+      "Boolean(ctx.value)",
+    ]) {
+      const r = compileTyped(
+        "{ s: string; n: number; flag: boolean; items: string[]; record: Record<string, string>; value: any }",
+        expr,
+      );
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("accepts explicit CEL casts int(x) / double(x) / uint(x)", () => {
     expect(celOf("int(ctx.s)")).toBe("int(s)");
@@ -1582,7 +1613,9 @@ describe("compile — type casts (Tier 1 batch D)", () => {
     expect(celOf("uint(ctx.n)")).toBe("uint(n)");
   });
   it("composes a cast with a method call", () => {
-    expect(celOf("String(ctx.n).startsWith(\"v\")")).toBe('string(n).startsWith("v")');
+    expect(celOfTyped("{ n: number }", 'String(ctx.n).startsWith("v")')).toBe(
+      'string(n).startsWith("v")'
+    );
   });
   it("rejects a zero-argument cast", () => {
     const r = compileExpr("String()");

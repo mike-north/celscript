@@ -128,9 +128,9 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 | `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext |
 | `Math.max(…)` | `math.greatest(…)` | |
 | `Math.abs(X)`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | |
-| `String(X)` | `string(<X>)` | JS-style cast |
-| `Number(X)` | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
-| `Boolean(X)` | `bool(<X>)` | |
+| `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |
+| `Number(X)` where `X` is statically number | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
+| `Boolean(X)` where `X` is statically boolean | `bool(<X>)` | rejects JS truthiness coercion |
 | `int(X)`, `double(X)`, `uint(X)` (whitelisted) | identical | explicit CEL casts |
 
 ## 20.5 Pattern lifts
