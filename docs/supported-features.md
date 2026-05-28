@@ -53,7 +53,7 @@ Symbols:
 | TS | CEL output | Notes |
 |---|---|---|
 | `obj.field` | `obj.field` | dot access |
-| `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access |
+| `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access; statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
 | `x.length` (string or array) | `size(x)` | same value for both target kinds |
 
@@ -350,8 +350,8 @@ cel.bind(user, user,
 | `const { a, b } = obj` | `cel.bind(a, obj.a, cel.bind(b, obj.b, …))` |
 | `const { a: foo } = obj` | `cel.bind(foo, obj.a, …)` |
 | `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` when `a` cannot be `null`; nullable sources are rejected, and `D` must share the source property's CEL value family |
-| `const [a, b] = arr` | `cel.bind(a, arr[0], cel.bind(b, arr[1], …))` |
-| `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped) |
+| `const [a, b] = arr` | `cel.bind(a, arr[0], cel.bind(b, arr[1], …))`; named slots in statically known tuples must be in-range required elements |
+| `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped); named tuple slots still must be in-range required elements |
 | `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` when elements cannot be `null`; nullable elements are rejected, and `D` must share the element's CEL value family |
 | `(({ a, b }) => …)(obj)` | Same expansion, with the argument as receiver |
 
@@ -617,6 +617,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-28 | Nullable destructuring defaults | Defaulted object and array destructuring now rejects nullable source properties/elements. JavaScript defaults fire only for `undefined`, but the portable CEL guard uses `null` for missing values and would otherwise replace explicit `null` with the default. |
 | 2026-05-28 | Ordered `Object.keys` outputs | `Object.keys(m).filter(...)` and `.map(...)` now reject because they produce ordered JavaScript arrays, while CEL map-key iteration order is not stable. Order-insensitive idioms remain supported: `.length`, `.some(...)`, `.every(...)`, and `.includes(...)`. |

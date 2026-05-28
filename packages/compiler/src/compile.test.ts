@@ -184,6 +184,28 @@ describe("compile — context access", () => {
     expect(diagnostic?.message).not.toContain("ctx.user");
     expect(r.zones[0]?.cel).toBeNull();
   });
+  it("rejects statically out-of-range tuple indexes", () => {
+    for (const r of [
+      compileTyped("{ items: [] }", "ctx.items[0]"),
+      compileTyped("{ items: [string] }", "ctx.items[1]"),
+      compileTyped("{ items: readonly [string] }", "ctx.items[1 as const]"),
+      compileTyped("{ items?: [] }", "ctx.items?.[0]"),
+      compileTyped("{ items: [string?] }", "ctx.items[0]"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("tuple") &&
+            d.message.includes("out of range")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("allows statically in-range tuple indexes", () => {
+    expect(celOfTyped("{ items: [string] }", "ctx.items[0]")).toBe("items[0]");
+  });
   it("rejects negative or fractional indexes on typed sequence receivers", () => {
     for (const r of [
       compileTyped("{ items: string[] }", "ctx.items[-1]"),
@@ -3104,6 +3126,74 @@ describe("compile — destructuring bindings (#8)", () => {
       expect(
         celOfBlock(`  const [a, b] = ctx.arr;\n  return a && b;`)
       ).toBe("cel.bind(a, arr[0], cel.bind(b, arr[1], a && b))");
+    });
+
+    it("rejects non-defaulted destructuring slots beyond a tuple's length", () => {
+      const r = compile(
+        `import { expr } from "@mike-north/celscript-core";
+type Ctx = { arr: [string] };
+export default expr<Ctx>((ctx) => {
+  const [first, second] = ctx.arr;
+  return first + second;
+});`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("tuple") &&
+            d.message.includes("out of range")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects non-defaulted destructuring slots for optional tuple elements", () => {
+      const r = compile(
+        `import { expr } from "@mike-north/celscript-core";
+type Ctx = { arr: [string?] };
+export default expr<Ctx>((ctx) => {
+  const [first] = ctx.arr;
+  return first;
+});`
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("tuple") &&
+            d.message.includes("out of range")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("allows defaulted destructuring slots beyond a tuple's length", () => {
+      const r = compile(
+        `import { expr } from "@mike-north/celscript-core";
+type Ctx = { arr: [] };
+export default expr<Ctx>((ctx) => {
+  const [first = "fallback"] = ctx.arr;
+  return first;
+});`
+      );
+      expect(r.zones[0]?.cel).toBe(
+        'cel.bind(first, size(arr) > 0 && arr[0] != null ? arr[0] : "fallback", first)'
+      );
+    });
+
+    it("allows defaulted destructuring slots for optional tuple elements", () => {
+      const r = compile(
+        `import { expr } from "@mike-north/celscript-core";
+type Ctx = { arr: [string?] };
+export default expr<Ctx>((ctx) => {
+  const [first = "fallback"] = ctx.arr;
+  return first;
+});`
+      );
+      expect(r.zones[0]?.cel).toBe(
+        'cel.bind(first, size(arr) > 0 && arr[0] != null ? arr[0] : "fallback", first)'
+      );
     });
 
     it("skips holes (omitted slots)", () => {
