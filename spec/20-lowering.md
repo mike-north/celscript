@@ -116,10 +116,10 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 | `S.split(P)`, `S.split(P, 0)` | identical | separator `P` must be a statically known non-empty string literal because JS `""` splitting uses UTF-16 code units while CEL runtimes split by UTF-8/rune boundaries; explicit limits are rejected except literal `0` because positive JS limits truncate while CEL keeps the unsplit remainder |
 | `S.replace(A, B)` | `<S>.replace(<A>, <B>, 1)` | requires a statically string-typed or opaque search value and a statically known replacement string literal without `$` replacement tokens; CEL's two-argument `replace` replaces every occurrence, so celscript emits an explicit limit of `1` to preserve JavaScript string-pattern first-match semantics |
 | `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | method form requires exactly one statically string-typed or opaque argument; function form `startsWith(S, P)` / etc. requires exactly two statically string-typed or opaque arguments (P3) |
-| `S.substring(start, end?)` | identical | requires one or two integer arguments; statically negative, fractional, or reversed bounds rejected because JS coerces/clamps/swaps them and CEL does not |
-| `S.charAt(I)` | identical | requires exactly one statically non-negative integer index; JS's default/extra-arg/fractional/negative-index fallback is rejected |
-| `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | requires an explicit search string and, when present, a statically non-negative integer offset; JS's missing-search/extra-arg/fractional/negative-offset behavior is rejected |
-| `S.slice(start, end?)` | `<S>.substring(<start>, <end>?)` | requires one or two integer arguments; statically negative, fractional, or reversed indices rejected |
+| `S.substring(start, end?)` | identical | requires one or two statically numeric or opaque integer arguments; statically non-numeric, negative, fractional, or reversed bounds rejected because JS coerces/clamps/swaps them and CEL does not |
+| `S.charAt(I)` | identical | requires exactly one statically numeric or opaque non-negative integer index; JS's default/extra-arg/non-numeric/fractional/negative-index fallback is rejected |
+| `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | requires an explicit statically string-typed or opaque search string and, when present, a statically numeric or opaque non-negative integer offset; JS's missing-search/non-string-search/extra-arg/non-numeric/fractional/negative-offset behavior is rejected |
+| `S.slice(start, end?)` | `<S>.substring(<start>, <end>?)` | requires one or two statically numeric or opaque integer arguments; statically non-numeric, negative, fractional, or reversed indices rejected |
 
 ### Math, casts
 
