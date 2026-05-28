@@ -19,7 +19,7 @@ Symbols:
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion) |
+| `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion). 🆕 strict equality between object/array/tuple/map operands is also rejected because JavaScript `===` compares reference identity while CEL `==` is structural; compare specific primitive fields instead (`a.id === b.id`). Branded `Timestamp` / `Duration` / `Bytes` comparisons remain supported because the runtime representation is a string. |
 | `&&`, `\|\|`, `!` | identical | operands must be statically boolean; JS truthiness and operand-returning logical semantics are rejected |
 | `+`, `-`, `*`, `/`, `%` | identical where operand families match | works on numbers; `+` also concatenates statically string-like pairs and lists/maps. String/brand coercion forms are rejected. |
 | `<`, `<=`, `>`, `>=` | identical where operand families match | mixed string/number/boolean/brand coercion forms are rejected |

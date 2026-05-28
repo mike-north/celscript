@@ -359,6 +359,7 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 |---|---|---|
 | `let`, `var` | `DISALLOWED_SYNTAX` | `const` |
 | `==`, `!=` | `LOOSE_EQUALITY` (`CEL002`) | `===`, `!==` |
+| `===`, `!==` where both operands have a statically possible object, array, tuple, or map branch | `DISALLOWED_SYNTAX` | Compare specific primitive fields (e.g. `a.id === b.id`); CEL `==` is structural while JavaScript `===` is reference identity, so whole-value comparisons diverge for any pair of distinct references. Branded `Timestamp` / `Duration` / `Bytes` comparisons are unaffected because the runtime representation is a string. |
 | `x!` (non-null assertion) | `DISALLOWED_SYNTAX` | `a?.b ?? fallback` or an explicit receiver ternary using supported strict comparisons |
 | `'k' in [array literal]` | `IN_OVER_ARRAY` (`CEL009`) | `arr.includes(k)` |
 | Negative or fractional numeric indexes on typed arrays, tuples, or strings, e.g. `arr[-1]`, `arr[1.5]` | `DISALLOWED_SYNTAX` | Use a non-negative integer index, or normalize before entering the CEL zone |
