@@ -1644,6 +1644,20 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
       ),
     ).toBe("a + b + [value] + [count]");
   });
+  it("compiles readonly array concat receivers and arguments as list concatenation", () => {
+    expect(
+      celOfTyped(
+        "{ a: readonly string[]; b: readonly string[]; value: string }",
+        "ctx.a.concat(ctx.b, ctx.value)",
+      ),
+    ).toBe("a + b + [value]");
+    expect(
+      celOfTyped(
+        "{ a: readonly number[]; pair: readonly [number, number] }",
+        "ctx.a.concat(ctx.pair)",
+      ),
+    ).toBe("a + pair");
+  });
   it("compiles arr.concat with array-literal args", () => {
     expect(celOfTyped("{ a: number[] }", "ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
   });
@@ -1664,6 +1678,24 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
       );
       expect(r.zones[0]?.cel).toBeNull();
     }
+  });
+  it("describes both opaque and non-list concat receiver failures accurately", () => {
+    const opaque = compileTyped("{ a: any }", "ctx.a.concat('x')");
+    expect(
+      opaque.diagnostics.some((d) =>
+        d.message.includes("any` and `unknown` receivers are rejected")
+      )
+    ).toBe(true);
+
+    const typedObject = compileTyped(
+      "{ a: { concat(value: string): string }; value: string }",
+      "ctx.a.concat(ctx.value)",
+    );
+    expect(
+      typedObject.diagnostics.some((d) =>
+        d.message.includes("statically string or list receiver")
+      )
+    ).toBe(true);
   });
   it("rejects concat arguments typed as ConcatArray because runtime flattening is ambiguous", () => {
     const r = compileTyped(

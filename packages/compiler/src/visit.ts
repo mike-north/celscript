@@ -1211,7 +1211,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "`.concat()` requires a statically string or array receiver in celscript. Untyped receivers can be strings or arrays at runtime, and CEL needs a different lowering for each.",
+            "`.concat()` requires a statically string or list receiver in celscript. `any` and `unknown` receivers are rejected because CEL needs different lowerings for string concatenation and list concatenation.",
             node.expression.name,
           ),
         );
@@ -5294,7 +5294,7 @@ function typeHasKnownConcatArraySemanticsType(
     return typeHasKnownConcatArraySemanticsType(checker, constraint, seen);
   }
   if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
-  return checker.isArrayType(t) || checker.isTupleType(t);
+  return isArrayLikeReceiverType(checker, t);
 }
 
 function typeHasKnownConcatScalarSemanticsType(
