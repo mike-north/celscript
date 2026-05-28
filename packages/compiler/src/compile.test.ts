@@ -749,6 +749,17 @@ describe("compile — array .includes()", () => {
   it("still accepts untyped .includes(value) — no static information", () => {
     expect(celOf("ctx.items.includes(ctx.needle)")).toBe("needle in items");
   });
+  it("still accepts untyped .includes(value) even when the value is an inline object/array literal", () => {
+    // The object-identity rejection requires *known* list semantics on the
+    // receiver. When the receiver is opaque (`any` / `unknown`), the
+    // existing untyped fallback continues to lower unchanged — even if the
+    // value literal has an object-identity type — because we cannot prove
+    // the receiver is array-shaped at all.
+    expect(celOf('ctx.items.includes({ id: "x" })')).toBe(
+      '{"id": "x"} in items',
+    );
+    expect(celOf("ctx.items.includes([1, 2])")).toBe("[1, 2] in items");
+  });
 });
 
 describe("compile — array macros", () => {
