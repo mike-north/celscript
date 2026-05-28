@@ -2085,6 +2085,26 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
       'name.contains("foo")'
     );
   });
+  it("rejects string .includes() search values that would rely on JS string coercion", () => {
+    for (const source of [
+      "ctx.name.includes(ctx.count)",
+      "ctx.name.includes(ctx.enabled)",
+      "ctx.name.includes(ctx.missing)",
+      "ctx.name.includes(ctx.item)",
+    ]) {
+      const r = compileTyped(
+        "{ name: string; count: number; enabled: boolean; missing: null; item: { id: string } }",
+        source,
+      );
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic).toBeDefined();
+      expect(diagnostic?.message).toContain("string receiver");
+      expect(diagnostic?.message).toContain("string search argument");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("routes .includes() on an array receiver to CEL `in` (unchanged)", () => {
     expect(celOfTyped("{ tags: string[] }", 'ctx.tags.includes("admin")')).toBe(
       '"admin" in tags'

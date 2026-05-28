@@ -96,7 +96,7 @@ Non-computed object-literal keys named `__proto__` MUST emit `DISALLOWED_SYNTAX`
 | `ARR.every(X => <P>)` | `<ARR>.all(X, <P>)`; `<P>` must be statically boolean or opaque |
 | `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)`; `<P>` must be statically boolean or opaque |
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
-| `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
+| `ARR.includes(V)` where `ARR` is statically `string` and `V` is statically string-typed or opaque | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
 | `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
 | `ARR.concat(LIST, VALUE, …)` where `ARR` and `LIST` are statically arrays/tuples and `VALUE` is statically non-spreadable scalar | `<ARR> + <LIST> + [<VALUE>] + …` |
 | `S.concat(X, Y, …)` where `S`, `X`, and `Y` are statically strings | `<S> + <X> + <Y> + …` |

@@ -443,7 +443,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension; missing search strings, extra arguments, and statically unsafe offsets rejected |
 | `.slice(start, end?)` | `.substring(start, end?)` | T1/C | static negative/reversed bounds and literal-receiver out-of-range/astral-boundary-crossing indices rejected — CEL's `substring` requires valid non-negative character bounds |
 | `.substr` | ❌ | T1/C | deprecated in JS |
-| `.includes(sub)` (substring) | `.contains(sub)` | T2/H | type-aware — string receiver routes to `.contains` |
+| `.includes(sub)` (substring) | `.contains(sub)` | T2/H | type-aware — string receiver routes to `.contains` when `sub` is statically string-typed or opaque |
 | `.repeat`, `.padStart`, `.padEnd`, `.normalize`, `.codePointAt`, etc. | ❌ | — | not in strings ext (P2) |
 
 ### `Number` (ECMA § 21.1)

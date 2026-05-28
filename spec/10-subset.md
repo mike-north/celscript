@@ -97,7 +97,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Receiver | Supported methods |
 |---|---|
-| String (typed) | `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers), `.concat` (with statically string arguments) |
+| String (typed) | `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers when `sub` is statically string-typed or opaque), `.concat` (with statically string arguments) |
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat` (with statically classifiable receiver/arguments), `Array.isArray` (namespaced) |
 | `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` with statically number-typed arguments; `.min`/`.max` require one or more arguments, and the other supported methods require exactly one argument |
 | Type-cast constructors | `String(x)` for statically string/number/boolean operands, `Number(x)` for statically number operands, `Boolean(x)` for statically boolean operands |
@@ -111,6 +111,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.toLowerCase()`, `.toUpperCase()` | `CEL001 DISALLOWED_SYNTAX` — JavaScript applies Unicode case mapping, while CEL only exposes ASCII case conversion (`lowerAscii` / `upperAscii`) |
 | String `.trim()` with arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript ignores extra arguments, while CEL exposes a zero-argument string function |
 | String `.startsWith()`, `.endsWith()`, `.contains()`, `.matches()` method forms without exactly one statically string-typed or opaque argument; function forms without exactly two statically string-typed or opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces or overloads arguments, while CEL requires string arguments |
+| String `.includes(sub)` where `sub` is statically non-string | `CEL001 DISALLOWED_SYNTAX` — JavaScript coerces the search value to string, while CEL `.contains()` requires a string argument |
 | `.concat()` on a receiver that is not statically string or array; string `.concat()` with non-string/opaque arguments; array `.concat()` arguments that are neither statically array/tuple nor statically non-spreadable scalar | `CEL001 DISALLOWED_SYNTAX` — JavaScript string concat coerces, and array concat conditionally flattens arrays but appends scalars; CEL needs a single static lowering |
 | `String(x)`, `Number(x)`, or `Boolean(x)` where `x` is outside the statically safe operand set listed above | `CEL001 DISALLOWED_SYNTAX` — JavaScript constructor casts perform broad coercion, while CEL casts are typed runtime conversions |
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |

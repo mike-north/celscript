@@ -65,7 +65,7 @@ Symbols:
 | `arr.every(x => p)` | `arr.all(x, p)` | universal |
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
-| `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead (CEL splits the JS-overloaded method into two distinct primitives) |
+| `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead, provided `v` is statically string-typed or opaque (CEL splits the JS-overloaded method into two distinct primitives and cannot preserve JS string coercion) |
 | 🆕 `arr.concat(other, value)` | `arr + other + [value]` | array receiver and each argument must be statically classifiable; array/tuple args flatten, non-spreadable scalar args append |
 | 🆕 `s.concat(t, "!")` | `s + t + "!"` | string receiver and arguments must be statically strings; JS coercion is rejected |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
@@ -626,6 +626,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 |---|---|---|
 | 2026-05-28 | Math round tie-mode lowering | `Math.round(x)` now lowers through `cel.bind`, `double`, and `math.floor` instead of CEL `math.round(x)`, preserving JavaScript negative-half ties and signed zero. |
 | 2026-05-28 | Math min/max negative-zero guard | Static unary `Math.min(-0)` / `Math.max(-0)` now emit `-0.0`; multi-argument `Math.min` / `Math.max` with static `-0` rejects because CEL macros cannot preserve JavaScript's signed-zero tie-breaking. |
+| 2026-05-28 | String includes search coercion | String `.includes(v)` now rejects statically non-string search values instead of lowering JavaScript's `ToString` coercion to CEL `.contains(v)`, which requires a string argument. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
 | 2026-05-28 | Object.keys receiver validation | `Object.keys(m).{length,some,every,includes}` now requires `m` to be statically map/object-shaped or opaque. Typed array/tuple/string receivers reject because JavaScript enumerates string property names, while the CEL lifts operate on list values, string contents, or map keys directly. |
