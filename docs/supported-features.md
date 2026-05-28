@@ -348,10 +348,10 @@ cel.bind(user, user,
 |---|---|
 | `const { a, b } = obj` | `cel.bind(a, obj.a, cel.bind(b, obj.b, …))` |
 | `const { a: foo } = obj` | `cel.bind(foo, obj.a, …)` |
-| `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` when `a` cannot be `null`; nullable sources are rejected |
+| `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` when `a` cannot be `null`; nullable sources are rejected, and `D` must share the source property's CEL value family |
 | `const [a, b] = arr` | `cel.bind(a, arr[0], cel.bind(b, arr[1], …))` |
 | `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped) |
-| `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` when elements cannot be `null`; nullable elements are rejected |
+| `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` when elements cannot be `null`; nullable elements are rejected, and `D` must share the element's CEL value family |
 | `(({ a, b }) => …)(obj)` | Same expansion, with the argument as receiver |
 
 When destructuring directly from the bound context parameter, only identifier-safe object fields are supported: `const { user } = ctx` lowers to a bare `user` field bind. Array destructuring from `ctx`, and non-identifier keys such as `const { "weird-key": v } = ctx`, are rejected because the context root itself has no CEL value.

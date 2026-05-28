@@ -2565,6 +2565,7 @@ function expandObjectBindingElement(
     // duplicated in source form. CEL is side-effect-free so this is a
     // code-size cost only, matching how the optional-chain seam fusion
     // duplicates the chain's final access (`spec/20-lowering.md § 20.5`).
+    if (!validateDestructuringDefault(element.initializer, ctx)) return null;
     const defaultCel = emit(element.initializer, ctx);
     return {
       name: bindName,
@@ -2610,6 +2611,7 @@ function expandArrayBindingElement(
     // The receiver might be shorter than `index`, so we guard with
     // `size()` before reaching for the slot. CEL's `&&` short-circuits,
     // so the bracket-access never fires when the size check fails.
+    if (!validateDestructuringDefault(element.initializer, ctx)) return null;
     const defaultCel = emit(element.initializer, ctx);
     return {
       name: bindName,
@@ -3727,6 +3729,31 @@ function validateSwitchReturnBranches(
   return false;
 }
 
+function validateDestructuringDefault(
+  initializer: ts.Expression,
+  ctx: EmitContext,
+): boolean {
+  // TS contextual-types a binding default from the property/element being
+  // read. That gives us the source side of the generated CEL conditional
+  // even though the source access itself is a synthetic Fragment.
+  const sourceType = ctx.checker.getContextualType(initializer);
+  if (!sourceType) return true;
+
+  const defaultType = ctx.checker.getTypeAtLocation(initializer);
+  if (typesHaveCompatibleCelFamilies(ctx.checker, sourceType, defaultType)) {
+    return true;
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Destructuring default initializers lower to a CEL conditional, so the source value and default must share the same CEL value family. TypeScript allows \`${ctx.checker.typeToString(sourceType)} | ${ctx.checker.typeToString(defaultType)}\`, but CEL conditionals type-check as one result type.`,
+      initializer,
+    ),
+  );
+  return false;
+}
+
 function conditionalBranchesHaveCompatibleCelType(
   checker: ts.TypeChecker,
   whenTrue: ts.Expression,
@@ -3734,20 +3761,7 @@ function conditionalBranchesHaveCompatibleCelType(
 ): boolean {
   const trueType = checker.getTypeAtLocation(whenTrue);
   const falseType = checker.getTypeAtLocation(whenFalse);
-  if (isOpaqueType(trueType) || isOpaqueType(falseType)) return true;
-
-  const trueFamilies = celResultFamilies(checker, trueType, new Set());
-  const falseFamilies = celResultFamilies(checker, falseType, new Set());
-  if (trueFamilies === null || falseFamilies === null) return true;
-
-  // CEL's conditional operator is typed as `bool ? A : A -> A`. We compare
-  // value families rather than raw TS literal types so `1 ? 2 : 3` style
-  // numeric branches are accepted while `number : string` is rejected before
-  // the emitted CEL reaches the host type checker.
-  const trueNonNull = withoutNullFamily(trueFamilies);
-  const falseNonNull = withoutNullFamily(falseFamilies);
-  if (trueNonNull.size === 0 || falseNonNull.size === 0) return true;
-  return setsEqual(trueNonNull, falseNonNull);
+  return typesHaveCompatibleCelFamilies(checker, trueType, falseType);
 }
 
 function nullishBranchesHaveCompatibleCelType(
@@ -3757,16 +3771,24 @@ function nullishBranchesHaveCompatibleCelType(
 ): boolean {
   const leftType = checker.getTypeAtLocation(left);
   const fallbackType = checker.getTypeAtLocation(fallback);
-  if (isOpaqueType(leftType) || isOpaqueType(fallbackType)) return true;
+  return typesHaveCompatibleCelFamilies(checker, leftType, fallbackType);
+}
+
+function typesHaveCompatibleCelFamilies(
+  checker: ts.TypeChecker,
+  leftType: ts.Type,
+  rightType: ts.Type,
+): boolean {
+  if (isOpaqueType(leftType) || isOpaqueType(rightType)) return true;
 
   const leftFamilies = celResultFamilies(checker, leftType, new Set());
-  const fallbackFamilies = celResultFamilies(checker, fallbackType, new Set());
-  if (leftFamilies === null || fallbackFamilies === null) return true;
+  const rightFamilies = celResultFamilies(checker, rightType, new Set());
+  if (leftFamilies === null || rightFamilies === null) return true;
 
   const leftNonNull = withoutNullFamily(leftFamilies);
-  const fallbackNonNull = withoutNullFamily(fallbackFamilies);
-  if (leftNonNull.size === 0 || fallbackNonNull.size === 0) return true;
-  return setsEqual(leftNonNull, fallbackNonNull);
+  const rightNonNull = withoutNullFamily(rightFamilies);
+  if (leftNonNull.size === 0 || rightNonNull.size === 0) return true;
+  return setsEqual(leftNonNull, rightNonNull);
 }
 
 function commonKnownCelResultFamilies(

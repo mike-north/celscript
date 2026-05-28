@@ -218,10 +218,10 @@ Supported sub-shapes:
 |---|---|
 | `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). When `OBJ` is the bound context parameter, each source key MUST be a valid CEL identifier so it can lower to a bare field name. |
 | `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
-| `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. |
+| `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the source property's CEL value family because the default lowers to a CEL conditional. |
 | `const [a, b] = ARR;` | Positional array pattern. |
 | `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). |
-| `const [a = D] = ARR;` | Default value with `size()`-guarded access — supported only when the element type does not include `null`; nullable elements emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. |
+| `const [a = D] = ARR;` | Default value with `size()`-guarded access — supported only when the element type does not include `null`; nullable elements emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the element's CEL value family because the default lowers to a CEL conditional. |
 | `(({a, b}) => …)(OBJ)` | IIFE parameter destructuring — same expansion rules. |
 
 Rejected sub-shapes (each emits a targeted diagnostic):
