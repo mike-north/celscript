@@ -1714,6 +1714,19 @@ describe("compile — template interpolation type guard (Tier 2 batch L)", () =>
   it("accepts interpolating a primitive (number)", () => {
     expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
   });
+  it("rejects interpolating values that may be undefined", () => {
+    for (const r of [
+      compileTyped("{ value: undefined }", "`value=${ctx.value}`"),
+      compileTyped("{ value: void }", "`value=${ctx.value}`"),
+      compileTyped("{ value: string | undefined }", "`value=${ctx.value}`"),
+      compileTyped("{ value?: string }", "`value=${ctx.value}`"),
+    ]) {
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects when one branch of a union is an object type", () => {
     // string|string[] — interpolating the array branch would runtime-error
     // in CEL, so the whole template span is rejected.

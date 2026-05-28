@@ -82,7 +82,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | No-substitution `` `plain` `` | ✅ | T1 baseline | emitted as plain string literal |
 | With interpolation `` `${x}` `` | ✅ | T1 baseline | lowered to `"" + string(x)` concat; Tier 2/K drops `string()` for typed-string operands |
 | Tagged `` tag`…` `` | ❌ | — | runtime tag function with no CEL analogue (P4) |
-| List/map operand interpolation | ❌ | T2/L | `CEL005 TEMPLATE_INTERPOLATION` — `string(list)` errors in CEL |
+| Undefined/list/map operand interpolation | ❌ | T2/L | `CEL005 TEMPLATE_INTERPOLATION` — CEL has no `undefined` value and `string(list)` errors |
 
 ### 12.9.5 Regular-expression literals
 
@@ -559,7 +559,7 @@ All celscript-specific compile errors carry one of these codes. The catalog also
 | `CEL002 LOOSE_EQUALITY` | `==` / `!=` |
 | `CEL003 NON_WHITELISTED_CALL` | Unknown function / namespaced call |
 | `CEL004 UNSUPPORTED_ARRAY_METHOD` | Method call with no CEL equivalent (`.find`, `.reduce`, …) |
-| `CEL005 TEMPLATE_INTERPOLATION` | Interpolating a list/map operand into a template literal (T2/L) |
+| `CEL005 TEMPLATE_INTERPOLATION` | Interpolating an undefined/list/map operand into a template literal (T2/L) |
 | `CEL006 REGEX_LITERAL` | Regex literal |
 | `CEL007 UNBOUND_IDENTIFIER` | Reference to a name not in scope |
 | `CEL008 INVALID_ZONE_SHAPE` | Missing `export default expr(…)`, or a block body that doesn't end with `return` |

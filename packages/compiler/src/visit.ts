@@ -1996,10 +1996,10 @@ function interleaveJoin(parts: readonly Fragment[], sep: string): Fragment {
  *
  * Interpolations are wrapped in `string(...)` because CEL's `+` is strictly
  * typed (`"x" + 1` is a type error). For primitive operands — string, int,
- * double, bool — CEL's `string()` and JS's `String()` produce the same
- * character sequence, so the principle holds. For list/map operands CEL
- * will error at runtime; that's a reasonable signal since interpolating a
- * complex value into a string is almost never intentional in policy code.
+ * double, bool, null — CEL's `string()` and JS's `String()` produce the same
+ * character sequence, so the principle holds. For values outside CEL's value
+ * model (undefined/void) or aggregate operands (list/map), we reject before
+ * emitting a `string(...)` cast that cannot preserve JavaScript output.
  *
  * Tier 2: when the TypeChecker proves the operand is already typed string,
  * the `string(...)` wrap is dropped — `+` on two strings is unambiguous in
@@ -2018,7 +2018,7 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
           DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION,
           `Cannot interpolate \`${ctx.checker.typeToString(
             operandType
-          )}\` into a template literal — CEL's \`string()\` cast accepts primitives only, not lists or maps. Convert the operand to a string explicitly (e.g. join the list) or restructure the expression.`,
+          )}\` into a template literal — CEL's \`string()\` cast accepts defined primitives only, not undefined values, lists, or maps. Convert the operand to a string explicitly (e.g. join the list) or restructure the expression.`,
           span.expression
         )
       );
@@ -4709,9 +4709,10 @@ function declarationsAreFromCelscriptCore(
 
 /**
  * True iff every possible value of `t` is a primitive that CEL's `string()`
- * cast can render — i.e. anything other than a list or map. Used to reject
- * template interpolations whose operand is an aggregate (where the runtime
- * `string(list)` / `string(map)` would error in CEL).
+ * cast can render — i.e. a defined primitive, not a list/map and not
+ * TypeScript's `undefined`/`void`, which CEL has no value for. Used to reject
+ * template interpolations whose operand would otherwise fail or diverge when
+ * lowered through `string(...)`.
  *
  * `any`/`unknown`/`never` short-circuit to true so the syntactic emitter
  * (untyped fallback) is unchanged. For unions, every branch must be
@@ -4720,6 +4721,7 @@ function declarationsAreFromCelscriptCore(
 function isInterpolableType(t: ts.Type): boolean {
   const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
   if (t.flags & opaque) return true;
+  if (t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) return false;
   if (t.isUnion()) return t.types.every(isInterpolableType);
   // Object types include arrays, tuples, maps, class instances — anything
   // CEL `string()` won't accept. Primitives are what's left.

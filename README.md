@@ -99,7 +99,7 @@ The compiler consults the TypeScript checker for operand types and disambiguates
 | Disjoint `===` rejection             | `CEL010 STATIC_TYPE_MISMATCH` when operand types share no values (e.g. `ctx.n === "x"` with `n: number`) |
 | `has()` lift                         | `"field" in obj` with a typed receiver → `has(obj.field)`                                                |
 | Template-literal cast pruning        | drops `string(…)` around already-string operands                                                         |
-| Template-literal interpolation guard | `CEL005` when a list/map is interpolated into a template — `string(list)` errors in CEL                  |
+| Template-literal interpolation guard | `CEL005` when `undefined`/`void`, list, or map is interpolated into a template — CEL has no equivalent value or cast |
 | `for-in` array guard                 | rejects `for-in` over typed `string[]` / `[A, B]` — JS gives index strings, CEL `.exists` gives values   |
 
 ### Pattern lifts
@@ -167,7 +167,7 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL002` | `LOOSE_EQUALITY` — `==` / `!=`                                                                                                                      |
 | `CEL003` | `NON_WHITELISTED_CALL` — unknown function or namespaced call                                                                                        |
 | `CEL004` | `UNSUPPORTED_ARRAY_METHOD` — method with no CEL equivalent (`.find`, `.reduce`, …)                                                                  |
-| `CEL005` | `TEMPLATE_INTERPOLATION` — list/map operand in a template literal                                                                                   |
+| `CEL005` | `TEMPLATE_INTERPOLATION` — `undefined`/`void`, list, or map operand in a template literal                                                           |
 | `CEL006` | `REGEX_LITERAL`                                                                                                                                     |
 | `CEL007` | `UNBOUND_IDENTIFIER`                                                                                                                                |
 | `CEL008` | `INVALID_ZONE_SHAPE` — missing `export default expr(…)` or malformed block body                                                                     |
