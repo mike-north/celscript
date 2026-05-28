@@ -186,6 +186,7 @@ A `switch` statement MUST satisfy ALL of the following:
 |---|---|
 | Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary statically boolean or opaque expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
 | Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
+| Return result family | Every returned expression MUST share one known CEL value family after ignoring `null`-only arms; mixed string/number/boolean/list/map/brand result families are rejected because the lift emits a CEL ternary chain with one result type. |
 | Default clause | Required. The chain of ternaries needs a terminal fallback. |
 | Multiple defaults | Forbidden. |
 | Pure fallthrough | **Supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm (`case L1: case L2: return E;`). The lift ORs the per-label equality tests together. See [`20-lowering.md` § Switch lift](./20-lowering.md#switch-lift--literal-discriminator). Fallthrough where the run terminates in `default` (rather than a labelled arm with a body) MUST emit `UNREACHABLE_CASE_FALLTHROUGH` (`CEL015`) — `default` already covers the labels. |

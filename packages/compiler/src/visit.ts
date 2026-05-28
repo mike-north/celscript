@@ -2965,6 +2965,7 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | nul
   }
   const groups: CaseGroup[] = [];
   let defaultCel: Fragment | null = null;
+  const returnBodies: ts.Expression[] = [];
   let pendingLabelClauses: ts.CaseClause[] = [];
 
   for (const clause of clauses) {
@@ -2976,6 +2977,7 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | nul
     const body = extractCaseReturn(clause, ctx);
     if (body === null) return null;
     const bodyCel = emit(body, ctx);
+    returnBodies.push(body);
 
     if (ts.isDefaultClause(clause)) {
       if (pendingLabelClauses.length > 0) {
@@ -3058,6 +3060,9 @@ function tryLiftSwitch(sw: ts.SwitchStatement, ctx: EmitContext): Fragment | nul
         sw
       )
     );
+    return null;
+  }
+  if (!validateSwitchReturnBranches(sw, returnBodies, ctx)) {
     return null;
   }
 
@@ -3527,6 +3532,32 @@ function typeCanBeBrandedType(
   return false;
 }
 
+function validateSwitchReturnBranches(
+  node: ts.SwitchStatement,
+  bodies: readonly ts.Expression[],
+  ctx: EmitContext,
+): boolean {
+  const compatibleFamilies = commonKnownCelResultFamilies(ctx.checker, bodies);
+  if (compatibleFamilies !== false) {
+    return true;
+  }
+  const branchTypes = Array.from(
+    new Set(
+      bodies.map((body) =>
+        ctx.checker.typeToString(ctx.checker.getTypeAtLocation(body)),
+      ),
+    ),
+  );
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Switch return expressions lower to a CEL ternary chain, so every branch must share the same CEL value family. TypeScript allows the branch result types ${branchTypes.map((t) => `\`${t}\``).join(", ")}, but CEL conditionals type-check as one result type.`,
+      node,
+    ),
+  );
+  return false;
+}
+
 function conditionalBranchesHaveCompatibleCelType(
   checker: ts.TypeChecker,
   whenTrue: ts.Expression,
@@ -3567,6 +3598,29 @@ function nullishBranchesHaveCompatibleCelType(
   const fallbackNonNull = withoutNullFamily(fallbackFamilies);
   if (leftNonNull.size === 0 || fallbackNonNull.size === 0) return true;
   return setsEqual(leftNonNull, fallbackNonNull);
+}
+
+function commonKnownCelResultFamilies(
+  checker: ts.TypeChecker,
+  expressions: readonly ts.Expression[],
+): Set<CelResultFamily> | false | null {
+  let expected: Set<CelResultFamily> | null = null;
+  for (const expression of expressions) {
+    const type = checker.getTypeAtLocation(expression);
+    if (isOpaqueType(type)) return null;
+
+    const families = celResultFamilies(checker, type, new Set());
+    if (families === null) return null;
+
+    const nonNull = withoutNullFamily(families);
+    if (nonNull.size === 0) continue;
+    if (expected === null) {
+      expected = nonNull;
+      continue;
+    }
+    if (!setsEqual(expected, nonNull)) return false;
+  }
+  return expected;
 }
 
 type CelResultFamily =

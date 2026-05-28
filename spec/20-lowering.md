@@ -263,6 +263,8 @@ When leading `const` declarations precede the loop, they wrap the lifted express
 
 Case labels MUST be literals per [`10-subset.md` § Switch lift](./10-subset.md#switch-lift). A `case -N:` (unary-minus on a numeric literal) is supported and emits `-<N>`.
 
+Because the lift emits nested CEL conditionals, every returned expression in the switch MUST share one compatible CEL result family after ignoring `null`-only arms. A TypeScript switch whose arms return incompatible families, such as `number` in one branch and `string` in another, MUST be rejected before lowering.
+
 #### Fallthrough groups
 
 A contiguous run of empty `case` clauses preceding a non-empty arm collapses onto that arm. The lift ORs the per-label equality tests together, wrapping the disjunction in parens for explicit grouping.
@@ -283,6 +285,8 @@ A fallthrough chain that terminates in `default` (rather than a labelled arm wit
 | `switch (true) { case <C1>: return <E1>; case <C2>: return <E2>; default: return <ED>; }` | `<C1> ? <E1> : <C2> ? <E2> : <ED>`; case predicates must be statically boolean or opaque |
 
 In this mode case labels are arbitrary boolean expressions (predicates) rather than literal values; the lift drops the `discriminator == label` wrap.
+
+The same result-family rule from literal-discriminator switch lowering applies: all returned arm/default expressions MUST share one compatible CEL result family because the output is still a nested CEL conditional.
 
 Fallthrough groups in `switch(true)` mode OR the case predicates directly:
 
