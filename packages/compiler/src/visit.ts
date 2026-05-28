@@ -98,6 +98,8 @@ type BrandedConstructorName = (typeof BRANDED_CONSTRUCTOR_NAMES)[number];
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
 const MAX_JS_SHIFT_COUNT = 31;
+const INT64_MIN_LITERAL_MAGNITUDE = "9223372036854775808";
+const INT64_MIN_LITERAL = `-${INT64_MIN_LITERAL_MAGNITUDE}`;
 
 function isBrandedConstructorName(name: string): name is BrandedConstructorName {
   return (BRANDED_CONSTRUCTOR_NAMES as readonly string[]).includes(name);
@@ -475,8 +477,8 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (node.operator === ts.SyntaxKind.MinusToken) {
       if (ts.isNumericLiteral(node.operand)) {
         const normalized = normalizeNumericLiteral(node.operand.getText());
-        if (normalized === "9223372036854775808") {
-          return wrap(frag("-9223372036854775808", locOf(node)), locOf(node));
+        if (normalized === INT64_MIN_LITERAL_MAGNITUDE) {
+          return wrap(frag(INT64_MIN_LITERAL, locOf(node)), locOf(node));
         }
       }
       if (!typeHasNumericOperatorSemantics(ctx.checker, node.operand)) {
@@ -2124,6 +2126,19 @@ function validateMathCall(
     );
     return false;
   }
+  if (method === "abs") {
+    const firstArg = node.arguments[0];
+    if (firstArg && isStaticSignedInt64Minimum(firstArg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`Math.abs()` on the static signed int64 minimum isn't supported. JavaScript returns a finite Number, but CEL `math.abs()` overflows for that int value.",
+          firstArg,
+        ),
+      );
+      return false;
+    }
+  }
   return true;
 }
 
@@ -2396,6 +2411,21 @@ function isStaticZeroDivisor(node: ts.Expression): boolean {
   // equal to zero here. Dynamic divisors are intentionally left to CEL runtime
   // evaluation because the author can guard them with normal expressions.
   return value !== null && value === 0;
+}
+
+function isStaticSignedInt64Minimum(node: ts.Expression | undefined): boolean {
+  if (!node) return false;
+  const unwrapped = unwrapTransparentExpression(node);
+  // `Math.abs()` must reject the one CEL int value whose absolute value cannot
+  // be represented as another signed int64, even though JS Number can carry it.
+  if (
+    !ts.isPrefixUnaryExpression(unwrapped) ||
+    unwrapped.operator !== ts.SyntaxKind.MinusToken ||
+    !ts.isNumericLiteral(unwrapped.operand)
+  ) {
+    return false;
+  }
+  return normalizeNumericLiteral(unwrapped.operand.getText()) === INT64_MIN_LITERAL_MAGNITUDE;
 }
 
 function rejectStaticStringLiteralOutOfRangeBounds(

@@ -1449,6 +1449,23 @@ describe("compile — Math namespace", () => {
   it("compiles Math.abs(x)", () => {
     expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");
   });
+  it("rejects Math.abs() on the static signed int64 minimum", () => {
+    for (const expr of [
+      "Math.abs(-9223372036854775808)",
+      "Math.abs((-9223372036854775808))",
+      "Math.abs(-9223372036854775808 as number)",
+    ]) {
+      const r = compileTyped("{ x: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("signed int64 minimum"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("casts Math.floor/ceil/trunc operands to double for CEL math overloads", () => {
     expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(double(x))");
     expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(double(x))");

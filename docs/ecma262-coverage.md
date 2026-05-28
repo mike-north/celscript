@@ -421,7 +421,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
 | `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension; require one or more arguments, all statically number-typed; multi-argument calls with static `-0` rejected to avoid signed-zero tie divergence |
-| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor(double(...))`, … | T1 baseline + B | math extension; require exactly one statically number-typed argument; double-only CEL overloads receive `double(...)` casts |
+| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor(double(...))`, … | T1 baseline + B | math extension; require exactly one statically number-typed argument; double-only CEL overloads receive `double(...)` casts; `Math.abs(-9223372036854775808)` rejected because CEL overflows on int64 min |
 | `Math.round` | ✅ | T1/B | special `cel.bind` + `math.floor` lowering preserves JavaScript negative-half ties and signed zero |
 | `Math.sqrt` | `math.sqrt` | T1/B | math extension; requires exactly one statically number-typed argument |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | ❌ | — | not portable across CEL math-extension implementations (P2) |

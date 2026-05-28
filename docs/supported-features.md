@@ -124,7 +124,7 @@ The callback body can itself be a block with `const` bindings — those nest cle
 |---|---|---|
 | `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed. Static unary `Math.min(-0)` emits `math.least(-0.0)`; multi-argument calls with static `-0` are rejected. |
 | `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed. Static unary `Math.max(-0)` emits `math.greatest(-0.0)`; multi-argument calls with static `-0` are rejected. |
-| `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
+| `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument; static signed int64 minimum rejected |
 | `Math.floor(x)`, `Math.ceil(x)` | `math.floor(double(x))`, `math.ceil(double(x))` | exactly one statically number-typed argument; `double()` keeps the CEL expression valid for int-backed `number` inputs |
 | 🆕 `Math.round(x)` | `cel.bind(__t, double(x), … math.floor(__t + 0.5))` | special lowering that preserves JavaScript negative-half ties and signed zero; does not emit CEL `math.round` |
 | 🆕 `Math.trunc(x)` | `math.trunc(double(x))` | exactly one statically number-typed argument; `double()` keeps the CEL expression valid for int-backed `number` inputs |
@@ -628,6 +628,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-28 | Math min/max negative-zero guard | Static unary `Math.min(-0)` / `Math.max(-0)` now emit `-0.0`; multi-argument `Math.min` / `Math.max` with static `-0` rejects because CEL macros cannot preserve JavaScript's signed-zero tie-breaking. |
 | 2026-05-28 | String includes search coercion | String `.includes(v)` now rejects statically non-string search values instead of lowering JavaScript's `ToString` coercion to CEL `.contains(v)`, which requires a string argument. |
 | 2026-05-28 | Double-cast CEL-only double math calls | `Math.floor(x)`, `Math.ceil(x)`, and `Math.trunc(x)` now lower as `math.floor(double(x))`, etc., so TS `number` inputs backed by CEL ints still type-check against cel-go's double-only overloads. |
+| 2026-05-28 | Math.abs int64-min guard | `Math.abs(-9223372036854775808)` now rejects because JavaScript returns a finite `Number`, but CEL `math.abs()` overflows for the signed int64 minimum. Parenthesized and type-only wrapped forms are rejected too. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
 | 2026-05-28 | Object.keys receiver validation | `Object.keys(m).{length,some,every,includes}` now requires `m` to be statically map/object-shaped or opaque. Typed array/tuple/string receivers reject because JavaScript enumerates string property names, while the CEL lifts operate on list values, string contents, or map keys directly. |
