@@ -1389,11 +1389,25 @@ describe("compile — Math namespace", () => {
   it("compiles Math.abs(x)", () => {
     expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");
   });
-  it("compiles Math.floor/ceil/round/trunc", () => {
+  it("compiles Math.floor/ceil/trunc", () => {
     expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(x)");
     expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(x)");
-    expect(celOfTyped("{ x: number }", "Math.round(ctx.x)")).toBe("math.round(x)");
     expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(x)");
+  });
+  it("rejects Math.round because CEL rounds negative ties differently than JavaScript", () => {
+    for (const expr of [
+      "Math.round(ctx.x)",
+      "Math.round(-1.5)",
+      "Math.round((-1.5 as number))",
+    ]) {
+      const r = compileTyped("{ x: number }", expr);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("negative half");
+      expect(diagnostic?.message).toContain("math.floor(x + 0.5)");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("compiles Math.sqrt", () => {
     expect(celOfTyped("{ x: number }", "Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");

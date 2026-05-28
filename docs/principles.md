@@ -36,7 +36,7 @@ The supported extension libraries are:
 
 - **CEL spec core** — operators, ternary, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, the type casts (`int`, `double`, `string`, `bool`, etc.), `size()`.
 - **strings** extension — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`.
-- **math** extension — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.sign`, `math.bitAnd`, etc.
+- **math** extension — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.sign`, `math.bitAnd`, etc.
 - **bindings** extension — `cel.bind`.
 
 These libraries are shipped by every major CEL implementation (cel-go, cel-cpp, cel-java) and can be enabled with one line of host configuration. We document the required set in the runtime requirements section of the [language roadmap](./language-roadmap.md).

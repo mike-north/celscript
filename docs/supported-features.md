@@ -125,10 +125,12 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed |
 | `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed |
 | `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
-| `Math.floor(x)`, `Math.ceil(x)`, `Math.round(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
+| `Math.floor(x)`, `Math.ceil(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
 | 🆕 `Math.trunc(x)` | `math.trunc(x)` | exactly one statically number-typed argument |
 | `Math.sign(x)` | `math.sign(x)` | exactly one statically number-typed argument |
 | 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | exactly one statically number-typed argument |
+
+`Math.round(x)` is rejected: JavaScript rounds negative half ties toward positive infinity, while CEL `math.round(x)` rounds ties away from zero. Write the exact rounding expression you intend, such as `math.floor(x + 0.5)`.
 
 Math calls that rely on JavaScript defaults, ignored extra arguments, or non-number `ToNumber` coercion are **rejected**. `Math.pow`, `Math.log`, `Math.exp`, and trig functions are also **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
 
@@ -598,7 +600,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 The compiled CEL relies on three standard extension libraries being enabled on the host:
 
 - **strings** — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
-- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
+- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
 - **bindings** — `cel.bind` (every `const` declaration uses this)
 
 Example for cel-go:
@@ -620,6 +622,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-05-28 | Math round tie-mode rejection | `Math.round(x)` now rejects instead of lowering to CEL `math.round(x)`, because JavaScript rounds negative half ties toward positive infinity while CEL rounds ties away from zero. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-28 | Nullable destructuring defaults | Defaulted object and array destructuring now rejects nullable source properties/elements. JavaScript defaults fire only for `undefined`, but the portable CEL guard uses `null` for missing values and would otherwise replace explicit `null` with the default. |

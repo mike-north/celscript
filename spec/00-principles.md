@@ -52,7 +52,7 @@ This makes celscript output portable across every major CEL runtime (cel-go, cel
 |---|---|
 | Any operator or built-in defined by the CEL spec core (ternary, equality, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, `size()`, `type()`, `int(x)`, `double(x)`, `uint(x)`, `bool(x)`, `string(x)`, `bytes(x)`, `timestamp(x)`, `duration(x)`) | Any function not in the listed extension set, including: `JSON.parse`, `RegExp.test`, application-specific predicates, host-injected helpers |
 | `strings` extension: `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`, `charAt`, `indexOf`, `lastIndexOf` | Identity references to runtime functions outside this set, even if a particular host environment provides them |
-| `math` extension: `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`, `math.bitAnd`, `math.bitOr`, `math.bitXor`, `math.bitNot`, `math.bitShiftLeft`, `math.bitShiftRight` | Math primitives not portable across the three reference runtimes (e.g. `math.pow`, `math.log`, trig functions) |
+| `math` extension: `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.trunc`, `math.sign`, `math.sqrt`, `math.bitAnd`, `math.bitOr`, `math.bitXor`, `math.bitNot`, `math.bitShiftLeft`, `math.bitShiftRight` | Math primitives not portable or not JavaScript-equivalent across the three reference runtimes (e.g. `math.pow`, `math.log`, trig functions, `math.round`) |
 | `bindings` extension: `cel.bind(NAME, VALUE, BODY)` | — |
 
 ### Future-extension policy

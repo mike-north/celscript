@@ -46,7 +46,9 @@ const STRING_METHOD_MAP: Record<string, string> = {
  * across the common CEL runtimes). `Math.pow`, `Math.log`, `Math.exp`, and
  * trig functions are intentionally absent — they're not in the math extension
  * spec, so emitting them would violate the "stay inside CEL's capability
- * envelope" principle.
+ * envelope" principle. `Math.round` is also intentionally absent: CEL's
+ * `math.round` rounds negative ties away from zero, while JavaScript rounds
+ * ties toward +Infinity.
  */
 const MATH_METHOD_MAP: Record<string, string> = {
   min: "least",
@@ -54,7 +56,6 @@ const MATH_METHOD_MAP: Record<string, string> = {
   abs: "abs",
   floor: "floor",
   ceil: "ceil",
-  round: "round",
   trunc: "trunc",
   sign: "sign",
   sqrt: "sqrt",
@@ -1036,6 +1037,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 
     // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
     if (ts.isIdentifier(target) && target.text === "Math") {
+      if (method === "round") {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`Math.round()` isn't supported because JavaScript rounds negative half ties toward +Infinity (for example, `Math.round(-1.5) === -1`) while CEL `math.round()` rounds ties away from zero. Rewrite explicitly, for example with `math.floor(x + 0.5)`, if that is the rounding mode you want.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const celName = MATH_METHOD_MAP[method];
       if (!celName) {
         ctx.diagnostics.push(
