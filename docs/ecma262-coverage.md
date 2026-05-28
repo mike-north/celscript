@@ -128,7 +128,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Form | ECMA § | celscript | Batch | Notes |
 |---|---|---|---|---|
-| Property access `a.b` | 13.3.2 | ✅ | T1 baseline | list-like `.length` rewrites to `size(x)`; statically string-like `.length` is rejected |
+| Property access `a.b` | 13.3.2 | ✅ | T1 baseline | `.length` rewrites to `size(x)` |
 | Element access `a[b]` | 13.3.2 | ✅ | T1 baseline | passes through |
 | Optional `a?.b` | 13.3.9 | ✅ | T3/M | `cel.bind(__t, a, __t == null ? null : __t.b)` |
 | Optional `a?.[b]` | 13.3.9 | ✅ | T3/M | element-access analogue |
@@ -420,7 +420,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension; require one or more arguments, all statically number-typed |
+| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension; require one or more arguments, all statically number-typed; multi-argument calls with static `-0` rejected to avoid signed-zero tie divergence |
 | `Math.abs`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor`, … | T1 baseline + B | math extension; require exactly one statically number-typed argument |
 | `Math.round` | ✅ | T1/B | special `cel.bind` + `math.floor` lowering preserves JavaScript negative-half ties and signed zero |
 | `Math.sqrt` | `math.sqrt` | T1/B | math extension; requires exactly one statically number-typed argument |
@@ -433,7 +433,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
-| `.length` | ❌ | T1 baseline | rejected for statically string-like receivers because JS counts UTF-16 code units and CEL `size(string)` counts Unicode code points |
+| `.length` | `size(s)` | T1 baseline | shared with Array |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | `.trim` | T1 baseline | no arguments |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
@@ -465,7 +465,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `.length` | `size(arr)` | T1 baseline | arrays, tuples, and list-like values |
+| `.length` | `size(arr)` | T1 baseline | shared with String |
 | `.some(p)` | `.exists(x, p)` | T1 baseline | macro |
 | `.every(p)` | `.all(x, p)` | T1 baseline | macro |
 | `.filter(p)` | `.filter(x, p)` | T1 baseline | macro |
