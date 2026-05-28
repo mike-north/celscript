@@ -115,7 +115,7 @@ Idiomatic TypeScript patterns the compiler recognizes and rewrites to a differen
 | `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` | `iter.exists(x, cond)` or `iter.all(x, !cond)` (`!` unwrapped for the natural `.all` idiom)                                                                                                          |
 | `switch (DISCR) { case L1: return E1; …; default: return ED; }`            | `DISCR == L1 ? E1 : … : ED` — chain of ternaries; `default` required, literal labels only. Pure fallthrough (`case L1: case L2: return E;`) ORs the labels: `(DISCR == L1 \|\| DISCR == L2) ? E : …` |
 | `typeof x === "T"` (`"string"`, `"boolean"`, `"number"`)                   | `type(x) == <celtype>` (with int/double disjunction for `"number"`)                                                                                                                                  |
-| `Object.keys(m).{length,some,every,filter,map,includes}`                   | `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` — receiver-side rewrite to map macros                                                                                             |
+| `Object.keys(m).{length,some,every,includes}`                              | `size(m)` / `m.exists` / `m.all` / `k in m` — receiver-side rewrite for order-insensitive map-key checks                                                                                              |
 
 The replacement story for `x!` (non-null assertion, rejected because CEL has no `throw` to enforce the runtime claim) is `a?.b ?? fallback`.
 
