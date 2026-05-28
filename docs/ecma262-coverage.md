@@ -483,7 +483,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 |---|---|---|---|
 | Spread `{...a, ...b}` | map `+` merge | T1/F | canonical |
 | `Object.assign(target, …)` | ❌ | T1/E | mutation (P4); ESLint autofix rewrites to spread inside `expr()` zones |
-| `Object.keys(m).length` / `.some` / `.every` / `.includes` | ✅ | — | receiver-side rewrite to `size(m)` / `m.exists` / `m.all` / `k in m`; supported because these idioms are order-insensitive; `.includes(k)` requires string/opaque `k` because JS keys are strings |
+| `Object.keys(m).length` / `.some` / `.every` / `.includes` | ✅ | — | receiver-side rewrite to `size(m)` / `m.exists` / `m.all` / `k in m`; supported for statically map/object-shaped receivers because these idioms are order-insensitive; typed array/tuple/string receivers reject because JS enumerates string property names; `.includes(k)` requires string/opaque `k` because JS keys are strings |
 | `Object.keys(m).filter` / `.map` | ❌ | — | JavaScript returns an ordered key array, while CEL map-key iteration order is not stable enough for list-valued outputs |
 | `Object.keys(m)` standalone | ❌ | — | no ordered "list of map keys" value in CEL core; standalone use rejected with redirect to the supported idioms |
 | `Object.values`, `Object.entries` | ❌ | — | no CEL primitive for iterating map values or entry-pairs into a list |

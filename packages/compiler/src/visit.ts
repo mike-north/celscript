@@ -389,8 +389,15 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     // `Object.keys(m).length` → `size(m)` (number of keys == size of map).
     if (member === "length") {
       const objKeysArg = objectKeysArgument(node.expression);
-      const target = emit(objKeysArg ?? node.expression, ctx);
-      if (objKeysArg || typeHasSizeLength(ctx.checker, node.expression)) {
+      if (objKeysArg) {
+        if (!validateObjectKeysReceiver(objKeysArg, node, ctx)) {
+          return EMPTY_FRAGMENT;
+        }
+        const target = emit(objKeysArg, ctx);
+        return wrap(compose("size(", target, ")"), locOf(node));
+      }
+      const target = emit(node.expression, ctx);
+      if (typeHasSizeLength(ctx.checker, node.expression)) {
         return wrap(compose("size(", target, ")"), locOf(node));
       }
       if (typeHasStringLengthSemantics(ctx.checker, node.expression)) {
@@ -1054,6 +1061,13 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           node
         )
       );
+      return EMPTY_FRAGMENT;
+    }
+    if (
+      objectKeysTarget &&
+      OBJECT_KEYS_RECEIVER_METHODS.has(method) &&
+      !validateObjectKeysReceiver(objectKeysTarget, node, ctx)
+    ) {
       return EMPTY_FRAGMENT;
     }
     const target = objectKeysTarget ?? node.expression.expression;
@@ -3949,6 +3963,22 @@ function objectKeysArgument(expr: ts.Expression): ts.Expression | null {
   return expr.arguments[0] ?? null;
 }
 
+function validateObjectKeysReceiver(
+  expr: ts.Expression,
+  node: ts.Node,
+  ctx: EmitContext,
+): boolean {
+  if (typeHasObjectKeysReceiverSemantics(ctx.checker, expr)) return true;
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "`Object.keys(...)` lifts require a statically map/object-shaped receiver. JavaScript returns string property names for arrays and strings, but the CEL lowering iterates or tests map keys directly.",
+      node,
+    ),
+  );
+  return false;
+}
+
 function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolean {
   // Generic operands must be judged by their constraints, because CEL brand
   // safety is about every possible runtime value of the type parameter.
@@ -5038,6 +5068,48 @@ function typeHasKnownBooleanCastSemanticsType(
     return typeHasKnownBooleanCastSemanticsType(checker, constraint, seen);
   }
   return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
+}
+
+function typeHasObjectKeysReceiverSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+): boolean {
+  return typeHasObjectKeysReceiverSemanticsType(
+    checker,
+    checker.getTypeAtLocation(expr),
+    new Set(),
+  );
+}
+
+function typeHasObjectKeysReceiverSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeHasObjectKeysReceiverSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.every((part) =>
+      typeHasObjectKeysReceiverSemanticsType(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasObjectKeysReceiverSemanticsType(checker, constraint, seen);
+  }
+  // `Object.keys(arrayOrString)` enumerates JS property names such as
+  // `"0"`, while the CEL lifts below operate on map keys or map macro
+  // bindings. Only map/object-shaped receivers preserve that meaning.
+  if (checker.isTypeAssignableTo(t, checker.getStringType()) || isArrayLikeReceiverType(checker, t)) {
+    return false;
+  }
+  return (t.flags & ts.TypeFlags.Object) !== 0;
 }
 
 function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {

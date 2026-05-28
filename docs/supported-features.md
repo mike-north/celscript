@@ -209,7 +209,7 @@ The arrow's body can be either an expression or a block (the same shapes that wo
 
 ## `Object.keys(m)` idioms
 
-`Object.keys(m)` standalone has no CEL primitive — there's no JavaScript-equivalent ordered "list of map keys" value type. Order-insensitive use sites have clean CEL forms via map key membership or macros:
+`Object.keys(m)` standalone has no CEL primitive — there's no JavaScript-equivalent ordered "list of map keys" value type. Order-insensitive use sites over statically map/object-shaped receivers have clean CEL forms via map key membership or macros:
 
 | TS | CEL output |
 |---|---|
@@ -218,7 +218,7 @@ The arrow's body can be either an expression or a block (the same shapes that wo
 | 🆕 `Object.keys(m).every(k => p)` | `m.all(k, p)` |
 | 🆕 `Object.keys(m).includes(k)` | `k in m` when `k` is statically string-typed or opaque |
 
-`Object.keys(m).includes(k)` rejects statically non-string keys because JavaScript `Object.keys()` returns string keys, while CEL map membership tests `k` without string coercion. `Object.keys(m).filter(...)` and `.map(...)` are rejected because they return lists, and CEL map-key iteration order is not stable enough to preserve JavaScript's ordered key-array result.
+`Object.keys(m).includes(k)` rejects statically non-string keys because JavaScript `Object.keys()` returns string keys, while CEL map membership tests `k` without string coercion. `Object.keys(x)` lifts also reject typed array/tuple/string receivers because JavaScript would enumerate string property names such as `"0"`, while the CEL forms would operate on list values, string contents, or map keys directly. `Object.keys(m).filter(...)` and `.map(...)` are rejected because they return lists, and CEL map-key iteration order is not stable enough to preserve JavaScript's ordered key-array result.
 
 Other `Object.*` methods (`.values`, `.entries`, `.fromEntries`, `.assign`) are rejected — none have faithful CEL lowerings.
 
@@ -628,6 +628,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-28 | Math min/max negative-zero guard | Static unary `Math.min(-0)` / `Math.max(-0)` now emit `-0.0`; multi-argument `Math.min` / `Math.max` with static `-0` rejects because CEL macros cannot preserve JavaScript's signed-zero tie-breaking. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
+| 2026-05-28 | Object.keys receiver validation | `Object.keys(m).{length,some,every,includes}` now requires `m` to be statically map/object-shaped or opaque. Typed array/tuple/string receivers reject because JavaScript enumerates string property names, while the CEL lifts operate on list values, string contents, or map keys directly. |
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-28 | Nullable destructuring defaults | Defaulted object and array destructuring now rejects nullable source properties/elements. JavaScript defaults fire only for `undefined`, but the portable CEL guard uses `null` for missing values and would otherwise replace explicit `null` with the default. |
 | 2026-05-28 | Ordered `Object.keys` outputs | `Object.keys(m).filter(...)` and `.map(...)` now reject because they produce ordered JavaScript arrays, while CEL map-key iteration order is not stable. Order-insensitive idioms remain supported: `.length`, `.some(...)`, `.every(...)`, and `.includes(...)`. |
