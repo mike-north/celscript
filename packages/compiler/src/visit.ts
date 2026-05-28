@@ -733,6 +733,34 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // JavaScript `===` on object, array, tuple, or map operands compares
+      // reference identity, while CEL `==` compares structural value. The two
+      // diverge for any distinct reference, so reject when both operands have
+      // a statically possible object-identity branch. Comparisons against a
+      // primitive (`obj === null`, `arr.length === 0`) stay valid because the
+      // null/primitive branch fixes the JS semantics to the CEL semantics.
+      if (
+        typeHasObjectIdentityBranch(
+          ctx.checker,
+          ctx.checker.getTypeAtLocation(node.left),
+          new Set(),
+        ) &&
+        typeHasObjectIdentityBranch(
+          ctx.checker,
+          ctx.checker.getTypeAtLocation(node.right),
+          new Set(),
+        )
+      ) {
+        const opText = node.operatorToken.getText();
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`${opText}\` between object, array, tuple, or map operands compares reference identity in JavaScript but structural value in CEL. The TypeScript source and the compiled CEL would evaluate to different values whenever the references differ. Compare specific primitive fields instead (e.g. \`a.id ${opText} b.id\`), or restructure the predicate to avoid whole-value comparisons.`,
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const celOp = op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "==" : "!=";
       return wrap(
         compose(emit(node.left, ctx), ` ${celOp} `, emit(node.right, ctx)),
@@ -5824,6 +5852,63 @@ function declarationsAreFromCelscriptCore(
     }
   }
   return false;
+}
+
+/**
+ * True iff any constituent of `t` is an object, array, tuple, or map type
+ * whose JavaScript `===` semantics would diverge from CEL `==`. CEL `==` is
+ * structural for maps and lists, while JS `===` is reference identity.
+ *
+ * Pure-primitive constituents (string, number, boolean, null, undefined,
+ * bigint, symbol) and branded string types (`Timestamp`, `Duration`, `Bytes`)
+ * are excluded — their `===` semantics already match CEL `==`. Opaque types
+ * (`any`/`unknown`/`never`) short-circuit to false so the existing untyped
+ * fallback continues to lower unchanged.
+ *
+ * Used by the strict-equality guard in `emitBinary` to reject expressions
+ * where TypeScript and the compiled CEL would evaluate to different values
+ * for the same input.
+ */
+function typeHasObjectIdentityBranch(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  const primitiveFlags =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.BigIntLike |
+    ts.TypeFlags.ESSymbolLike |
+    ts.TypeFlags.Null |
+    ts.TypeFlags.Undefined |
+    ts.TypeFlags.Void;
+  if ((t.flags & primitiveFlags) !== 0) return false;
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.some((part) =>
+      typeHasObjectIdentityBranch(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasObjectIdentityBranch(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasObjectIdentityBranch(checker, constraint, seen);
+  }
+  return (t.flags & ts.TypeFlags.Object) !== 0;
 }
 
 /**

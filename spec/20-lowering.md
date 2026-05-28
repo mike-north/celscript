@@ -41,8 +41,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 
 | TS | CEL | P-marker |
 |---|---|---|
-| `X === Y` | `<X> == <Y>` | P1 |
-| `X !== Y` | `<X> != <Y>` | P1 |
+| `X === Y` | `<X> == <Y>` when neither operand has a statically possible object/array/tuple/map branch; otherwise **reject** with `CEL001 DISALLOWED_SYNTAX` because JavaScript `===` compares reference identity while CEL `==` is structural. Branded `Timestamp` / `Duration` / `Bytes` operands are unaffected — their runtime representation is a string. | P1 + P5 |
+| `X !== Y` | `<X> != <Y>` under the same conditions as `===`; otherwise **reject** with `CEL001 DISALLOWED_SYNTAX` for the same reason | P1 + P5 |
 | `X && Y` | `<X> && <Y>` when both operands are statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |
 | `X \|\| Y` | `<X> \|\| <Y>` when both operands are statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |
 | `!X` | `!<X>` when `X` is statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |

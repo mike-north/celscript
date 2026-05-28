@@ -2184,6 +2184,130 @@ describe("compile — strict equality between disjoint types (Tier 2 batch I)", 
   });
 });
 
+describe("compile — strict equality between object/array operands", () => {
+  // JavaScript `===` on objects/arrays compares by reference identity, while
+  // CEL `==` is structural. The two diverge for any value other than the
+  // narrow case where the references happen to be the same. Reject up-front
+  // so authors hear about the divergence at compile time.
+  it("rejects === between two typed object operands", () => {
+    const r = compileTyped(
+      "{ a: { x: number }; b: { x: number } }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects !== between two typed object operands", () => {
+    const r = compileTyped(
+      "{ a: { x: number }; b: { x: number } }",
+      "ctx.a !== ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between two typed array operands", () => {
+    const r = compileTyped(
+      "{ a: number[]; b: number[] }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between two typed tuple operands", () => {
+    const r = compileTyped(
+      "{ a: [number, string]; b: [number, string] }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between two Record (map) operands", () => {
+    const r = compileTyped(
+      "{ a: Record<string, number>; b: Record<string, number> }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between a typed object and an inline object literal", () => {
+    const r = compileTyped("{ a: { x: number } }", "ctx.a === { x: 1 }");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === between a typed array and an inline array literal", () => {
+    const r = compileTyped("{ a: number[] }", "ctx.a === [1, 2]");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === when both sides are unions whose every branch is object-like", () => {
+    const r = compileTyped(
+      "{ a: { x: number } | number[]; b: { x: number } | number[] }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects === when both sides may take an object branch through a nullable union", () => {
+    // `User | null` on both sides — when both happen to be `User`, JS `===`
+    // is reference identity while CEL `==` is structural. The null branch
+    // is safe (`null == null`), but it can't rescue the object branch.
+    const r = compileTyped(
+      "{ a: { id: string } | null; b: { id: string } | null }",
+      "ctx.a === ctx.b",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("accepts === between a typed object and `null` (null check is primitive)", () => {
+    // JS `obj === null` and CEL `obj == null` both reduce to "is the value
+    // the null value?", so the divergence does not apply.
+    expect(
+      celOfTyped("{ a: { x: number } | null }", "ctx.a === null"),
+    ).toBe("a == null");
+  });
+  it("accepts === between projected primitive fields of typed objects", () => {
+    expect(
+      celOfTyped(
+        "{ a: { id: string }; b: { id: string } }",
+        "ctx.a.id === ctx.b.id",
+      ),
+    ).toBe("a.id == b.id");
+  });
+  it("accepts === between branded Timestamp operands (branded string)", () => {
+    const src =
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { t1: Timestamp; t2: Timestamp };\n` +
+      `export default expr<Ctx>((ctx) => ctx.t1 === ctx.t2);`;
+    const r = compile(src);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.zones[0]?.cel).toBe("t1 == t2");
+  });
+  it("leaves untyped object === alone (no static information)", () => {
+    // No Ctx type → both operands are `any` → no static information → the
+    // syntactic emitter compiles unchanged, matching the existing untyped
+    // strict-equality contract.
+    expect(celOf("ctx.a === ctx.b")).toBe("a == b");
+  });
+});
+
 describe("compile — binary plus string coercion", () => {
   it("passes typed numeric addition and string concatenation through", () => {
     expect(celOfTyped("{ a: number; b: number }", "ctx.a + ctx.b")).toBe(
