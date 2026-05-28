@@ -5030,6 +5030,45 @@ function validateElementAccessIndex(
   }
 
   const literalIndex = staticNumericLiteralValue(node.argumentExpression);
+
+  // Negative or fractional literal index on a typed sequence (array, tuple,
+  // or string): JavaScript treats those as object-property lookups that
+  // typically evaluate to `undefined`, while CEL sequence indexes must be
+  // non-negative integers. This rejection runs first so the user gets the
+  // more specific "non-negative integer" diagnostic before the broader
+  // string-receiver rejection below.
+  if (
+    literalIndex !== null &&
+    (!Number.isInteger(literalIndex) || literalIndex < 0) &&
+    typeHasSequenceIndexSemantics(ctx.checker, receiverType)
+  ) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Negative and fractional indexes on array-like or string receivers aren't supported. JavaScript treats them as object-property lookups, while CEL sequence indexes must be non-negative integers.",
+        node.argumentExpression
+      )
+    );
+    return false;
+  }
+
+  // Element access on a statically string-like receiver: CEL's `_[_]`
+  // operator is defined for lists and maps only — there is no
+  // `<string>[<int>]` overload. JavaScript indexes a string by UTF-16 code
+  // unit and returns a 1-char string (or `""` for out-of-range indexes),
+  // while the lowered CEL expression would error at evaluation time. Reject
+  // whenever the receiver has a statically known string-like branch.
+  if (typeHasStringLengthSemanticsType(ctx.checker, receiverType, new Set())) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Element access on a string receiver isn't supported because CEL's `_[_]` operator is only defined for lists and maps. JavaScript indexes a string by UTF-16 code unit while CEL has no `<string>[<int>]` overload, so emitting `s[i]` would error at evaluation time. Use `.charAt(i)` from the CEL strings extension (CEL indexes by Unicode code point) or pre-compute the access outside the CEL zone.",
+        node.argumentExpression,
+      ),
+    );
+    return false;
+  }
+
   if (literalIndex === null) return true;
 
   if (Number.isInteger(literalIndex) && literalIndex >= 0) {
@@ -5046,16 +5085,7 @@ function validateElementAccessIndex(
     return true;
   }
 
-  if (!typeHasSequenceIndexSemantics(ctx.checker, receiverType)) return true;
-
-  ctx.diagnostics.push(
-    diag(
-      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-      "Negative and fractional indexes on array-like or string receivers aren't supported. JavaScript treats them as object-property lookups, while CEL sequence indexes must be non-negative integers.",
-      node.argumentExpression
-    )
-  );
-  return false;
+  return true;
 }
 
 function tupleIndexCanBeAbsent(
