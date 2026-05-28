@@ -83,7 +83,8 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|---|
 | Property access `obj.field` | Supported | passes through |
 | Element access `obj[i]` | Supported with constraints | passes through; statically absent or optional tuple slots MUST reject because JavaScript reads `undefined` but CEL list indexing can fail |
-| `.length` on string / array | Supported | rewrites to `size(x)` |
+| `.length` on array / tuple / list-like values | Supported | rewrites to `size(x)` |
+| `.length` on statically string-like values | **Rejected** | JavaScript counts UTF-16 code units, but CEL `size(string)` counts Unicode code points |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | rewrites to `size(m)` |
 | `Object.keys(m).{some,every,includes}(…)` | Supported (P3 pattern lift) | `.some` / `.every` rewrite to `m.{exists,all}(k, …)` and their predicate callbacks must return statically boolean or opaque values; `.includes(k)` rewrites to `k in m` when `k` is statically string-typed or opaque |
 | `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
@@ -337,7 +338,7 @@ The "Result type" column below describes the **CEL** value semantics. TypeScript
 | `t1 - t2` (two `Timestamp`s) | duration | `string` (brand widened) |
 | `d1 + d2`, `d1 - d2` (two `Duration`s) | duration | `string` (brand widened) |
 | `bytes1 + bytes2` (two `Bytes`) | bytes | `string` (brand widened) |
-| `bytes1.length` | int | `number` (lowers to `size(bytes1)`) |
+| `bytes1.length` | **rejected** | `number`, but JS counts UTF-16 code units while CEL `size(bytes)` counts bytes |
 
 **Consequence for `===` against arithmetic results.** A binding like `const future = t + d;` has TS type `string` even though the CEL value is a timestamp. A downstream `future === otherTimestamp` MUST then emit `STATIC_TYPE_MISMATCH` via the brand-disagreement rule — the LHS is `string`, the RHS is `Timestamp`. Authors who need the comparison can re-wrap with the constructor (`timestamp(future) === otherTimestamp`), use a type assertion (`(future as Timestamp) === otherTimestamp`), or compare via accessors (`future.getFullYear() === otherTimestamp.getFullYear()`). This is documented as a known limitation; preserving brands through `+` would require operator overloads TS doesn't support.
 

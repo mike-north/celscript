@@ -74,7 +74,7 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 |---|---|---|
 | `obj.field`, `obj["field"]` | same | |
 | `arr[i]` | same | |
-| `arr.length`, `str.length` | `size(arr)` | |
+| `arr.length` | `size(arr)` | string `.length` is rejected when statically known because JS counts UTF-16 code units and CEL `size(string)` counts Unicode code points |
 | `arr.some(x => p)` | `arr.exists(x, p)` | |
 | `arr.every(x => p)` | `arr.all(x, p)` | |
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |

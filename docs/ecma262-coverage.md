@@ -128,7 +128,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Form | ECMA § | celscript | Batch | Notes |
 |---|---|---|---|---|
-| Property access `a.b` | 13.3.2 | ✅ | T1 baseline | `.length` rewrites to `size(x)` |
+| Property access `a.b` | 13.3.2 | ✅ | T1 baseline | list-like `.length` rewrites to `size(x)`; statically string-like `.length` is rejected |
 | Element access `a[b]` | 13.3.2 | ✅ | T1 baseline | passes through |
 | Optional `a?.b` | 13.3.9 | ✅ | T3/M | `cel.bind(__t, a, __t == null ? null : __t.b)` |
 | Optional `a?.[b]` | 13.3.9 | ✅ | T3/M | element-access analogue |
@@ -432,7 +432,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
-| `.length` | `size(s)` | T1 baseline | shared with Array |
+| `.length` | ❌ | T1 baseline | rejected for statically string-like receivers because JS counts UTF-16 code units and CEL `size(string)` counts Unicode code points |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | `.trim` | T1 baseline | no arguments |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
@@ -463,7 +463,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `.length` | `size(arr)` | T1 baseline | shared with String |
+| `.length` | `size(arr)` | T1 baseline | arrays, tuples, and list-like values |
 | `.some(p)` | `.exists(x, p)` | T1 baseline | macro |
 | `.every(p)` | `.all(x, p)` | T1 baseline | macro |
 | `.filter(p)` | `.filter(x, p)` | T1 baseline | macro |

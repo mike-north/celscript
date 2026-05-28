@@ -837,37 +837,57 @@ describe("compile — .length", () => {
   it("rewrites array .length to size()", () => {
     expect(celOf("ctx.items.length")).toBe("size(items)");
   });
-  it("rewrites string .length to size()", () => {
-    expect(celOf("ctx.name.length")).toBe("size(name)");
-  });
-  it("rewrites typed array and string .length to size()", () => {
+  it("rewrites typed array .length to size()", () => {
     expect(celOfTyped("{ items: string[] }", "ctx.items.length")).toBe("size(items)");
-    expect(celOfTyped("{ name: string }", "ctx.name.length")).toBe("size(name)");
   });
-  it("rewrites readonly arrays, tuples, and string/list unions to size()", () => {
+  it("rewrites readonly arrays, tuples, and list-only unions to size()", () => {
     expect(celOfTyped("{ items: readonly string[] }", "ctx.items.length")).toBe("size(items)");
     expect(celOfTyped("{ pair: readonly [string, string] }", "ctx.pair.length")).toBe(
       "size(pair)"
     );
-    expect(celOfTyped("{ value: string | string[] }", "ctx.value.length")).toBe("size(value)");
+    expect(celOfTyped("{ value: string[] | readonly string[] }", "ctx.value.length")).toBe(
+      "size(value)"
+    );
   });
-  it("rewrites branded string and list .length to size()", () => {
-    expect(celOfTyped('{ id: string & { __brand: "id" } }', "ctx.id.length")).toBe("size(id)");
+  it("rewrites branded list .length to size()", () => {
     expect(celOfTyped('{ roles: string[] & { __brand: "roles" } }', "ctx.roles.length")).toBe(
       "size(roles)"
     );
   });
-  it("rewrites generic constrained string and list .length to size()", () => {
-    const stringResult = compile(
-      `import { expr } from "@mike-north/celscript-core";\n` +
-        `export default expr(<T extends string>(ctx: { value: T }) => ctx.value.length);`
-    );
+  it("rewrites generic constrained list .length to size()", () => {
     const listResult = compile(
       `import { expr } from "@mike-north/celscript-core";\n` +
         `export default expr(<T extends readonly string[]>(ctx: { value: T }) => ctx.value.length);`
     );
-    expect(stringResult.zones[0]?.cel).toBe("size(value)");
     expect(listResult.zones[0]?.cel).toBe("size(value)");
+  });
+  it("rejects string .length because JavaScript counts UTF-16 units but CEL size() counts code points", () => {
+    const cases = [
+      compileExpr('"😀".length'),
+      compileTyped("{ name: string }", "ctx.name.length"),
+      compileTyped("{ name: String }", "ctx.name.length"),
+      compileTyped("{ value: string | string[] }", "ctx.value.length"),
+      compileTyped("{ value: String | string[] }", "ctx.value.length"),
+      compileTyped('{ id: string & { __brand: "id" } }', "ctx.id.length"),
+      compile(
+        `import { expr } from "@mike-north/celscript-core";\n` +
+          `export default expr(<T extends string>(ctx: { value: T }) => ctx.value.length);`
+      ),
+      compile(
+        `import { expr, type Bytes } from "@mike-north/celscript-core";\n` +
+          `export default expr<{ payload: Bytes }>((ctx) => ctx.payload.length);`
+      ),
+    ];
+    for (const r of cases) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("UTF-16 code units") &&
+            d.message.includes("CEL")
+        )
+      ).toBe(true);
+    }
   });
   it("keeps .length as property access on typed non-array objects", () => {
     expect(celOfTyped("{ box: { length: number } }", "ctx.box.length")).toBe("box.length");
@@ -5404,17 +5424,15 @@ describe("compile — branded types (#6)", () => {
     });
 
     it("Bytes concatenation passes through as +", () => {
-      // Avoid `(Bytes + Bytes) === bytes("…")`: TS doesn't preserve the
-      // brand through `+`, so the LHS widens to plain `string`. The
-      // brand-disagreement check would then (correctly) reject the
-      // string-vs-Bytes equality. Instead, verify the `+` lowering via
-      // `.length` which routes through `size()` on the concat result.
+      // Avoid comparing the result: TS widens `Bytes + Bytes` to plain
+      // `string`, so downstream string/Bytes equality and string `.length`
+      // checks are rejected to avoid JS/CEL byte-value divergence.
       expect(
         celOfTyped(
-          `{ a: Bytes; b: Bytes; min: number }`,
-          `(ctx.a + ctx.b).length >= ctx.min`,
+          `{ a: Bytes; b: Bytes }`,
+          `ctx.a + ctx.b`,
         ),
-      ).toBe(`size((a + b)) >= min`);
+      ).toBe(`a + b`);
     });
 
     // ---- Subtraction arithmetic (PR #17 review #10) ----

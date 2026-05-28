@@ -381,13 +381,25 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (isContextParamReference(node.expression, ctx)) {
       return wrap(frag(member, locOf(node.name)), locOf(node));
     }
-    // `x.length` (string/array) → CEL `size(x)`. Same value for both kinds.
+    // `x.length` on list-like values → CEL `size(x)`.
+    // String length is intentionally excluded: JS counts UTF-16 code units,
+    // while CEL `size(string)` counts Unicode code points.
     // `Object.keys(m).length` → `size(m)` (number of keys == size of map).
     if (member === "length") {
       const objKeysArg = objectKeysArgument(node.expression);
       const target = emit(objKeysArg ?? node.expression, ctx);
       if (objKeysArg || typeHasSizeLength(ctx.checker, node.expression)) {
         return wrap(compose("size(", target, ")"), locOf(node));
+      }
+      if (typeHasStringLengthSemantics(ctx.checker, node.expression)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`string.length` is not supported because JavaScript counts UTF-16 code units, while CEL `size(string)` counts Unicode code points. Use a list length or precompute the string length before passing data to CEL.",
+            node.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
       }
       const nameFrag = frag(member, locOf(node.name));
       return wrap(
@@ -5553,14 +5565,70 @@ function isInterpolableType(t: ts.Type): boolean {
  *
  * Untyped (`any`/`unknown`) receivers keep the legacy syntactic fallback so
  * the browser/demo path still lowers `ctx.items.length` without a full `Ctx`.
- * With real type information, only strings, arrays, tuples, list-like types,
- * and unions made entirely of those shapes are safe to rewrite. A plain object
- * can legally have a `length` field whose value is not the map size, so it
- * must stay as normal property access.
+ * With real type information, only arrays, tuples, list-like types, and unions
+ * made entirely of those shapes are safe to rewrite. Strings are rejected
+ * separately because JS `.length` counts UTF-16 code units while CEL
+ * `size(string)` counts Unicode code points. A plain object can legally have a
+ * `length` field whose value is not the map size, so it must stay as normal
+ * property access.
  */
 function typeHasSizeLength(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   const t = checker.getTypeAtLocation(expr);
   return typeHasSizeLengthType(checker, t, new Set());
+}
+
+function typeHasStringLengthSemantics(
+  checker: ts.TypeChecker,
+  expr: ts.Expression
+): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  return typeHasStringLengthSemanticsType(checker, t, new Set());
+}
+
+function typeHasStringLengthSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+
+  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
+  if (t.flags & opaque) return false;
+  if (t.isUnion()) {
+    return t.types.some((part) =>
+      typeHasStringLengthSemanticsType(checker, part, new Set(seen))
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeHasStringLengthSemanticsType(checker, part, new Set(seen))
+    );
+  }
+
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (
+    constraint &&
+    constraint !== t &&
+    typeHasStringLengthSemanticsType(checker, constraint, seen)
+  ) {
+    return true;
+  }
+
+  return (
+    (t.flags & ts.TypeFlags.StringLike) !== 0 ||
+    isBoxedStringObjectType(checker, t) ||
+    checker.isTypeAssignableTo(t, checker.getStringType())
+  );
+}
+
+function isBoxedStringObjectType(checker: ts.TypeChecker, t: ts.Type): boolean {
+  // The boxed `String` interface has a numeric index signature like arrays do,
+  // but its `.length` still has JavaScript string semantics.
+  return (
+    t.getSymbol()?.getName() === "String" ||
+    checker.getApparentType(t).getSymbol()?.getName() === "String"
+  );
 }
 
 function typeHasSizeLengthType(
@@ -5573,6 +5641,7 @@ function typeHasSizeLengthType(
 
   const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
   if (t.flags & opaque) return true;
+  if (typeHasStringLengthSemanticsType(checker, t, new Set())) return false;
   if (t.isUnion()) {
     return t.types.every((part) => typeHasSizeLengthType(checker, part, new Set(seen)));
   }
@@ -5584,11 +5653,6 @@ function typeHasSizeLengthType(
   if (constraint && constraint !== t && typeHasSizeLengthType(checker, constraint, seen)) {
     return true;
   }
-
-  // Branded strings are intersections, and constrained string-like aliases are
-  // not always flagged as StringLike. Assignability catches both while keeping
-  // plain objects out.
-  if (checker.isTypeAssignableTo(t, checker.getStringType())) return true;
 
   if (checker.isArrayType(t) || checker.isTupleType(t)) return true;
 
