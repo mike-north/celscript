@@ -413,8 +413,47 @@ describe("compile — string method passthroughs", () => {
   it("compiles .matches() as a method", () => {
     expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
   });
-  it("compiles .split() identically", () => {
+  it("compiles .split(separator) and .split(separator, 0) identically", () => {
     expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
+    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0)');
+  });
+  it("rejects .split() forms whose JS defaults, coercions, or limits do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.csv.split()",
+      'ctx.csv.split(",", 1.5)',
+      'ctx.csv.split(",", 1)',
+      'ctx.csv.split(",", 2)',
+      'ctx.csv.split(",", -1)',
+      'ctx.csv.split(",", ctx.limit)',
+      'ctx.csv.split(",", 1, "ignored")',
+    ]) {
+      const r = compileTyped("{ csv: string; limit: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .split() separators with statically non-string values", () => {
+    for (const expr of [
+      "ctx.csv.split(ctx.n)",
+      "ctx.csv.split(ctx.flag)",
+      "ctx.csv.split(ctx.delimiter)",
+      'ctx.csv.split("")',
+    ]) {
+      const r = compileTyped(
+        "{ csv: string; delimiter: string; n: number; flag: boolean }",
+        expr,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rewrites .replace(search, replacement) to preserve JS first-match semantics", () => {
     expect(celOf('ctx.path.replace("/old", "/new")')).toBe(
