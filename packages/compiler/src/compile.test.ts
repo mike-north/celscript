@@ -670,6 +670,85 @@ describe("compile — array .includes()", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  // JavaScript `Array.prototype.includes` uses SameValueZero, which on
+  // objects, arrays, tuples, and maps is reference identity. CEL `value in
+  // list` compares by structural equality, so the two diverge for any
+  // distinct reference. Reject these forms so the divergence surfaces at
+  // compile time, mirroring the strict-equality rejection for
+  // object/array/tuple/map operands.
+  it("rejects array .includes(value) when value is a typed object", () => {
+    const r = compileTyped(
+      "{ items: { id: string }[]; needle: { id: string } }",
+      "ctx.items.includes(ctx.needle)",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects array .includes(value) when value is a typed array", () => {
+    const r = compileTyped(
+      "{ items: number[][]; needle: number[] }",
+      "ctx.items.includes(ctx.needle)",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects array .includes(value) when value is a typed tuple", () => {
+    const r = compileTyped(
+      "{ items: [number, string][]; needle: [number, string] }",
+      "ctx.items.includes(ctx.needle)",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects array .includes(value) when value is an inline object literal", () => {
+    const r = compileTyped(
+      "{ items: { id: string }[] }",
+      'ctx.items.includes({ id: "x" })',
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects array .includes(value) when value is an inline array literal", () => {
+    const r = compileTyped(
+      "{ items: number[][] }",
+      "ctx.items.includes([1, 2])",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("accepts array .includes(value) when value is a primitive (number, string, boolean, null)", () => {
+    expect(
+      celOfTyped("{ items: { id: string }[]; needleId: string }", "ctx.items.map((x) => x.id).includes(ctx.needleId)"),
+    ).toBe("needleId in items.map(x, x.id)");
+    expect(celOfTyped("{ flags: boolean[] }", "ctx.flags.includes(true)")).toBe(
+      "true in flags",
+    );
+    expect(
+      celOfTyped("{ items: (number | null)[] }", "ctx.items.includes(null)"),
+    ).toBe("null in items");
+  });
+  it("accepts array .includes(value) when value is a branded Timestamp (string-backed)", () => {
+    const src =
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { events: Timestamp[]; needle: Timestamp };\n` +
+      `export default expr<Ctx>((ctx) => ctx.events.includes(ctx.needle));`;
+    const r = compile(src);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.zones[0]?.cel).toBe("needle in events");
+  });
+  it("still accepts untyped .includes(value) — no static information", () => {
+    expect(celOf("ctx.items.includes(ctx.needle)")).toBe("needle in items");
+  });
 });
 
 describe("compile — array macros", () => {

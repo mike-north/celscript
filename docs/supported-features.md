@@ -65,7 +65,7 @@ Symbols:
 | `arr.every(x => p)` | `arr.all(x, p)` | universal |
 | `arr.filter(x => p)` | `arr.filter(x, p)` | |
 | `arr.map(x => p)` | `arr.map(x, p)` | |
-| `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead, provided `v` is statically string-typed or opaque (CEL splits the JS-overloaded method into two distinct primitives and cannot preserve JS string coercion) |
+| `arr.includes(v)` | `v in arr` | value membership; **🆕 type-aware**: when the receiver is typed `string`, lowers to `s.contains(v)` instead, provided `v` is statically string-typed or opaque (CEL splits the JS-overloaded method into two distinct primitives and cannot preserve JS string coercion). 🆕 array `.includes(v)` where `v` is statically an object, array, tuple, or map is **rejected** because JavaScript SameValueZero compares references while CEL `v in arr` is structural; compare a primitive projection (e.g. `arr.some(x => x.id === v.id)`) instead. Branded `Timestamp` / `Duration` / `Bytes` values are unaffected because their runtime representation is a string. |
 | 🆕 `arr.concat(other, value)` | `arr + other + [value]` | array receiver and each argument must be statically classifiable; array/tuple args flatten, non-spreadable scalar args append |
 | 🆕 `s.concat(t, "!")` | `s + t + "!"` | string receiver and arguments must be statically strings; JS coercion is rejected |
 | 🆕 `arr1 + arr2` | `arr1 + arr2` | direct concat via CEL `+` |
