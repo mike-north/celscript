@@ -911,6 +911,13 @@ describe("compile — string method passthroughs", () => {
       );
       expect(r.zones[0]?.cel).toBeNull();
     }
+    const caseConversion = compileTyped("{ user: { name: string } }", "ctx.user.toLowerCase()");
+    const diagnostic = caseConversion.diagnostics.find(
+      (d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+    );
+    expect(diagnostic?.message).toContain("isn't supported");
+    expect(diagnostic?.message).toContain("Unicode");
+    expect(diagnostic?.message).not.toContain("only supported on string receivers");
   });
 });
 

@@ -1447,7 +1447,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
-            `\`.${method}()\` is only supported on string receivers. Other receiver types may have custom JavaScript methods that CEL cannot model.`,
+            `\`.${method}()\` isn't supported in CEL zones: JavaScript applies Unicode case mapping, but CEL only exposes ASCII case conversion. This receiver is also not statically string-like, so celscript cannot model any custom JavaScript method with that name.`,
             node.expression.name,
           ),
         );
