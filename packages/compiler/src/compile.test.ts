@@ -312,6 +312,47 @@ describe("compile — builtins", () => {
   it("compiles matches()", () => {
     expect(celOf('matches(ctx.s, "^foo")')).toBe('matches(s, "^foo")');
   });
+  it("rejects function-form string predicates with missing, extra, or statically non-string arguments", () => {
+    for (const expr of [
+      "startsWith(ctx.s)",
+      "endsWith(ctx.s)",
+      "contains(ctx.s)",
+      "matches(ctx.s)",
+      'startsWith(ctx.s, "x", 1)',
+      'endsWith(ctx.s, "x", 1)',
+      'contains(ctx.s, "x", "ignored")',
+      'matches(ctx.s, "x", "ignored")',
+      'startsWith(ctx.n, "x")',
+      'endsWith(ctx.flag, "x")',
+      'contains(ctx.n, "x")',
+      'matches(ctx.flag, "x")',
+      "startsWith(ctx.s, ctx.n)",
+      "endsWith(ctx.s, ctx.flag)",
+      "contains(ctx.s, ctx.n)",
+      "matches(ctx.s, ctx.flag)",
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("keeps regex-literal diagnostics for function-form matches()", () => {
+    for (const expr of [
+      "matches(ctx.s, /foo/)",
+      "matches(ctx.s, (/foo/))",
+      "matches(ctx.s, (/foo/ as any))",
+      "matches(ctx.s, (/foo/ satisfies any))",
+      "matches(ctx.s, (<any>/foo/))",
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.REGEX_LITERAL)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
 });
 
 describe("compile — negative cases", () => {
@@ -412,6 +453,58 @@ describe("compile — string method passthroughs", () => {
   });
   it("compiles .matches() as a method", () => {
     expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
+  });
+  it("rejects no-arg string methods with ignored JavaScript arguments", () => {
+    for (const expr of [
+      'ctx.s.trim("ignored")',
+      'ctx.s.toLowerCase("ignored")',
+      'ctx.s.toUpperCase("ignored")',
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects one-arg string methods with missing, extra, or statically non-string arguments", () => {
+    for (const expr of [
+      "ctx.s.startsWith()",
+      "ctx.s.endsWith()",
+      "ctx.s.contains()",
+      "ctx.s.matches()",
+      'ctx.s.startsWith("x", 1)',
+      'ctx.s.endsWith("x", 1)',
+      'ctx.s.contains("x", "ignored")',
+      'ctx.s.matches("x", "ignored")',
+      "ctx.s.startsWith(ctx.n)",
+      "ctx.s.endsWith(ctx.flag)",
+      "ctx.s.contains(ctx.n)",
+      "ctx.s.matches(ctx.flag)",
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("keeps regex-literal diagnostics for .matches()", () => {
+    for (const expr of [
+      "ctx.s.matches(/foo/)",
+      "ctx.s.matches((/foo/))",
+      "ctx.s.matches((/foo/ as any))",
+      "ctx.s.matches((/foo/ satisfies any))",
+      "ctx.s.matches((<any>/foo/))",
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.REGEX_LITERAL)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("compiles .split(separator) and .split(separator, 0) identically", () => {
     expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');

@@ -98,10 +98,10 @@ The strings extension on every reference CEL runtime exposes these names. Identi
 |---|---|---|
 | `S.toLowerCase()` | `<S>.lowerAscii()` | rename |
 | `S.toUpperCase()` | `<S>.upperAscii()` | rename |
-| `S.trim()` | `<S>.trim()` | identity |
+| `S.trim()` | `<S>.trim()` | takes no arguments; JavaScript ignored arguments are rejected |
 | `S.split(P)`, `S.split(P, 0)` | identical | separator `P` must be a statically known non-empty string literal because JS `""` splitting uses UTF-16 code units while CEL runtimes split by UTF-8/rune boundaries; explicit limits are rejected except literal `0` because positive JS limits truncate while CEL keeps the unsplit remainder |
 | `S.replace(A, B)` | `<S>.replace(<A>, <B>, 1)` | requires a statically string-typed or opaque search value and a statically known replacement string literal without `$` replacement tokens; CEL's two-argument `replace` replaces every occurrence, so celscript emits an explicit limit of `1` to preserve JavaScript string-pattern first-match semantics |
-| `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | both method and function forms accepted (P3) |
+| `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | method form requires exactly one statically string-typed or opaque argument; function form `startsWith(S, P)` / etc. requires exactly two statically string-typed or opaque arguments (P3) |
 | `S.substring(start, end?)` | identical | requires one or two integer arguments; statically negative, fractional, or reversed bounds rejected because JS coerces/clamps/swaps them and CEL does not |
 | `S.charAt(I)` | identical | requires exactly one statically non-negative integer index; JS's default/extra-arg/fractional/negative-index fallback is rejected |
 | `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | requires an explicit search string and, when present, a statically non-negative integer offset; JS's missing-search/extra-arg/fractional/negative-offset behavior is rejected |

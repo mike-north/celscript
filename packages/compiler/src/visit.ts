@@ -1342,6 +1342,15 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     }
 
     if (isWhitelistedBuiltin(calleeText)) {
+      if (
+        (calleeText === "startsWith" ||
+          calleeText === "endsWith" ||
+          calleeText === "contains" ||
+          calleeText === "matches") &&
+        !validateOneStringArgumentBuiltin(calleeText, node, ctx)
+      ) {
+        return EMPTY_FRAGMENT;
+      }
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(
         compose(frag(calleeText, locOf(node.expression)), "(", args, ")"),
@@ -1392,6 +1401,30 @@ function validateStringMethodBounds(
   node: ts.CallExpression,
   ctx: EmitContext,
 ): boolean {
+  if (method === "trim" || method === "toLowerCase" || method === "toUpperCase") {
+    if (node.arguments.length > 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}()\` takes no arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.`,
+          node,
+        ),
+      );
+      return false;
+    }
+  }
+
+  if (
+    method === "startsWith" ||
+    method === "endsWith" ||
+    method === "contains" ||
+    method === "matches"
+  ) {
+    if (!validateOneStringArgumentMethod(method, node, ctx)) {
+      return false;
+    }
+  }
+
   if (method === "split") {
     if (node.arguments.length === 0) {
       ctx.diagnostics.push(
@@ -1583,6 +1616,110 @@ function validateStringMethodBounds(
   }
 
   return true;
+}
+
+function validateOneStringArgumentMethod(
+  method: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  return validateOneStringArgument(
+    `.${method}()`,
+    node,
+    node.arguments,
+    ctx,
+  );
+}
+
+function validateOneStringArgumentBuiltin(
+  name: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  if (node.arguments.length !== 2) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${name}()\` requires exactly two string arguments in celscript. JavaScript defaults, overloads, coerces, or ignores arguments in ways CEL cannot preserve.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  for (const arg of node.arguments) {
+    if (isRegexLiteralExpression(arg)) {
+      // Regex literals have a dedicated spec diagnostic; argument preflight
+      // runs before normal emission, so emit the literal before falling back.
+      emit(arg, ctx);
+      return false;
+    }
+    if (!typeHasStringValueSemantics(ctx.checker, arg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`${name}()\` arguments must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string functions require string arguments.`,
+          arg,
+        ),
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateOneStringArgument(
+  displayName: string,
+  call: ts.CallExpression,
+  args: readonly ts.Expression[],
+  ctx: EmitContext,
+  invalidArity = args.length !== 1,
+): boolean {
+  if (invalidArity) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${displayName}\` requires exactly one string argument in celscript. JavaScript defaults, overloads, coerces, or ignores arguments in ways CEL cannot preserve.`,
+        call,
+      ),
+    );
+    return false;
+  }
+  const [arg] = args;
+  if (arg && isRegexLiteralExpression(arg)) {
+    // Keep the targeted regex diagnostic even though this preflight normally
+    // rejects non-string values before the argument emitter runs.
+    emit(arg, ctx);
+    return false;
+  }
+  if (arg && !typeHasStringValueSemantics(ctx.checker, arg)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${displayName}\` argument must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string functions require a string argument.`,
+        arg,
+      ),
+    );
+    return false;
+  }
+  return true;
+}
+
+function isRegexLiteralExpression(expr: ts.Expression): boolean {
+  let current = expr;
+  for (;;) {
+    if (ts.isParenthesizedExpression(current)) {
+      current = current.expression;
+    } else if (
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current)
+    ) {
+      current = current.expression;
+    } else {
+      break;
+    }
+  }
+  return ts.isRegularExpressionLiteral(current);
 }
 
 function rejectUnsafeStaticStringIndex(

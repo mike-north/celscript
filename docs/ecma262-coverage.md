@@ -433,9 +433,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D | cast |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
-| `.toLowerCase`, `.toUpperCase` | `.lowerAscii`, `.upperAscii` | T1 baseline | strings extension (rename) |
-| `.trim` | `.trim` | T1 baseline | strings extension |
-| `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | both method and function forms accepted |
+| `.toLowerCase`, `.toUpperCase` | `.lowerAscii`, `.upperAscii` | T1 baseline | no arguments; strings extension rename |
+| `.trim` | `.trim` | T1 baseline | no arguments |
+| `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |
 | `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension |
