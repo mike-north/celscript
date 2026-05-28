@@ -3498,12 +3498,6 @@ function tryLiftLoop(
       ? " (or use `.some()` / `.every()` callback form directly)"
       : " (or use `.exists()` / `.all()` callback form directly)";
 
-  // P1 guard: `for-in` over a JS array iterates index *strings* ("0", "1",
-  // …), while CEL `.exists`/`.all` on a list iterates *values*. Lifting
-  // would silently produce different values for the loop variable. When the
-  // type checker can prove the iterable is array- or tuple-typed, reject
-  // and redirect to `for-of`. Untyped (`any`) receivers fall through so the
-  // existing for-in-over-a-map idiom keeps working without a Ctx type.
   if (ts.isForOfStatement(loop)) {
     // P1 guard: JavaScript `for-of` over a string yields code points (one
     // per iteration). CEL `.exists` / `.all` macros are defined for lists
@@ -3530,6 +3524,13 @@ function tryLiftLoop(
   }
   if (ts.isForInStatement(loop)) {
     const iterableType = ctx.checker.getTypeAtLocation(loop.expression);
+    // P1 guard: `for-in` over a JS array iterates index *strings* ("0",
+    // "1", …), while CEL `.exists`/`.all` on a list iterates *values*.
+    // Lifting would silently produce different values for the loop
+    // variable. When the type checker can prove the iterable is array- or
+    // tuple-typed, reject and redirect to `for-of`. Untyped (`any`)
+    // receivers fall through so the existing for-in-over-a-map idiom keeps
+    // working without a Ctx type.
     if (
       ctx.checker.isArrayType(iterableType) ||
       ctx.checker.isTupleType(iterableType)
