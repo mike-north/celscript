@@ -30,7 +30,13 @@ const STRING_METHOD_MAP: Record<string, string> = {
   endsWith: "endsWith",
   contains: "contains",
   matches: "matches",
-  trim: "trim",
+  // `trim` is intentionally excluded: JavaScript trims the ECMA-262
+  // WhiteSpace + LineTerminator set (which includes U+FEFF and excludes
+  // U+0085) while CEL's `trim()` uses Go `unicode.IsSpace` (which excludes
+  // U+FEFF and includes U+0085). The two Unicode whitespace definitions
+  // disagree at boundary code points, so `s.trim()` cannot preserve value
+  // equivalence. The rejection lives alongside the case-mapping guard above
+  // so the diagnostic can name the specific divergence.
   split: "split",
   replace: "replace",
   substring: "substring",
@@ -1603,6 +1609,37 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       return EMPTY_FRAGMENT;
     }
 
+    // `.trim()` — JavaScript trims the ECMA-262 WhiteSpace + LineTerminator
+    // set, which includes U+FEFF (ZWNBSP/BOM) and excludes U+0085 (NEL). The
+    // CEL strings extension's `trim()` delegates to Go `strings.TrimSpace` →
+    // `unicode.IsSpace`, which excludes U+FEFF and includes U+0085. The two
+    // whitespace sets disagree at those boundary code points, so any string
+    // that ends with a BOM or starts with a NEL (and similar) would be
+    // trimmed differently. The receiver-shape check mirrors the case-mapping
+    // rejection above: a non-string-like target gets the broader "no custom
+    // method" diagnostic, while a statically string-like target gets the
+    // targeted Unicode-divergence message.
+    if (method === "trim") {
+      if (!typeHasStringMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            `\`.trim()\` isn't supported in CEL zones: JavaScript and CEL define different Unicode whitespace sets, so the trim result is not portable. This receiver is also not statically string-like, so celscript cannot model any custom JavaScript method with that name.`,
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.trim()` isn't supported because JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085) while the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at those boundary code points, so lowering `s.trim()` would not preserve value equivalence. Normalize whitespace before entering the CEL zone, or compare against already-trimmed data.",
+          node,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
+
     // String / scalar method calls that map to a CEL method with equivalent
     // semantics. CEL accepts both function and method syntax for these, but
     // the method form reads identically to the JS source.
@@ -1766,18 +1803,9 @@ function validateStringMethodBounds(
   target: ts.Expression,
   ctx: EmitContext,
 ): boolean {
-  if (method === "trim") {
-    if (node.arguments.length > 0) {
-      ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          `\`.${method}()\` takes no arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.`,
-          node,
-        ),
-      );
-      return false;
-    }
-  }
+  // `.trim()` is rejected by the receiver-shape guard in `emitCall` before
+  // this preflight runs (see the `method === "trim"` branch alongside the
+  // case-mapping rejection); no further arity check is needed here.
 
   if (
     method === "startsWith" ||

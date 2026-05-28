@@ -435,7 +435,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
-| `.trim` | `.trim` | T1 baseline | no arguments |
+| `.trim` | ❌ | — | JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085); the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at boundary code points, so the lowering would not preserve value equivalence — pre-trim before entering the CEL zone |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |

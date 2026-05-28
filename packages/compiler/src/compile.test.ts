@@ -929,8 +929,31 @@ describe("compile — string method passthroughs", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
-  it("compiles .trim() identically", () => {
-    expect(celOf("ctx.s.trim()")).toBe("s.trim()");
+  it("rejects .trim() because the JavaScript and CEL whitespace sets diverge", () => {
+    // JavaScript `String.prototype.trim()` trims ECMA-262 WhiteSpace +
+    // LineTerminator (which includes U+FEFF/ZWNBSP and excludes U+0085/NEL),
+    // while the CEL strings extension `trim()` delegates to Go
+    // `strings.TrimSpace` → `unicode.IsSpace` (excludes U+FEFF and includes
+    // U+0085). The two trim sets diverge at the boundary, so the lowering
+    // cannot preserve `s.trim()` value equivalence on every input.
+    for (const expr of ["ctx.s.trim()", "ctx.name.trim()"]) {
+      const r = compileTyped("{ s: string; name: string }", expr);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("whitespace");
+      expect(diagnostic?.message).toContain("Unicode");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .trim() on a typed-string receiver even with no arguments", () => {
+    const r = compileTyped("{ s: string }", "ctx.s.trim()");
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("compiles .startsWith() as a method (not just builtin)", () => {
     expect(celOf('ctx.name.startsWith("admin-")')).toBe('name.startsWith("admin-")');
@@ -944,18 +967,18 @@ describe("compile — string method passthroughs", () => {
   it("compiles .matches() as a method", () => {
     expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
   });
-  it("rejects no-arg string methods with ignored JavaScript arguments", () => {
-    for (const expr of [
-      'ctx.s.trim("ignored")',
-    ]) {
-      const r = compileTyped("{ s: string }", expr);
-      expect(
-        r.diagnostics.some(
-          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        ),
-      ).toBe(true);
-      expect(r.zones[0]?.cel).toBeNull();
-    }
+  it("still rejects .trim() when extra arguments are present (covered by the no-trim rejection above)", () => {
+    // Historically `ctx.s.trim("ignored")` was the canonical "extra argument
+    // ignored by JavaScript" case. With `.trim()` fully rejected for the
+    // whitespace-set divergence, the diagnostic now fires before any
+    // arity-specific check; preserve the test as a regression guard.
+    const r = compileTyped("{ s: string }", 'ctx.s.trim("ignored")');
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("rejects one-arg string methods with missing, extra, or statically non-string arguments", () => {
     for (const expr of [
@@ -1599,9 +1622,9 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   it("works inside a macro callback (.some with a const binding)", () => {
     expect(
       celOfBlock(
-        `  return ctx.roles.some((r) => {\n    const normalized = r.trim();\n    return normalized === "admin";\n  });`
+        `  return ctx.roles.some((r) => {\n    const normalized = r.substring(0, 5);\n    return normalized === "admin";\n  });`
       )
-    ).toBe('roles.exists(r, cel.bind(normalized, r.trim(), normalized == "admin"))');
+    ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0, 5), normalized == "admin"))');
   });
 
   it("nests cel.bind inside a .map() callback", () => {
@@ -1615,10 +1638,10 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   it("nests multiple cel.binds inside a .filter() callback", () => {
     expect(
       celOfBlock(
-        `  return ctx.items.filter((i) => {\n    const cleaned = i.name.trim();\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
+        `  return ctx.items.filter((i) => {\n    const cleaned = i.name.substring(0, 5);\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
       )
     ).toBe(
-      'items.filter(i, cel.bind(cleaned, i.name.trim(), cel.bind(matches, cleaned == "ADMIN", matches)))'
+      'items.filter(i, cel.bind(cleaned, i.name.substring(0, 5), cel.bind(matches, cleaned == "ADMIN", matches)))'
     );
   });
 
@@ -2160,10 +2183,13 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
     );
     expect(r.zones[0]?.cel).toBeNull();
   });
-  it("string .includes() composes with .trim()", () => {
+  it("string .includes() composes with a chained string method (e.g. .substring())", () => {
     expect(
-      celOfTyped("{ name: string; q: string }", "ctx.name.trim().includes(ctx.q)")
-    ).toBe("name.trim().contains(q)");
+      celOfTyped(
+        "{ name: string; q: string }",
+        "ctx.name.substring(0, 5).includes(ctx.q)",
+      ),
+    ).toBe("name.substring(0, 5).contains(q)");
   });
 });
 
@@ -3029,7 +3055,7 @@ describe("compile — Object.keys patterns", () => {
   it("rejects Object.keys(m).filter/map because CEL map-key order is not stable", () => {
     for (const expr of [
       'Object.keys(ctx.labels).filter((k) => k.startsWith("env"))',
-      "Object.keys(ctx.labels).map((k) => k.trim())",
+      'Object.keys(ctx.labels).map((k) => k.substring(0, 5))',
     ]) {
       const r = compileExpr(expr);
       const d = r.diagnostics.find(

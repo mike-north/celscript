@@ -107,7 +107,8 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | TS | CEL output | Notes |
 |---|---|---|
 | `s.toLowerCase()`, `s.toUpperCase()` | **Rejected** | JavaScript case conversion is Unicode-aware, but CEL only exposes ASCII-only `lowerAscii` / `upperAscii`; normalize or case-fold before entering the CEL zone |
-| `s.trim()`, `.split("sep")`, `.split("sep", 0)` | identical | `trim()` takes no arguments; split requires a static non-empty string separator; explicit limits other than `0` are rejected |
+| 🆕 `s.trim()` | **Rejected** | JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085); the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at boundary code points, so the lowering would not preserve value equivalence; pre-trim before entering the CEL zone |
+| `.split("sep")`, `.split("sep", 0)` | identical | split requires a static non-empty string separator; explicit limits other than `0` are rejected |
 | `s.replace(a, b)` | `s.replace(a, b, 1)` | explicit string search and a static replacement literal without `$` tokens required; CEL's limit argument preserves JavaScript string-pattern first-match semantics |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | exactly one string argument; method form alongside function-form builtin |
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | exactly one string argument |
