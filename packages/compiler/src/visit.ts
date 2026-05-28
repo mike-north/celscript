@@ -1041,7 +1041,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "`Math.round()` isn't supported because JavaScript rounds negative half ties toward +Infinity (for example, `Math.round(-1.5) === -1`) while CEL `math.round()` rounds ties away from zero. Rewrite explicitly, for example with `math.floor(x + 0.5)`, if that is the rounding mode you want.",
+            "`Math.round()` isn't supported because JavaScript rounds negative half ties toward +Infinity (for example, `Math.round(-1.5) === -1`) while CEL `math.round()` rounds ties away from zero. Rewrite the TypeScript explicitly, for example with `Math.floor(x + 0.5)`, if that is the rounding mode you want.",
             node,
           ),
         );

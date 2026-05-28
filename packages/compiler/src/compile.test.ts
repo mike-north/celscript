@@ -1405,7 +1405,7 @@ describe("compile — Math namespace", () => {
         (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
       );
       expect(diagnostic?.message).toContain("negative half");
-      expect(diagnostic?.message).toContain("math.floor(x + 0.5)");
+      expect(diagnostic?.message).toContain("Math.floor(x + 0.5)");
       expect(r.zones[0]?.cel).toBeNull();
     }
   });

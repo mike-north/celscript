@@ -130,7 +130,7 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `Math.sign(x)` | `math.sign(x)` | exactly one statically number-typed argument |
 | 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | exactly one statically number-typed argument |
 
-`Math.round(x)` is rejected: JavaScript rounds negative half ties toward positive infinity, while CEL `math.round(x)` rounds ties away from zero. Write the exact rounding expression you intend, such as `math.floor(x + 0.5)`.
+`Math.round(x)` is rejected: JavaScript rounds negative half ties toward positive infinity, while CEL `math.round(x)` rounds ties away from zero. Write the exact TypeScript rounding expression you intend, such as `Math.floor(x + 0.5)`.
 
 Math calls that rely on JavaScript defaults, ignored extra arguments, or non-number `ToNumber` coercion are **rejected**. `Math.pow`, `Math.log`, `Math.exp`, and trig functions are also **rejected** — they aren't in the cel-go math extension, so emitting them would violate the capability-envelope principle.
 
