@@ -294,10 +294,63 @@ describe("compile — operators", () => {
   it("rewrites strict inequality to CEL !=", () => {
     expect(celOf('ctx.role !== "admin"')).toBe('role != "admin"');
   });
-  it("preserves logical and/or/not", () => {
-    expect(celOf("ctx.a && ctx.b")).toBe("a && b");
-    expect(celOf("ctx.a || ctx.b")).toBe("a || b");
-    expect(celOf("!ctx.a")).toBe("!a");
+  it("preserves logical and/or/not for statically boolean operands", () => {
+    expect(celOfTyped("{ a: boolean; b: boolean }", "ctx.a && ctx.b")).toBe("a && b");
+    expect(celOfTyped("{ a: boolean; b: boolean }", "ctx.a || ctx.b")).toBe("a || b");
+    expect(celOfTyped("{ a: boolean }", "!ctx.a")).toBe("!a");
+  });
+  it("rejects logical operators whose operands rely on JavaScript truthiness", () => {
+    for (const r of [
+      compileTyped("{ name: string; flag: boolean }", "ctx.name && ctx.flag"),
+      compileTyped("{ flag: boolean; name: string }", "ctx.flag && ctx.name"),
+      compileTyped("{ flag: boolean; name: string }", "ctx.flag || ctx.name"),
+      compileTyped("{ value: any; flag: boolean }", "ctx.value && ctx.flag"),
+      compileExpr("ctx.a && ctx.b"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("boolean") &&
+            d.message.includes("truthiness"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("points logical truthiness diagnostics at the invalid operand", () => {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { name: string; flag: boolean };\n` +
+      `export default expr<Ctx>((ctx) => ctx.flag || ctx.name);`;
+    const r = compile(source);
+    const diagnostic = r.diagnostics.find(
+      (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+    );
+    const expectedStart = source.indexOf("ctx.name");
+    expect(diagnostic?.range).toEqual({
+      start: expectedStart,
+      end: expectedStart + "ctx.name".length,
+    });
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects unary ! when the operand relies on JavaScript truthiness", () => {
+    for (const r of [
+      compileTyped("{ name: string }", "!ctx.name"),
+      compileTyped("{ count: number }", "!ctx.count"),
+      compileTyped("{ value: unknown }", "!ctx.value"),
+      compileTyped("{ name: string }", "!!ctx.name"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("boolean") &&
+            d.message.includes("truthiness"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("preserves typed boolean logical operators and ternary conditions", () => {
     expect(celOfTyped("{ a: boolean; b: boolean }", "ctx.a && !ctx.b || false")).toBe(
@@ -481,8 +534,26 @@ describe("compile — `in` operator", () => {
 });
 
 describe("compile — conditional", () => {
-  it("emits ternary in CEL syntax", () => {
-    expect(celOf("ctx.a ? 1 : 2")).toBe("a ? 1 : 2");
+  it("emits ternary in CEL syntax when the condition is boolean", () => {
+    expect(celOfTyped("{ a: boolean }", "ctx.a ? 1 : 2")).toBe("a ? 1 : 2");
+  });
+  it("rejects ternary conditions that rely on JavaScript truthiness", () => {
+    for (const r of [
+      compileTyped("{ name: string }", "ctx.name ? 1 : 2"),
+      compileTyped("{ count: number }", "ctx.count ? 1 : 2"),
+      compileTyped("{ maybe: boolean | null }", "ctx.maybe ? 1 : 2"),
+      compileExpr("ctx.a ? 1 : 2"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("boolean") &&
+            d.message.includes("truthiness"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 
   it("accepts typed ternaries whose branches share a CEL result type", () => {
@@ -549,9 +620,12 @@ describe("compile — array .includes()", () => {
     );
   });
   it("composes with logical operators", () => {
-    expect(celOf('ctx.tags.includes("featured") && ctx.role === "admin"')).toBe(
-      '"featured" in tags && role == "admin"'
-    );
+    expect(
+      celOfTyped(
+        "{ tags: string[]; role: string }",
+        'ctx.tags.includes("featured") && ctx.role === "admin"',
+      )
+    ).toBe('"featured" in tags && role == "admin"');
   });
   it("rejects a zero-argument .includes()", () => {
     const r = compileExpr("ctx.roles.includes()");
@@ -2697,7 +2771,7 @@ describe("compile — switch lift", () => {
   });
   it("`switch (true)` still requires a default", () => {
     const r = compileBlock(
-      `switch (true) { case ctx.x: return true; }`
+      `switch (true) { case ctx.x === true: return true; }`
     );
     expect(
       r.diagnostics.some((d) => d.message.includes("must include a `default`"))
@@ -2709,13 +2783,13 @@ describe("compile — switch lift", () => {
         `const isAdmin = ctx.role === "admin";\n` +
           `switch (true) {\n` +
           `  case isAdmin: return true;\n` +
-          `  case ctx.public: return true;\n` +
+          `  case ctx.public === true: return true;\n` +
           `  default: return false;\n` +
           `}`
       )
     ).toBe(
       'cel.bind(isAdmin, role == "admin", ' +
-        'isAdmin ? true : public ? true : false)'
+        'isAdmin ? true : public == true ? true : false)'
     );
   });
   it("rejects switch arms whose result families cannot share a CEL ternary type", () => {
@@ -2894,11 +2968,11 @@ describe("compile — switch lift, fallthrough case clauses (#2)", () => {
       expect(
         celOfBlock(
           `switch (true) {\n` +
-            `  case ctx.x: return true;\n` +
+            `  case ctx.x === true: return true;\n` +
             `  default: return false;\n` +
             `}`,
         ),
-      ).toBe("x ? true : false");
+      ).toBe("x == true ? true : false");
     });
   });
 
@@ -3135,8 +3209,8 @@ describe("compile — destructuring bindings (#8)", () => {
 
     it("expands multiple fields with a trivial receiver", () => {
       expect(
-        celOfBlock(`  const { a, b } = ctx.obj;\n  return a && b;`)
-      ).toBe("cel.bind(a, obj.a, cel.bind(b, obj.b, a && b))");
+        celOfBlock(`  const { a, b } = ctx.obj;\n  return a === true && b === true;`)
+      ).toBe("cel.bind(a, obj.a, cel.bind(b, obj.b, a == true && b == true))");
     });
 
     it("destructures the context parameter itself (the demo's ergonomic case)", () => {
@@ -3275,8 +3349,8 @@ describe("compile — destructuring bindings (#8)", () => {
     it("expands positional slots with a trivial receiver", () => {
       // Spec § 20.5: `const [a, b] = ARR;` → indexed access per slot
       expect(
-        celOfBlock(`  const [a, b] = ctx.arr;\n  return a && b;`)
-      ).toBe("cel.bind(a, arr[0], cel.bind(b, arr[1], a && b))");
+        celOfBlock(`  const [a, b] = ctx.arr;\n  return a === true && b === true;`)
+      ).toBe("cel.bind(a, arr[0], cel.bind(b, arr[1], a == true && b == true))");
     });
 
     it("rejects non-defaulted destructuring slots beyond a tuple's length", () => {
@@ -3358,10 +3432,10 @@ export default expr<Ctx>((ctx) => {
     it("introduces a temp receiver for a non-trivial array initializer", () => {
       expect(
         celOfBlock(
-          `  const [first, second] = ctx.users.filter((u) => u.active);\n  return first && second;`
+          `  const [first, second] = ctx.users.filter((u) => u.active === true);\n  return first === true && second === true;`
         )
       ).toBe(
-        "cel.bind(__t1, users.filter(u, u.active), cel.bind(first, __t1[0], cel.bind(second, __t1[1], first && second)))"
+        "cel.bind(__t1, users.filter(u, u.active == true), cel.bind(first, __t1[0], cel.bind(second, __t1[1], first == true && second == true)))"
       );
     });
 
@@ -3583,9 +3657,9 @@ export default expr<Ctx>((ctx) => {
       // composes normally with the macro's single-name binding.
       expect(
         celOf(
-          "ctx.users.some((u) => { const { active } = u; return active; })"
+          "ctx.users.some((u) => { const { active } = u; return active === true; })"
         )
-      ).toBe("users.exists(u, cel.bind(active, u.active, active))");
+      ).toBe("users.exists(u, cel.bind(active, u.active, active == true))");
     });
   });
 });

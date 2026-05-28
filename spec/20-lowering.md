@@ -43,13 +43,13 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 |---|---|---|
 | `X === Y` | `<X> == <Y>` | P1 |
 | `X !== Y` | `<X> != <Y>` | P1 |
-| `X && Y` | `<X> && <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
-| `X \|\| Y` | `<X> \|\| <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
-| `!X` | `!<X>` when `X` is statically boolean or opaque; statically non-boolean operands are rejected | P1 |
+| `X && Y` | `<X> && <Y>` when both operands are statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |
+| `X \|\| Y` | `<X> \|\| <Y>` when both operands are statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |
+| `!X` | `!<X>` when `X` is statically boolean; statically non-boolean or opaque operands are rejected | P1 + P5 |
 | `X + Y` | `<X> + <Y>` when both operands are statically numeric/opaque, both operands are statically string, or the operands match a documented branded CEL arithmetic pair; otherwise rejected | P1 |
 | `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> - <Y>`, etc. when both operands are statically numeric/opaque; `-` also accepts documented branded timestamp/duration arithmetic pairs. Statically non-numeric operands are rejected because JS numeric coercion has no CEL equivalent; `/` and `%` also reject statically zero divisors before lowering. | P1 + P5 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
-| `X ? Y : Z` when `X` is statically boolean or opaque and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known incompatible value families before lowering |
+| `X ? Y : Z` when `X` is statically boolean and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known truthiness and incompatible value families before lowering |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
 | Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
@@ -60,6 +60,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X << Y` | `math.bitShiftLeft(<X>, <Y>)`; reject static non-Int32 left operands, static shift counts outside `0..31`, or static results outside signed 32-bit range | P2 |
 | `X >> Y` | `math.bitShiftRight(<X>, <Y>)`; reject static negative or non-Int32 left operands and static shift counts outside `0..31` because CEL shifts int operands through unsigned representation | P2 |
 | `~X` | `math.bitNot(<X>)`; reject static operands that would require JS 32-bit coercion | P2 |
+
+Logical operators and ternary conditions MUST reject non-boolean, `any`, or `unknown` operands instead of lowering. JavaScript converts arbitrary operands through truthiness, and `&&` / `||` return one of their original operands; CEL boolean operators and ternary conditions require boolean inputs. Emitting those forms would either produce invalid CEL or a value that differs from JavaScript's operand-returning result.
 
 ## 20.3 Member access and structures
 
