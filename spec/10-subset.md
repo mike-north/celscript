@@ -49,8 +49,8 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Form | Status | Notes |
 |---|---|---|
-| Decimal numeric `42`, `3.14` | Supported | passes through |
-| Hex / octal / binary numeric `0xFF` / `0o17` / `0b101` | Supported | normalized to decimal at compile time |
+| Decimal numeric `42`, `3.14` | Supported when finite and CEL-range-safe | integer-looking literals that normalize outside CEL's signed 64-bit range are rejected |
+| Hex / octal / binary numeric `0xFF` / `0o17` / `0b101` | Supported when finite and CEL-range-safe | normalized to decimal at compile time; integer-looking results outside CEL's signed 64-bit range are rejected |
 | Numeric separators `1_000_000` | Supported | underscores stripped |
 | Exponent `1e6`, `0.5e-2` | Supported | TS pre-normalizes to expanded decimal |
 | BigInt `1n` | **Inherently rejected** — P4 | CEL `int` is signed 64-bit, no arbitrary-precision; use `int("…")` |

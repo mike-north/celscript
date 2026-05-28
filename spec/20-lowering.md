@@ -21,8 +21,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 
 | TS | CEL | P-marker |
 |---|---|---|
-| `42`, `3.14` | `42`, `3.14` | P1 |
-| `0xFF`, `0o17`, `0b101`, `1_000_000`, `1e6`, `0.5e-2` | Normalized to decimal: `255`, `15`, `5`, `1000000`, `1000000`, `0.005` | P2 (portability across CEL parsers) |
+| `42`, `3.14` | `42`, `3.14`; integer-looking literals outside CEL's signed 64-bit range reject before lowering | P1 + P5 |
+| `0xFF`, `0o17`, `0b101`, `1_000_000`, `1e6`, `0.5e-2` | Normalized to decimal: `255`, `15`, `5`, `1000000`, `1000000`, `0.005`; non-finite numeric literals such as `1e309` and integer-looking literals outside CEL's signed 64-bit range reject before lowering | P2 (portability across CEL parsers) + P5 |
 | `'hi'` or `"hi"` | `"hi"` (re-quoted to double) | P1 |
 | `true`, `false`, `null` | `true`, `false`, `null` | P1 |
 | `` `plain` `` | `"plain"` | P1 |

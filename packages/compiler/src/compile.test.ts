@@ -124,6 +124,41 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
     expect(celOf("1.5")).toBe("1.5");
     expect(celOf("0.5e-2")).toBe("0.005");
   });
+  it("rejects non-finite numeric literals", () => {
+    for (const r of [
+      compileExpr("1e309"),
+      compileExpr("-1e309"),
+      compileExpr("1e999 + 1"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("non-finite numeric literal"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects integer literals outside CEL's signed 64-bit range", () => {
+    for (const r of [
+      compileExpr("9223372036854775808"),
+      compileExpr("0x8000000000000000"),
+      compileExpr("1e20"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("signed 64-bit"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("allows the signed int64 minimum as a unary-minus literal", () => {
+    expect(celOf("-9223372036854775808")).toBe("-9223372036854775808");
+  });
   it("composes with arithmetic", () => {
     expect(celOf("0xFF + ctx.offset")).toBe("255 + offset");
   });
@@ -2451,6 +2486,19 @@ describe("compile — switch lift", () => {
         `switch (ctx.n) { case -1: return "neg"; default: return "pos"; }`
       )
     ).toBe('n == -1 ? "neg" : "pos"');
+  });
+  it("rejects out-of-range numeric switch labels", () => {
+    const r = compileBlock(
+      `switch (ctx.n) { case 9223372036854775808: return "huge"; default: return "other"; }`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("signed 64-bit"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("accepts a `{ return … }` block as the case body", () => {
     expect(
