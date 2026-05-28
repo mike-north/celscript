@@ -51,7 +51,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
 | `X ? Y : Z` when `X` is statically boolean and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known truthiness and incompatible value families before lowering |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
-| `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
+| `X in OBJ` where `X` is statically string-typed or opaque and `OBJ` is not an array literal or typed array | `<X> in <OBJ>` | P1 |
+| `X in OBJ` where `X` is statically non-string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5; JavaScript property-key coercion converts number keys to strings, while CEL map membership tests the key value directly |
 | Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
 | Unary `-X` | `-<X>` when `X` is statically numeric or opaque; statically non-numeric operands are rejected because JS numeric coercion has no CEL equivalent | P1 |
 | `X & Y` | `math.bitAnd(<X>, <Y>)`; reject static operands that would require JS 32-bit coercion | P2 |

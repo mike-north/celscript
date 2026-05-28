@@ -525,6 +525,26 @@ describe("compile — `in` operator", () => {
   });
   it("passes `in` through for context-variable RHS (caller takes responsibility for the operand's shape)", () => {
     expect(celOf('"admin" in ctx.roles')).toBe('"admin" in roles');
+    expect(celOfTyped("{ key: string; labels: Record<string, string> }", "ctx.key in ctx.labels")).toBe(
+      "key in labels"
+    );
+  });
+  it("rejects non-string object keys that would rely on JavaScript property-key coercion", () => {
+    for (const r of [
+      compileExpr('1 in { "1": true }'),
+      compileTyped("{ labels: Record<string, string>; id: number }", "ctx.id in ctx.labels"),
+      compileTyped("{ labels: Record<number, string>; id: number }", "ctx.id in ctx.labels"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("string") &&
+            d.message.includes("coercion"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects `val in [array literal]` and points to .includes()", () => {
     const r = compileExpr('"admin" in ["admin", "user"]');

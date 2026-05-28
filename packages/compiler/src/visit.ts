@@ -937,6 +937,16 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (!typeHasStringValueSemantics(ctx.checker, node.left)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Object/map `in` keys must be statically string-typed or opaque in celscript. JavaScript property-key coercion converts number keys to strings, while CEL map membership tests the key value directly.",
+            node.left,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       // Tier 2 lift: `"field" in obj` where the type checker knows `obj` has
       // `field` as a declared (non-index-signature) property → CEL
       // `has(obj.field)`. `has()` is CEL's idiomatic field-presence check
