@@ -1780,6 +1780,19 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
       )
     ).toBe('cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"');
   });
+  it("still allows explicit optional-chain null normalization before comparison", () => {
+    // The direct optional-chain/null comparison is rejected because CEL cannot
+    // distinguish absent-chain null from present-value null, but an explicit
+    // `?? null` documents that the author wants those cases normalized.
+    expect(
+      celOfTyped(
+        "{ user: { role: string | null } | null }",
+        "(ctx.user?.role ?? null) === null",
+      )
+    ).toBe(
+      "(cel.bind(__t1, user, __t1 == null ? null : (__t1.role == null ? null : __t1.role))) == null",
+    );
+  });
   it("works when the receiver isn't a simple identifier", () => {
     // `ctx.lookup(k)?.field` — receiver is a call expression.
     // The compiler currently rejects non-whitelisted calls so this can't be
