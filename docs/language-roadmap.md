@@ -26,7 +26,7 @@ Hosts consuming the compiled CEL must enable these extension libraries on their 
 
 | Extension | Purpose | Symbols we emit |
 |---|---|---|
-| `strings` | string helpers | `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches` (method form) |
+| `strings` | string helpers | `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches` (method form) |
 | `math` | numeric helpers | `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.sign` |
 | `bindings` | let-bindings | `cel.bind` (emitted by every `const` declaration) |
 
@@ -84,8 +84,7 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 | `str.trim()` | identity passthrough | No arguments |
 | `str.split("separator")`, `str.split("separator", 0)` | identity passthrough | Static non-empty separator required; explicit limits other than `0` rejected |
 | `str.replace(search, replacement)` | `str.replace(search, replacement, 1)` | Static replacement literals only; limit preserves JS first-match string replacement |
-| `str.toLowerCase()` | `str.lowerAscii()` | Renamed to CEL string-ext; no arguments |
-| `str.toUpperCase()` | `str.upperAscii()` | same; no arguments |
+| `str.toLowerCase()`, `str.toUpperCase()` | **Rejected** | JS is Unicode-aware; CEL `lowerAscii` / `upperAscii` would only preserve ASCII input |
 | `Math.min / max / abs / floor / ceil / round / sign` | `math.least / greatest / abs / floor / ceil / round / sign` | |
 
 ### `const` bindings inside block bodies

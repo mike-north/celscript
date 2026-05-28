@@ -105,12 +105,11 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 
 ### String methods
 
-The strings extension on every reference CEL runtime exposes these names. Identity passthroughs use the same name in CEL; renames map JS spellings to the CEL strings-ext names.
+The strings extension on every reference CEL runtime exposes these names. celscript only accepts JavaScript method spellings whose value behavior can be preserved by those CEL functions.
 
 | TS | CEL | Notes |
 |---|---|---|
-| `S.toLowerCase()` | `<S>.lowerAscii()` | rename |
-| `S.toUpperCase()` | `<S>.upperAscii()` | rename |
+| `S.toLowerCase()`, `S.toUpperCase()` | **Rejected** | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii`, so emitting those would not preserve values for non-ASCII input |
 | `S.trim()` | `<S>.trim()` | takes no arguments; JavaScript ignored arguments are rejected |
 | `S.split(P)`, `S.split(P, 0)` | identical | separator `P` must be a statically known non-empty string literal because JS `""` splitting uses UTF-16 code units while CEL runtimes split by UTF-8/rune boundaries; explicit limits are rejected except literal `0` because positive JS limits truncate while CEL keeps the unsplit remainder |
 | `S.replace(A, B)` | `<S>.replace(<A>, <B>, 1)` | requires a statically string-typed or opaque search value and a statically known replacement string literal without `$` replacement tokens; CEL's two-argument `replace` replaces every occurrence, so celscript emits an explicit limit of `1` to preserve JavaScript string-pattern first-match semantics |

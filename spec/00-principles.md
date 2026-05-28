@@ -59,6 +59,8 @@ This makes celscript output portable across every major CEL runtime (cel-go, cel
 
 If a future principle change widens the envelope (e.g. to include the `optionals` extension), it MUST be a major-version bump and the spec MUST add the new extension to this table.
 
+Extension availability is not enough to accept a TypeScript spelling. For example, `lowerAscii` and `upperAscii` are in the CEL strings extension, but JavaScript `.toLowerCase()` / `.toUpperCase()` are Unicode-aware and therefore MUST be rejected rather than lowered to ASCII-only CEL helpers.
+
 ### Validation handle
 
 For every form listed in [`20-lowering.md`](./20-lowering.md), the right-hand-side CEL MUST parse and type-check under a CEL environment configured with exactly the four-set envelope. Any out-of-envelope reference in the conformance test suite is a P2 violation.

@@ -22,12 +22,10 @@ import {
  * JS method names on string/array targets that lower directly to a CEL method
  * on the same target. Source `t.method(args)` → CEL `t.<MAP[method]>(args)`.
  *
- * The mappings are split into "identity" (same name, same semantics in CEL's
- * string standard/extension library) and "renames" (where JS spelling reaches
- * a differently-named CEL function with matching semantics).
+ * These mappings are limited to methods whose JavaScript behavior can be
+ * preserved by the CEL strings extension.
  */
 const STRING_METHOD_MAP: Record<string, string> = {
-  // Identity — both JS and CEL string libs use these names
   startsWith: "startsWith",
   endsWith: "endsWith",
   contains: "contains",
@@ -39,9 +37,6 @@ const STRING_METHOD_MAP: Record<string, string> = {
   charAt: "charAt",
   indexOf: "indexOf",
   lastIndexOf: "lastIndexOf",
-  // Renames — JS spelling reaches the CEL string-extension function name
-  toLowerCase: "lowerAscii",
-  toUpperCase: "upperAscii",
 };
 
 /**
@@ -1447,9 +1442,30 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
     }
 
-    // String / scalar method calls that map 1:1 (or via a rename) to a CEL
-    // method of the same name. CEL accepts both function and method syntax for
-    // these, but the method form reads identically to the JS source.
+    if (method === "toLowerCase" || method === "toUpperCase") {
+      if (!typeHasStringMethodSemantics(ctx.checker, target)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+            `\`.${method}()\` is only supported on string receivers. Other receiver types may have custom JavaScript methods that CEL cannot model.`,
+            node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}()\` isn't supported because JavaScript applies Unicode case mapping, but CEL only exposes ASCII case conversion (\`lowerAscii\` / \`upperAscii\`). Normalize or case-fold strings before entering the CEL zone, or compare already-normalized ASCII data.`,
+          node,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
+
+    // String / scalar method calls that map to a CEL method with equivalent
+    // semantics. CEL accepts both function and method syntax for these, but
+    // the method form reads identically to the JS source.
     const stringMethodCel = STRING_METHOD_MAP[method];
     if (stringMethodCel !== undefined) {
       if (!typeHasStringMethodSemantics(ctx.checker, target)) {
@@ -1603,7 +1619,7 @@ function validateStringMethodBounds(
   node: ts.CallExpression,
   ctx: EmitContext,
 ): boolean {
-  if (method === "trim" || method === "toLowerCase" || method === "toUpperCase") {
+  if (method === "trim") {
     if (node.arguments.length > 0) {
       ctx.diagnostics.push(
         diag(

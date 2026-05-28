@@ -104,8 +104,7 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `s.toLowerCase()` | `s.lowerAscii()` | rename to CEL strings-ext function; no arguments |
-| `s.toUpperCase()` | `s.upperAscii()` | rename; no arguments |
+| `s.toLowerCase()`, `s.toUpperCase()` | **Rejected** | JavaScript case conversion is Unicode-aware, but CEL only exposes ASCII-only `lowerAscii` / `upperAscii`; normalize or case-fold before entering the CEL zone |
 | `s.trim()`, `.split("sep")`, `.split("sep", 0)` | identical | `trim()` takes no arguments; split requires a static non-empty string separator; explicit limits other than `0` are rejected |
 | `s.replace(a, b)` | `s.replace(a, b, 1)` | explicit string search and a static replacement literal without `$` tokens required; CEL's limit argument preserves JavaScript string-pattern first-match semantics |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | exactly one string argument; method form alongside function-form builtin |
@@ -594,7 +593,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 
 The compiled CEL relies on three standard extension libraries being enabled on the host:
 
-- **strings** — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
+- **strings** — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
 - **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
 - **bindings** — `cel.bind` (every `const` declaration uses this)
 
@@ -644,5 +643,5 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
 | 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |
 | 2026-05-28 | Numeric operator guard | Binary numeric operators (`+ - * / %`) now reject statically non-numeric operands instead of relying on JavaScript numeric coercion that CEL arithmetic cannot preserve |
-| 2026-05-13 | Tier 1 baseline | `const` bindings, template literal lowering, `Math.{min,max,abs,floor,ceil,round,sign}`, `.includes()`, `.length` → `size`, `.toLowerCase/.toUpperCase/.trim/.split/.replace` method forms, type-only annotation stripping, explicit rejections of `let`/`var`/`==`/etc. |
+| 2026-05-13 | Tier 1 baseline | `const` bindings, template literal lowering, `Math.{min,max,abs,floor,ceil,round,sign}`, `.includes()`, `.length` → `size`, `.trim/.split/.replace` method forms, type-only annotation stripping, explicit rejections of `let`/`var`/`==`/etc. |
 | 2026-05-13 | v0 surface | Core operators, primitive literals, member access, array macros, `cel()` zone marker (later renamed to `expr()`), function-form builtins |

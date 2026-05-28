@@ -433,7 +433,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D | cast |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
-| `.toLowerCase`, `.toUpperCase` | `.lowerAscii`, `.upperAscii` | T1 baseline | no arguments; strings extension rename |
+| `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | `.trim` | T1 baseline | no arguments |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |

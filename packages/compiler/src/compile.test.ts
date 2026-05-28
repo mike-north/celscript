@@ -714,11 +714,16 @@ describe("compile — .length", () => {
 });
 
 describe("compile — string method passthroughs", () => {
-  it("compiles .toLowerCase() to .lowerAscii()", () => {
-    expect(celOf("ctx.name.toLowerCase()")).toBe("name.lowerAscii()");
-  });
-  it("compiles .toUpperCase() to .upperAscii()", () => {
-    expect(celOf("ctx.name.toUpperCase()")).toBe("name.upperAscii()");
+  it("rejects JavaScript Unicode case conversion", () => {
+    for (const expr of ["ctx.name.toLowerCase()", "ctx.name.toUpperCase()"]) {
+      const r = compileExpr(expr);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("Unicode");
+      expect(diagnostic?.message).toContain("ASCII");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("compiles .trim() identically", () => {
     expect(celOf("ctx.s.trim()")).toBe("s.trim()");
@@ -738,8 +743,6 @@ describe("compile — string method passthroughs", () => {
   it("rejects no-arg string methods with ignored JavaScript arguments", () => {
     for (const expr of [
       'ctx.s.trim("ignored")',
-      'ctx.s.toLowerCase("ignored")',
-      'ctx.s.toUpperCase("ignored")',
     ]) {
       const r = compileTyped("{ s: string }", expr);
       expect(
@@ -1146,9 +1149,9 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   it("works inside a macro callback (.some with a const binding)", () => {
     expect(
       celOfBlock(
-        `  return ctx.roles.some((r) => {\n    const normalized = r.toLowerCase();\n    return normalized === "admin";\n  });`
+        `  return ctx.roles.some((r) => {\n    const normalized = r.trim();\n    return normalized === "admin";\n  });`
       )
-    ).toBe('roles.exists(r, cel.bind(normalized, r.lowerAscii(), normalized == "admin"))');
+    ).toBe('roles.exists(r, cel.bind(normalized, r.trim(), normalized == "admin"))');
   });
 
   it("nests cel.bind inside a .map() callback", () => {
@@ -1162,10 +1165,10 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   it("nests multiple cel.binds inside a .filter() callback", () => {
     expect(
       celOfBlock(
-        `  return ctx.items.filter((i) => {\n    const upper = i.name.toUpperCase();\n    const matches = upper === "ADMIN";\n    return matches;\n  });`
+        `  return ctx.items.filter((i) => {\n    const cleaned = i.name.trim();\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
       )
     ).toBe(
-      'items.filter(i, cel.bind(upper, i.name.upperAscii(), cel.bind(matches, upper == "ADMIN", matches)))'
+      'items.filter(i, cel.bind(cleaned, i.name.trim(), cel.bind(matches, cleaned == "ADMIN", matches)))'
     );
   });
 
@@ -1617,10 +1620,10 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
     );
     expect(r.zones[0]?.cel).toBeNull();
   });
-  it("string .includes() composes with .toLowerCase()", () => {
+  it("string .includes() composes with .trim()", () => {
     expect(
-      celOfTyped("{ name: string; q: string }", "ctx.name.toLowerCase().includes(ctx.q)")
-    ).toBe("name.lowerAscii().contains(q)");
+      celOfTyped("{ name: string; q: string }", "ctx.name.trim().includes(ctx.q)")
+    ).toBe("name.trim().contains(q)");
   });
 });
 
@@ -2317,7 +2320,7 @@ describe("compile — Object.keys patterns", () => {
   it("rejects Object.keys(m).filter/map because CEL map-key order is not stable", () => {
     for (const expr of [
       'Object.keys(ctx.labels).filter((k) => k.startsWith("env"))',
-      "Object.keys(ctx.labels).map((k) => k.toLowerCase())",
+      "Object.keys(ctx.labels).map((k) => k.trim())",
     ]) {
       const r = compileExpr(expr);
       const d = r.diagnostics.find(
@@ -3870,22 +3873,22 @@ describe("compile — tail-call recursion fold (#3)", () => {
       const cel = celOfZone({
         zone:
           `import { expr } from "@mike-north/celscript-core";\n` +
-          `import { allLowercase } from "./helpers";\n` +
+          `import { allUnprefixed } from "./helpers";\n` +
           `export type Ctx = { tokens: string[] };\n` +
-          `export default expr<Ctx>((ctx) => allLowercase(ctx.tokens));`,
+          `export default expr<Ctx>((ctx) => allUnprefixed(ctx.tokens));`,
         helpers: {
           "/helpers.ts":
             `import { celFn } from "@mike-north/celscript-core";\n` +
-            `export const allLowercase = celFn((tokens: string[]): boolean => {\n` +
+            `export const allUnprefixed = celFn((tokens: string[]): boolean => {\n` +
             `  if (tokens.length === 0) return true;\n` +
             `  const [head, ...tail] = tokens;\n` +
-            `  if (head !== head.toLowerCase()) return false;\n` +
-            `  return allLowercase(tail);\n` +
+            `  if (head.startsWith("_")) return false;\n` +
+            `  return allUnprefixed(tail);\n` +
             `});`,
         },
       });
       expect(cel).toBe(
-        `tokens.all(head, !(head != head.lowerAscii()))`,
+        `tokens.all(head, !(head.startsWith("_")))`,
       );
     });
 

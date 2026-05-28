@@ -35,7 +35,7 @@ This is the load-bearing contract. The whole product proposition — "write Type
 The supported extension libraries are:
 
 - **CEL spec core** — operators, ternary, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, the type casts (`int`, `double`, `string`, `bool`, etc.), `size()`.
-- **strings** extension — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`.
+- **strings** extension — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`.
 - **math** extension — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.sign`, `math.bitAnd`, etc.
 - **bindings** extension — `cel.bind`.
 
@@ -46,7 +46,7 @@ If a TS feature would require us to invent a custom CEL function or assume somet
 **Examples in action**
 
 - ✅ `Math.min(a, b)` → `math.least(a, b)` — uses the math extension that hosts already enable.
-- ✅ `s.toLowerCase()` → `s.lowerAscii()` — uses the strings extension.
+- ❌ `s.toLowerCase()` / `s.toUpperCase()` are rejected — JavaScript case conversion is Unicode-aware, but CEL only exposes ASCII-only case helpers.
 - 🟡 `**` exponentiation is deferred to Tier 3 only after we confirm `math.pow` is in the math extension. If it weren't, we'd reject `**` permanently.
 - ❌ `JSON.parse` is rejected — no CEL extension provides JSON parsing across runtimes.
 

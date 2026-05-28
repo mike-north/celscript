@@ -2,7 +2,7 @@
 
 Concrete, batched plan for the **remaining** Tier 1 work — purely syntactic features that don't require the type checker. Each batch is sized to land as a focused commit, with its own tests and a principles check against [principles.md](./principles.md).
 
-Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.toLowerCase`/`.toUpperCase`/`.trim`/`.split`/`.replace`/etc.), `Math.{min,max,abs,floor,ceil,round,sign}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
+Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.trim`/`.split`/`.replace`/etc.), `Math.{min,max,abs,floor,ceil,round,sign}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
 
 What follows is everything in Tier 1 that's **not yet shipped**, ordered by smallest blast radius first so each batch can land independently.
 
@@ -188,7 +188,7 @@ Yes — extend [`@mike-north/celscript-core/builtins`](../packages/core/src/buil
 - `Boolean(ctx.x)` → `bool(x)`
 - `Number(ctx.s)` → `double(s)`
 - Explicit `int(ctx.s)` and `double(ctx.s)` work from the new builtins
-- `String(ctx.s).toLowerCase()` composes correctly
+- `String(ctx.s).trim()` composes correctly
 
 ### Principles check
 
