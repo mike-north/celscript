@@ -189,7 +189,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Operator | celscript | Notes |
 |---|---|---|
 | `<`, `<=`, `>`, `>=` | ✅ | T1 baseline |
-| `in` | 🟡 | T1 + T2/J — over object/map values: passes through; over a string-literal key with a typed receiver: lifts to `has(obj.field)`; over an array literal: `CEL009 IN_OVER_ARRAY` because JS checks index properties and CEL checks value membership (P1 divergence) |
+| `in` | 🟡 | T1 + T2/J — over object/map values with statically string/opaque keys: passes through; over a string-literal key with a typed receiver: lifts to `has(obj.field)`; over statically non-string object keys: rejected because JS property-key coercion is not CEL map membership; over an array literal: `CEL009 IN_OVER_ARRAY` because JS checks index properties and CEL checks value membership (P1 divergence) |
 | `instanceof` | ❌ | prototype-chain lookup has no CEL analogue (P4) |
 
 ### 13.11 Equality
