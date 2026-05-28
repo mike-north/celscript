@@ -148,7 +148,7 @@ Math calls that rely on JavaScript defaults, ignored extra arguments, or non-num
 | TS | CEL output | Notes |
 |---|---|---|
 | 🆕 `String(x)` | `string(x)` | JS-style cast for statically string, number, or boolean operands |
-| 🆕 `Number(x)` | `double(x)` | only for statically number operands. Use explicit `double(x)` when you want CEL runtime parsing/casting |
+| 🆕 `Number(x)` | `double(x)`; static `Number(-0)` emits `-0.0` | only for statically number operands. Use explicit `double(x)` when you want CEL runtime parsing/casting |
 | 🆕 `Boolean(x)` | `bool(x)` | only for statically boolean operands; JS truthiness coercion is rejected |
 
 Unknown identifier calls (anything not in the whitelist or a recognised method) emit `CEL003 NON_WHITELISTED_CALL`.

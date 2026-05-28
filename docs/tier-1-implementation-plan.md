@@ -152,7 +152,7 @@ Identity mappings are one-line additions to `STRING_METHOD_MAP`. The `charAt` re
 |---|---|
 | `String(x)` | `string(x)` for statically string/number/boolean operands |
 | `Boolean(x)` | `bool(x)` for statically boolean operands |
-| `Number(x)` | `double(x)` for statically number operands |
+| `Number(x)` | `double(x)` for statically number operands; static `Number(-0)` emits `-0.0` |
 
 ### Implementation
 

@@ -1618,6 +1618,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       if (!validateJsStyleCast(calleeText, arg, node, ctx)) {
         return EMPTY_FRAGMENT;
       }
+      if (calleeText === "Number" && Object.is(staticNumericLiteralValue(arg), -0)) {
+        return wrap(frag("-0.0", locOf(arg)), locOf(node));
+      }
       return wrap(compose(`${celCast}(`, emit(arg, ctx), ")"), locOf(node));
     }
 
