@@ -93,6 +93,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `S.concat(X, Y, …)` where `S` and every arg are statically string-like | `<S> + <X> + <Y> + …` |
 | `.concat(X, Y, …)` on an untyped receiver | `<RECEIVER> + <X> + <Y> + …` (untyped fallback) |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
+| `S + X` where one side can be statically string-like but both sides are not statically string-like | **reject** `DISALLOWED_SYNTAX` — JS string coercion is not CEL `+` |
 
 ### Relational comparisons
 
@@ -419,6 +420,8 @@ The check fires for `===` / `!==` only. Branded types are structurally `string &
 #### Arithmetic
 
 TypeScript's `+` and `-` operators on string-extended types always return `string` — the brand intersection is **not** preserved through arithmetic. The CEL evaluator still treats the lowered expression with the correct value semantics (`timestamp + duration` evaluates as a CEL timestamp), but the TS view of the resulting binding is widened to plain `string`. The "TS type" column documents what TS infers; the "CEL value" column documents what CEL computes.
+
+Binary `+` with a branded operand MUST match one of the rows below. Other brand-plus combinations are rejected before lowering because TypeScript would use JavaScript string coercion while CEL would attempt timestamp/duration/bytes arithmetic.
 
 | TS | CEL | CEL value | TS type of the resulting binding |
 |---|---|---|---|

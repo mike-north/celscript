@@ -21,7 +21,7 @@ Symbols:
 |---|---|---|
 | `===`, `!==` | `==`, `!=` | strict equality only — `==`/`!=` are rejected (would diverge under JS coercion) |
 | `&&`, `\|\|`, `!` | identical | operands must be statically boolean or opaque; JS truthiness on strings, numbers, nullish values, or objects is rejected |
-| `+`, `-`, `*`, `/`, `%` | identical | works on numbers; `+` also concatenates strings and lists/maps |
+| `+`, `-`, `*`, `/`, `%` | identical where operand families match | works on numbers; `+` also concatenates statically string-like pairs and lists/maps. String/brand coercion forms are rejected. |
 | `<`, `<=`, `>`, `>=` | identical where operand families match | mixed string/number/boolean/brand coercion forms are rejected |
 | `?:` ternary | identical | condition must be statically boolean or opaque |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
@@ -523,7 +523,7 @@ event.at.getFullYear() == 2026
 - `duration(d)` → `duration("<d>")` — validates CEL duration grammar (`60s`, `1h30m`, `100ms`, `-2h`)
 - `bytes(b)` → `bytes(b"<b>")` — CEL byte-literal syntax; non-printable bytes escaped as `\xHH`
 
-**Operators.** Comparison and arithmetic between two branded values of the same type pass through. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` is rejected by the brand-disagreement check with `CEL010 STATIC_TYPE_MISMATCH` — even though the brand is structurally a string, the CEL runtime representations diverge.
+**Operators.** Comparison and equality between two branded values of the same type pass through. Branded arithmetic is limited to the timestamp/duration/bytes pairs below. Mixing a branded type with a plain `string` / `number` / `Date` in `===` or `!==` is rejected by the brand-disagreement check with `CEL010 STATIC_TYPE_MISMATCH` — even though the brand is structurally a string, the CEL runtime representations diverge.
 
 ```ts
 // Allowed

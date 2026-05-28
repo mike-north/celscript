@@ -1224,6 +1224,74 @@ describe("compile — strict equality between disjoint types (Tier 2 batch I)", 
   });
 });
 
+describe("compile — binary plus string coercion", () => {
+  it("passes typed numeric addition and string concatenation through", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a + ctx.b")).toBe(
+      "a + b"
+    );
+    expect(celOfTyped("{ a: string; b: string }", "ctx.a + ctx.b")).toBe(
+      "a + b"
+    );
+  });
+
+  it("rejects typed string plus non-string operands", () => {
+    for (const r of [
+      compileTyped("{ s: string; n: number }", "ctx.s + ctx.n"),
+      compileTyped("{ n: number; s: string }", "ctx.n + ctx.s"),
+      compileTyped("{ s: string; flag: boolean }", "ctx.s + ctx.flag"),
+      compileTyped("{ s: string; value: any }", "ctx.s + ctx.value"),
+      compileTyped("{ x: string | number; n: number }", "ctx.x + ctx.n"),
+      compileTyped("{ x: string | number; s: string }", "ctx.x + ctx.s"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects binary plus between branded CEL values and plain strings or numbers", () => {
+    for (const r of [
+      compile(
+        `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { t: Timestamp; suffix: string };\n` +
+          `export default expr<Ctx>((ctx) => ctx.t + ctx.suffix);`,
+      ),
+      compile(
+        `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+          `type Ctx = { d: Duration; n: number };\n` +
+          `export default expr<Ctx>((ctx) => ctx.d + ctx.n);`,
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects constrained generic branded plus pairs that are not documented CEL arithmetic", () => {
+    const r = compile(
+      `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+        `export default expr(<T extends Duration>(ctx: { d: T; n: number }) => ctx.d + ctx.n);`,
+    );
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("leaves untyped plus alone when the checker cannot prove a coercion hazard", () => {
+    expect(celOf("ctx.a + ctx.b")).toBe("a + b");
+  });
+});
+
 describe("compile — has() lift for `k in obj` (Tier 2 batch J)", () => {
   it("lifts `\"field\" in obj` to `has(obj.field)` when the field is declared", () => {
     expect(
@@ -1682,11 +1750,11 @@ describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => 
     );
   });
   it("does NOT fuse when the optional chain is hidden behind a non-pass-through expression", () => {
-    // `(a?.b + "x") ?? d` — the LHS of `??` is a BinaryExpression, not an
+    // `(a?.b + x) ?? d` — the LHS of `??` is a BinaryExpression, not an
     // optional chain at the top. Fall through to default. Author's parens
     // around the addition are preserved on emit.
-    expect(celOf('(ctx.a?.b + "x") ?? "z"')).toBe(
-      'cel.bind(__t1, (cel.bind(__t2, a, __t2 == null ? null : __t2.b) + "x"), __t1 == null ? "z" : __t1)'
+    expect(celOf("(ctx.a?.b + ctx.x) ?? ctx.d")).toBe(
+      "cel.bind(__t1, (cel.bind(__t2, a, __t2 == null ? null : __t2.b) + x), __t1 == null ? d : __t1)"
     );
   });
   it("composes correctly when used inside a larger expression", () => {

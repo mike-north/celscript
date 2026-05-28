@@ -667,6 +667,15 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         locOf(node),
       );
     case ts.SyntaxKind.PlusToken:
+      if (!validateBinaryPlus(node, ctx)) return EMPTY_FRAGMENT;
+      return wrap(
+        compose(
+          emit(node.left, ctx),
+          ` ${node.operatorToken.getText()} `,
+          emit(node.right, ctx),
+        ),
+        locOf(node),
+      );
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
     case ts.SyntaxKind.SlashToken:
@@ -3006,6 +3015,91 @@ function concatArgShape(checker: ts.TypeChecker, t: ts.Type): "list" | "scalar" 
   return typeHasKnownListSemanticsType(checker, t, new Set()) ? "list" : "scalar";
 }
 
+function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolean {
+  // Generic operands must be judged by their constraints, because CEL brand
+  // safety is about every possible runtime value of the type parameter.
+  const leftType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.left));
+  const rightType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.right));
+  if (isAllowedBrandedPlus(leftType, rightType)) return true;
+
+  if (
+    typeHasAnyBrandedCelType(ctx.checker, leftType) ||
+    typeHasAnyBrandedCelType(ctx.checker, rightType)
+  ) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Binary `+` with CEL branded values is only supported for documented CEL arithmetic: `Timestamp + Duration`, `Duration + Duration`, and `Bytes + Bytes`. Other combinations rely on JavaScript string coercion that CEL cannot preserve.",
+        node.operatorToken,
+      ),
+    );
+    return false;
+  }
+
+  const leftCanBeString = typeCanBeKnownStringSemanticsType(
+    ctx.checker,
+    leftType,
+    new Set(),
+  );
+  const rightCanBeString = typeCanBeKnownStringSemanticsType(
+    ctx.checker,
+    rightType,
+    new Set(),
+  );
+  if (!leftCanBeString && !rightCanBeString) return true;
+
+  if (
+    typeHasKnownStringSemanticsType(ctx.checker, leftType, new Set()) &&
+    typeHasKnownStringSemanticsType(ctx.checker, rightType, new Set())
+  ) {
+    return true;
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Binary `+` involving a string must have statically string operands on both sides. JavaScript coerces non-string values to strings, but CEL `+` does not.",
+      node.operatorToken,
+    ),
+  );
+  return false;
+}
+
+function isAllowedBrandedPlus(left: ts.Type, right: ts.Type): boolean {
+  return (
+    (isBrandedType(left, "Timestamp") && isBrandedType(right, "Duration")) ||
+    (isBrandedType(left, "Duration") && isBrandedType(right, "Duration")) ||
+    (isBrandedType(left, "Bytes") && isBrandedType(right, "Bytes"))
+  );
+}
+
+function typeWithBaseConstraint(checker: ts.TypeChecker, t: ts.Type): ts.Type {
+  return checker.getBaseConstraintOfType(t) ?? t;
+}
+
+function typeHasAnyBrandedCelType(checker: ts.TypeChecker, t: ts.Type): boolean {
+  return (
+    typeCanBeBrandedType(t, "Timestamp", checker) ||
+    typeCanBeBrandedType(t, "Duration", checker) ||
+    typeCanBeBrandedType(t, "Bytes", checker)
+  );
+}
+
+function typeCanBeBrandedType(
+  t: ts.Type,
+  brandName: "Timestamp" | "Duration" | "Bytes",
+  checker?: ts.TypeChecker,
+): boolean {
+  if (isBrandedType(t, brandName)) return true;
+  const constraint = checker?.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) return typeCanBeBrandedType(constraint, brandName, checker);
+  if (t.isUnion()) return t.types.some((part) => typeCanBeBrandedType(part, brandName, checker));
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeCanBeBrandedType(part, brandName, checker));
+  }
+  return false;
+}
+
 /**
  * Detect `typeof X === "T"` / `typeof X !== "T"` and the reversed forms
  * `"T" === typeof X`. Returns the operand and the tag string when the
@@ -3593,6 +3687,30 @@ function typeHasKnownStringSemanticsType(
   const constraint = checker.getBaseConstraintOfType(t);
   if (constraint && constraint !== t) {
     return typeHasKnownStringSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
+}
+
+function typeCanBeKnownStringSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.some((part) => typeCanBeKnownStringSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeCanBeKnownStringSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeCanBeKnownStringSemanticsType(checker, constraint, seen);
   }
   return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
 }
