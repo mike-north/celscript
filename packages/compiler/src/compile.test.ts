@@ -2888,6 +2888,54 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
       )
     ).toBe('labels.exists(k, k == "env")');
   });
+  it("rejects `for-of` over a typed string (CEL has no string-element macro)", () => {
+    // JavaScript iterates a string by Unicode code point. CEL `.exists` and
+    // `.all` are defined for lists and maps only — there is no
+    // `<string>.exists(c, …)` overload, so lifting would emit invalid CEL
+    // and error at evaluation time.
+    const r = compileTypedBlock(
+      "{ s: string }",
+      `for (const c of ctx.s) { if (c === "x") return true; }\nreturn false;`,
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("string-element macro"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects `for-in` over a typed string (same hazard as `for-of` over a string)", () => {
+    const r = compileTypedBlock(
+      "{ s: string }",
+      `for (const k in ctx.s) { if (k === "0") return true; }\nreturn false;`,
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("string-element macro"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects `for-of` over a branded Timestamp (string-backed)", () => {
+    const source =
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { t: Timestamp };\n` +
+      `export default expr<Ctx>((ctx) => {\n` +
+      `for (const c of ctx.t) { if (c === "x") return true; }\nreturn false;\n});`;
+    const r = compile(source);
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("string-element macro"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
 });
 
 describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {

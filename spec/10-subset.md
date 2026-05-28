@@ -186,6 +186,7 @@ A `for-of` or `for-in` loop MUST satisfy ALL of the following to lift to `.exist
 | Trailing return | The statement immediately after the loop MUST be `return <bool-literal>;`. |
 | Bool-literal opposition | The if-return and the trailing return MUST be opposite booleans (one `true`, one `false`). |
 | `for-in` over an array (type-aware P1 guard) | When the TypeChecker can prove the iterable is `Array<T>` / `ReadonlyArray<T>` / tuple, the lift MUST reject with `DISALLOWED_SYNTAX` and redirect to `for-of`. |
+| `for-of` / `for-in` over a string (type-aware P1 guard) | When the TypeChecker can prove the iterable is statically string-like (including branded `Timestamp` / `Duration` / `Bytes`, which are string-backed), the lift MUST reject with `DISALLOWED_SYNTAX`. CEL `.exists` / `.all` macros are defined for lists and maps only — there is no string-element macro — so emitting `<str>.exists(c, …)` would error at evaluation time. |
 | `for await (… of …)` | **Inherently rejected** — CEL has no asynchrony. |
 
 Anything else emits `DISALLOWED_SYNTAX` with a message pointing at the `.some()` / `.every()` callback form.

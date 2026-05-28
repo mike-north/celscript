@@ -3504,6 +3504,30 @@ function tryLiftLoop(
   // type checker can prove the iterable is array- or tuple-typed, reject
   // and redirect to `for-of`. Untyped (`any`) receivers fall through so the
   // existing for-in-over-a-map idiom keeps working without a Ctx type.
+  if (ts.isForOfStatement(loop)) {
+    // P1 guard: JavaScript `for-of` over a string yields code points (one
+    // per iteration). CEL `.exists` / `.all` macros are defined for lists
+    // and maps only — there is no string-element macro — so lifting the
+    // loop would emit `s.exists(c, …)` on a CEL string and error at
+    // evaluation time. Reject when the type checker proves the iterable is
+    // statically string-like (which also covers branded `Timestamp` /
+    // `Duration` / `Bytes`, since those are string-backed). Untyped
+    // (`any` / `unknown`) iterables fall through so the existing untyped
+    // lift continues to work.
+    const iterableType = ctx.checker.getTypeAtLocation(loop.expression);
+    if (
+      typeHasStringLengthSemanticsType(ctx.checker, iterableType, new Set())
+    ) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-of` over a string isn't supported because CEL `.exists` / `.all` macros are defined for lists and maps only — there is no string-element macro, so lifting the loop would error at evaluation time. JavaScript iterates strings by Unicode code point; if you need to test characters, split the work into separate string predicates (`.startsWith`, `.contains`, `.matches`, etc.) or precompute the iteration outside the CEL zone.",
+          loop.expression,
+        ),
+      );
+      return null;
+    }
+  }
   if (ts.isForInStatement(loop)) {
     const iterableType = ctx.checker.getTypeAtLocation(loop.expression);
     if (
@@ -3516,6 +3540,21 @@ function tryLiftLoop(
           "`for-in` over an array iterates index strings (\"0\", \"1\", …) in JS, but CEL `.exists` / `.all` on a list iterates values — the TypeScript source and the compiled CEL would evaluate differently. Use `for (const x of …)` to iterate values, or `.some()` / `.every()` callback form directly.",
           loop.expression
         )
+      );
+      return null;
+    }
+    // P1 guard: `for-in` over a JS string enumerates the index strings
+    // ("0", "1", …) of each UTF-16 code unit. CEL has no string-key macro,
+    // and `s.exists(k, …)` on a CEL string would error at evaluation time.
+    if (
+      typeHasStringLengthSemanticsType(ctx.checker, iterableType, new Set())
+    ) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over a string isn't supported because CEL `.exists` / `.all` macros are defined for lists and maps only — there is no string-element macro, so the lift would error at evaluation time. JavaScript's index-string enumeration over a string has no CEL analogue; restructure as `.some()` / `.every()` over a list or use the string method that captures the intent (`.contains`, `.matches`, etc.).",
+          loop.expression,
+        ),
       );
       return null;
     }
