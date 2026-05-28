@@ -1402,7 +1402,10 @@ describe("compile — Math namespace", () => {
       "cel.bind(__t1, double(-1.5), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
     );
     expect(celOfTyped("{ x: number }", "Math.round(-0)")).toBe(
-      "cel.bind(__t1, double(-0), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+      "cel.bind(__t1, double(-0.0), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+    );
+    expect(celOfTyped("{ x: number }", "Math.round(+(-0 as number))")).toBe(
+      "cel.bind(__t1, double(-0.0), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
     );
   });
   it("compiles Math.sqrt", () => {

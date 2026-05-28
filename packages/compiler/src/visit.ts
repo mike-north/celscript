@@ -2025,12 +2025,18 @@ function emitMathRoundCall(node: ts.CallExpression, ctx: EmitContext): Fragment 
   if (!arg) return EMPTY_FRAGMENT;
 
   const name = freshBindName(ctx);
-  const value = emit(arg, ctx);
+  const staticValue = staticNumericLiteralValue(arg);
+  const value =
+    staticValue !== null && Object.is(staticValue, -0) ? frag("-0.0", locOf(arg)) : emit(arg, ctx);
 
   // ECMAScript `Math.round` is `floor(x + 0.5)` except for signed-zero
   // results. CEL `math.round` uses a different tie mode, so bind a double
   // once, preserve +/-0 directly, and handle the `[-0.5, 0)` window where
   // JavaScript returns `-0`.
+  //
+  // Static `-0` must be normalized before the `double(...)` cast: in CEL,
+  // `double(-0)` is allowed to become positive zero, while `double(-0.0)`
+  // preserves the source's JavaScript signed-zero result.
   return wrap(
     compose(
       "cel.bind(",
@@ -2333,10 +2339,9 @@ function staticNumericLiteralValue(node: ts.Expression | undefined): number | nu
   if (
     ts.isPrefixUnaryExpression(unwrapped) &&
     (unwrapped.operator === ts.SyntaxKind.MinusToken ||
-      unwrapped.operator === ts.SyntaxKind.PlusToken) &&
-    ts.isNumericLiteral(unwrapped.operand)
+      unwrapped.operator === ts.SyntaxKind.PlusToken)
   ) {
-    const value = staticNumericLiteralTextValue(unwrapped.operand.text);
+    const value = staticNumericLiteralValue(unwrapped.operand);
     if (value === null) return null;
     return unwrapped.operator === ts.SyntaxKind.MinusToken ? -value : value;
   }
