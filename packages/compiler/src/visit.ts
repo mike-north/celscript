@@ -4966,18 +4966,32 @@ function typeIsStringKeyMapReceiver(
       typeIsStringKeyMapReceiver(checker, part, new Set(seen)),
     );
   }
-  if (t.isIntersection()) {
-    return t.types.some((part) =>
-      typeIsStringKeyMapReceiver(checker, part, new Set(seen)),
-    );
-  }
+  // Intersections are NOT split per-constituent. A naive `some(...)` would
+  // misclassify `Record<string, T> & number[]` (or any intersection that
+  // also carries a numeric index signature / array-like behavior) as a
+  // string-key map, causing false-positive rejections of valid list-style
+  // element access. Instead, let the intersection fall through to the
+  // index-signature checks below, which TypeScript computes on the combined
+  // intersection type — so a numeric index signature contributed by *any*
+  // constituent disqualifies the receiver.
   const constraint = checker.getBaseConstraintOfType(t);
   if (constraint && constraint !== t) {
     return typeIsStringKeyMapReceiver(checker, constraint, seen);
   }
   if (checker.isArrayType(t) || checker.isTupleType(t)) return false;
   if (isAssignableToString(t)) return false;
-  if ((t.flags & ts.TypeFlags.Object) === 0) return false;
+  // Accept both plain object types (`Object` flag) and intersections
+  // (`Intersection` flag). For intersections, TypeScript computes combined
+  // index signatures, so the checks below see the merged numeric/string
+  // index info from every constituent.
+  if (
+    (t.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) === 0
+  ) {
+    return false;
+  }
+  // A numeric index signature on the (possibly combined intersection) type
+  // means the receiver is numeric-indexable, so element access by number is
+  // valid and must not be rejected.
   if (checker.getIndexTypeOfType(t, ts.IndexKind.Number) !== undefined) {
     return false;
   }

@@ -354,6 +354,18 @@ describe("compile — context access", () => {
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
+  it("still accepts numeric element access on an intersection that is numeric-indexable", () => {
+    // `number[] & { extra: string }` carries a numeric index signature from
+    // the array constituent, so `[0]` is valid array access and must NOT be
+    // rejected even though the intersection also has a non-array branch.
+    // Guards against a false positive in the intersection classification.
+    expect(
+      celOfTyped(
+        "{ items: number[] & { extra: string } }",
+        "ctx.items[0]",
+      ),
+    ).toBe("items[0]");
+  });
   it("still accepts string-literal element access on a string-key map receiver", () => {
     expect(
       celOfTyped(
