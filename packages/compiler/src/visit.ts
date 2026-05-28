@@ -1324,6 +1324,20 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const receiverType = ctx.checker.getTypeAtLocation(target);
       if (isAssignableToString(receiverType)) {
+        // JavaScript `String.prototype.includes` performs `ToString` on the
+        // search value, while CEL strings `.contains()` requires an actual
+        // string argument. Keep opaque values for the untyped path, but reject
+        // statically known non-strings before emitting non-equivalent CEL.
+        if (!typeHasStringValueSemantics(ctx.checker, val)) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`.includes()` on a string receiver requires a statically string-typed or opaque string search argument. JavaScript would coerce non-string search values, but CEL `.contains()` would not preserve that result.",
+              val,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
         return wrap(
           compose(emit(target, ctx), ".contains(", emit(val, ctx), ")"),
           locOf(node),
