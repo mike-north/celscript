@@ -55,7 +55,7 @@ Symbols:
 | `obj.field` | `obj.field` | dot access |
 | `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access; statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
-| `arr.length` | `size(arr)` | arrays, tuples, and list-like values only; statically string-like `.length` is rejected because JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points |
+| `x.length` (string or array) | `size(x)` | same value for both target kinds |
 
 ## Array methods (macros)
 
@@ -122,8 +122,8 @@ The callback body can itself be a block with `const` bindings — those nest cle
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed |
-| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed |
+| `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed. Static unary `Math.min(-0)` emits `math.least(-0.0)`; multi-argument calls with static `-0` are rejected. |
+| `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed. Static unary `Math.max(-0)` emits `math.greatest(-0.0)`; multi-argument calls with static `-0` are rejected. |
 | `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
 | `Math.floor(x)`, `Math.ceil(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
 | 🆕 `Math.round(x)` | `cel.bind(__t, double(x), … math.floor(__t + 0.5))` | special lowering that preserves JavaScript negative-half ties and signed zero; does not emit CEL `math.round` |
@@ -602,7 +602,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 The compiled CEL relies on three standard extension libraries being enabled on the host:
 
 - **strings** — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`
-- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
+- **math** — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.trunc`, `math.sign`, `math.sqrt`, bitwise helpers
 - **bindings** — `cel.bind` (every `const` declaration uses this)
 
 Example for cel-go:
@@ -625,6 +625,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | Date | Batch | Additions |
 |---|---|---|
 | 2026-05-28 | Math round tie-mode lowering | `Math.round(x)` now lowers through `cel.bind`, `double`, and `math.floor` instead of CEL `math.round(x)`, preserving JavaScript negative-half ties and signed zero. |
+| 2026-05-28 | Math min/max negative-zero guard | Static unary `Math.min(-0)` / `Math.max(-0)` now emit `-0.0`; multi-argument `Math.min` / `Math.max` with static `-0` rejects because CEL macros cannot preserve JavaScript's signed-zero tie-breaking. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |

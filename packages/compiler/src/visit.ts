@@ -1084,7 +1084,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       if (!validateMathCall(method, node, ctx)) {
         return EMPTY_FRAGMENT;
       }
-      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      const args = joinArgs(node.arguments.map((a) => emitMathArgument(method, a, ctx)));
       return wrap(compose(`math.${celName}(`, args, ")"), locOf(node));
     }
 
@@ -2039,6 +2039,20 @@ function validateMathCall(
       return false;
     }
   }
+  if (
+    (method === "min" || method === "max") &&
+    node.arguments.length > 1 &&
+    node.arguments.some(isStaticNegativeZero)
+  ) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`Math.${method}()\` with a static negative zero and multiple arguments isn't supported. JavaScript has signed-zero tie-breaking rules for Math.min/max that CEL math macros do not preserve.`,
+        node,
+      ),
+    );
+    return false;
+  }
   return true;
 }
 
@@ -2047,9 +2061,7 @@ function emitMathRoundCall(node: ts.CallExpression, ctx: EmitContext): Fragment 
   if (!arg) return EMPTY_FRAGMENT;
 
   const name = freshBindName(ctx);
-  const staticValue = staticNumericLiteralValue(arg);
-  const value =
-    staticValue !== null && Object.is(staticValue, -0) ? frag("-0.0", locOf(arg)) : emit(arg, ctx);
+  const value = isStaticNegativeZero(arg) ? frag("-0.0", locOf(arg)) : emit(arg, ctx);
 
   // ECMAScript `Math.round` is `floor(x + 0.5)` except for signed-zero
   // results. CEL `math.round` uses a different tie mode, so bind a double
@@ -2079,6 +2091,39 @@ function emitMathRoundCall(node: ts.CallExpression, ctx: EmitContext): Fragment 
     ),
     locOf(node),
     { synthetic: true },
+  );
+}
+
+function emitMathArgument(method: string, arg: ts.Expression, ctx: EmitContext): Fragment {
+  if ((method === "min" || method === "max") && isStaticNegativeZero(arg)) {
+    return frag("-0.0", locOf(arg));
+  }
+  return emit(arg, ctx);
+}
+
+function isStaticNegativeZero(node: ts.Expression): boolean {
+  let unwrapped = node;
+  for (;;) {
+    if (ts.isParenthesizedExpression(unwrapped)) {
+      unwrapped = unwrapped.expression;
+    } else if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+    } else {
+      break;
+    }
+  }
+
+  if (!ts.isPrefixUnaryExpression(unwrapped)) return false;
+  if (unwrapped.operator === ts.SyntaxKind.PlusToken) {
+    return isStaticNegativeZero(unwrapped.operand);
+  }
+  return (
+    unwrapped.operator === ts.SyntaxKind.MinusToken &&
+    staticNumericLiteralValue(unwrapped.operand) === 0
   );
 }
 

@@ -1420,11 +1420,31 @@ describe("compile — Math namespace", () => {
     expect(celOfTyped("{ a: number; b: number }", "Math.min(ctx.a, ctx.b)")).toBe(
       "math.least(a, b)"
     );
+    expect(celOfTyped("{ a: number }", "Math.min(-0)")).toBe("math.least(-0.0)");
   });
   it("compiles Math.max(a, b) to math.greatest(a, b)", () => {
     expect(celOfTyped("{ a: number; b: number }", "Math.max(ctx.a, ctx.b)")).toBe(
       "math.greatest(a, b)"
     );
+    expect(celOfTyped("{ a: number }", "Math.max((-0 as number))")).toBe(
+      "math.greatest(-0.0)"
+    );
+  });
+  it("rejects multi-argument Math.min/max with static negative zero", () => {
+    for (const expr of [
+      "Math.min(0, -0)",
+      "Math.min(-(0 as number), ctx.x)",
+      "Math.max(-0, 0)",
+      "Math.max(ctx.x, +(-0))",
+    ]) {
+      const r = compileTyped("{ x: number }", expr);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("negative zero");
+      expect(diagnostic?.message).toContain("tie-breaking");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("compiles Math.abs(x)", () => {
     expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");

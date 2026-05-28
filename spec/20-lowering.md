@@ -73,8 +73,7 @@ Logical operators and ternary conditions MUST reject non-boolean, `any`, or `unk
 | `ctx`, `ctx === ctx`, `` `${ctx}` ``, `ctx?.field`, or `ctx[dynamic]` where `ctx` is the bound context parameter | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver, and is not a statically absent or optional tuple slot | `<OBJ>[<i>]` | P1 |
 | `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string; `TUPLE[i]` when `i` is statically out of range or names an optional tuple element | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
-| `ARR.length` where `ARR` is statically array/tuple/list-like or opaque | `size(<ARR>)` | P1 |
-| `STR.length` where `STR` is statically string-like | **reject** with `CEL001 DISALLOWED_SYNTAX`; JS counts UTF-16 code units while CEL `size(string)` counts Unicode code points | P1 + P5 |
+| `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
 | `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
 | `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
 | `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
@@ -129,8 +128,8 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 
 | TS | CEL | Notes |
 |---|---|---|
-| `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed |
-| `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed |
+| `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed. Static unary `Math.min(-0)` emits `math.least(-0.0)`; multi-argument calls with static `-0` reject because CEL cannot preserve JavaScript's signed-zero tie-breaking. |
+| `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed. Static unary `Math.max(-0)` emits `math.greatest(-0.0)`; multi-argument calls with static `-0` reject because CEL cannot preserve JavaScript's signed-zero tie-breaking. |
 | `Math.abs(X)`, `.floor`, `.ceil`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
 | `Math.round(X)` | `cel.bind(__t, double(<X>), __t == 0.0 ? __t : (__t < 0.0 && __t >= -0.5 ? -0.0 : math.floor(__t + 0.5)))` | special lowering; does not use CEL `math.round` because CEL and JavaScript disagree on negative-half ties. The zero branch preserves JavaScript signed-zero results. |
 | `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |

@@ -122,6 +122,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.slice()` with no start index, extra arguments, statically negative/fractional index, statically reversed bounds, or string literal bounds that exceed the receiver length or cross an astral-code-point boundary | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores/clamps arguments and indexes UTF-16 code units, but CEL `substring` requires explicit ordered non-negative character indices |
 | `Object.keys(m).filter(p)` / `Object.keys(m).map(p)` | `CEL003 NON_WHITELISTED_CALL` — JavaScript returns an ordered key array, but CEL map-key iteration order is not stable, so list-valued outputs would not be equivalent |
 | Supported `Math.X` calls with invalid arity or non-number/opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript supplies infinity sentinels, ignores extra arguments, or coerces operands with `ToNumber`, while CEL math functions require explicit numeric operands |
+| Multi-argument `Math.min` / `Math.max` with a static `-0` operand | `CEL001 DISALLOWED_SYNTAX` — JavaScript has signed-zero tie-breaking rules for `min`/`max`; CEL comparison macros do not preserve all tied-zero cases |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 
 ### 10.5 Pattern lifts
