@@ -55,7 +55,7 @@ Symbols:
 | `obj.field` | `obj.field` | dot access |
 | `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access; statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
-| `x.length` (string or array) | `size(x)` | same value for both target kinds |
+| `arr.length` | `size(arr)` | arrays, tuples, and list-like values only; statically string-like `.length` is rejected because JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points |
 
 ## Array methods (macros)
 

@@ -114,15 +114,16 @@ export type Duration = string & {
  *     `string`-extended types returns plain `string` — so `const c =
  *     b1 + b2;` has TS type `string`, NOT `Bytes`. A downstream
  *     `c === bytes("...")` therefore trips the brand-disagreement check
- *     (CEL010); compare via `.length` (which routes through `size()`)
- *     or re-wrap with `bytes(...)` if equality is needed.
- *   - `.length` → CEL `size(b)`
+ *     (CEL010); re-wrap with `bytes(...)` if equality is needed.
+ *   - `.length` is rejected by the compiler. The local JS value is a string,
+ *     so `.length` counts UTF-16 code units, while CEL `size(bytes)` counts
+ *     bytes.
  *
  * **Local eval caveat.** Inside `expr(...).eval(ctx)` the value is a
  * plain string, so `+` is string concatenation, not the byte-sequence
  * concat CEL performs. For pure-ASCII inputs the resulting JS string
  * has the same character sequence as the bytes the CEL evaluator
- * sees, so simple equality and length comparisons happen to agree.
+ * sees, so simple equality happens to agree.
  * Anything outside ASCII — multi-byte codepoints, byte-level slicing,
  * `<` ordering — diverges. Exercise byte-level behavior against a
  * real CEL runtime.
