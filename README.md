@@ -101,6 +101,7 @@ The compiler consults the TypeScript checker for operand types and disambiguates
 | Template-literal cast pruning        | drops `string(…)` around already-string operands                                                         |
 | Template-literal interpolation guard | `CEL005` when a list/map is interpolated into a template — `string(list)` errors in CEL                  |
 | `for-in` array guard                 | rejects `for-in` over typed `string[]` / `[A, B]` — JS gives index strings, CEL `.exists` gives values   |
+| Numeric-operator guard               | rejects typed non-numeric operands for `+ - * / %` instead of relying on JavaScript numeric coercion     |
 
 ### Pattern lifts
 

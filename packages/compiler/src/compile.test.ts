@@ -213,6 +213,21 @@ describe("compile — operators", () => {
   it("preserves arithmetic", () => {
     expect(celOf("ctx.a + ctx.b * 2")).toBe("a + b * 2");
   });
+  it("rejects binary numeric operators that would rely on JavaScript coercion", () => {
+    for (const r of [
+      compileTyped("{ flag: boolean; n: number }", "ctx.flag + ctx.n"),
+      compileTyped("{ s: string; n: number }", "ctx.s - ctx.n"),
+      compileTyped("{ flag: boolean; n: number }", "ctx.flag * ctx.n"),
+      compileTyped("{ value: number | string; n: number }", "ctx.value / ctx.n"),
+      compileTyped("{ box: { n: number }; n: number }", "ctx.box % ctx.n"),
+    ]) {
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message).toContain("numeric coercion");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("preserves unary numeric operators for typed numbers", () => {
     expect(celOfTyped("{ delta: number }", "-ctx.delta")).toBe("-delta");
     expect(celOfTyped("{ delta: number }", "+ctx.delta")).toBe("delta");

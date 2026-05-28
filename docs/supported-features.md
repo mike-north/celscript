@@ -578,6 +578,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 - `let`, `var` (reassignability/hoisting) → use `const`
 - `x!` (non-null assertion) → use optional chaining or explicit null handling
 - `'foo' in [array]` (JS-`in` over array) → use `.includes(x)`
+- binary numeric operators on statically non-numeric operands → use explicit numeric fields or casts before entering the CEL zone
 - regex literals → use `matches(s, "pattern")`
 - `instanceof`, `typeof`, `delete`, `void`, `new`, `++`/`--`, compound assignment, async, classes, `try`/`catch`
 - `Math.pow`, `Math.log`, `Math.exp`, trig — not in cel math extension
@@ -637,5 +638,6 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
 | 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
 | 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |
+| 2026-05-28 | Numeric operator guard | Binary numeric operators (`+ - * / %`) now reject statically non-numeric operands instead of relying on JavaScript numeric coercion that CEL arithmetic cannot preserve |
 | 2026-05-13 | Tier 1 baseline | `const` bindings, template literal lowering, `Math.{min,max,abs,floor,ceil,round,sign}`, `.includes()`, `.length` → `size`, `.toLowerCase/.toUpperCase/.trim/.split/.replace` method forms, type-only annotation stripping, explicit rejections of `let`/`var`/`==`/etc. |
 | 2026-05-13 | v0 surface | Core operators, primitive literals, member access, array macros, `cel()` zone marker (later renamed to `expr()`), function-form builtins |
