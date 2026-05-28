@@ -211,9 +211,9 @@ The arrow's body can be either an expression or a block (the same shapes that wo
 | 🆕 `Object.keys(m).length` | `size(m)` |
 | 🆕 `Object.keys(m).some(k => p)` | `m.exists(k, p)` |
 | 🆕 `Object.keys(m).every(k => p)` | `m.all(k, p)` |
-| 🆕 `Object.keys(m).includes(k)` | `k in m` |
+| 🆕 `Object.keys(m).includes(k)` | `k in m` when `k` is statically string-typed or opaque |
 
-`Object.keys(m).filter(...)` and `.map(...)` are rejected because they return lists, and CEL map-key iteration order is not stable enough to preserve JavaScript's ordered key-array result.
+`Object.keys(m).includes(k)` rejects statically non-string keys because JavaScript `Object.keys()` returns string keys, while CEL map membership tests `k` without string coercion. `Object.keys(m).filter(...)` and `.map(...)` are rejected because they return lists, and CEL map-key iteration order is not stable enough to preserve JavaScript's ordered key-array result.
 
 Other `Object.*` methods (`.values`, `.entries`, `.fromEntries`, `.assign`) are rejected — none have faithful CEL lowerings.
 

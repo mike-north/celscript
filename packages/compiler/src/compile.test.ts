@@ -2359,6 +2359,21 @@ describe("compile — Object.keys patterns", () => {
       celOfTyped("{ labels: Record<string, string> }", 'Object.keys(ctx.labels).includes("env")')
     ).toBe('"env" in labels');
   });
+  it("rejects Object.keys(m).includes(k) when k is statically non-string", () => {
+    for (const r of [
+      compileExpr("Object.keys(ctx.labels).includes(1)"),
+      compileExpr("Object.keys(ctx.labels).includes(false)"),
+      compileExpr("Object.keys(ctx.labels).includes(null)"),
+      compileTyped("{ labels: Record<string, string>; id: number }", "Object.keys(ctx.labels).includes(ctx.id)"),
+    ]) {
+      const d = r.diagnostics.find(
+        (x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(d?.message).toContain("Object.keys");
+      expect(d?.message).toContain("string");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects standalone Object.keys(m) with a helpful redirect", () => {
     const r = compileExpr("Object.keys(ctx.labels)");
     const d = r.diagnostics.find(

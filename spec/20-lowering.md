@@ -74,7 +74,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
 | `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
 | `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
-| `Object.keys(M).includes(K)` | `<K> in <M>` | P3 |
+| `Object.keys(M).includes(K)` where `K` is statically string-typed or opaque | `<K> in <M>` | P3; JS `Object.keys()` produces string keys, so statically non-string keys are rejected instead of lowering to CEL membership without JS string coercion |
 | `Object.keys(M).filter(K => <COND>)` / `.map(K => <EXPR>)` | **reject** with `CEL003 NON_WHITELISTED_CALL`; CEL map-key iteration order is not stable, so list-valued outputs cannot preserve JavaScript's ordered `Object.keys()` array | P1 + P5 |
 | `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
 | `Array.isArray(X)` | `type(<X>) == list` | P3 |

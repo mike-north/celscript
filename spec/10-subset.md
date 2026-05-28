@@ -85,7 +85,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Element access `obj[i]` | Supported | passes through |
 | `.length` on string / array | Supported | rewrites to `size(x)` |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | rewrites to `size(m)` |
-| `Object.keys(m).{some,every,includes}(…)` | Supported (P3 pattern lift) | `.some` / `.every` rewrite to `m.{exists,all}(k, …)` and their predicate callbacks must return statically boolean or opaque values; `.includes(k)` rewrites to `k in m` |
+| `Object.keys(m).{some,every,includes}(…)` | Supported (P3 pattern lift) | `.some` / `.every` rewrite to `m.{exists,all}(k, …)` and their predicate callbacks must return statically boolean or opaque values; `.includes(k)` rewrites to `k in m` when `k` is statically string-typed or opaque |
 | `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
 | `Object.values`, `Object.entries`, `Object.assign`, `Object.hasOwn`, `Object.fromEntries`, … | **Rejected** | no faithful CEL primitive; `Object.assign` redirects to spread |
 | Array spread `[…, ...arr, …]` | Supported when the spread expression is a list/tuple/readonly array or opaque | literal-of-literal spread is statically flattened; variable spread emits `+`-concatenation. Typed non-list iterables such as `string` are rejected because CEL list `+` cannot preserve their spread semantics. |
@@ -118,6 +118,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.split()` without a statically known non-empty string-literal separator, with extra arguments, or with any explicit limit other than literal `0` | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments, applies `ToUint32` to limits, truncates positive limits, and splits `""` by UTF-16 code units, while CEL uses different limit/Unicode semantics |
 | String `.replace()` without exactly two arguments, with a statically non-string search argument, or without a statically safe replacement literal | `CEL001 DISALLOWED_SYNTAX` — JavaScript coerces missing/non-string arguments, ignores extras, and expands `$` replacement tokens, while CEL requires string arguments, treats replacements literally, and treats a third argument as a replacement limit |
 | String `.slice()` with no start index, extra arguments, statically negative/fractional index, or statically reversed bounds | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments but CEL `substring` requires explicit ordered non-negative integer indices |
+| `Object.keys(m).includes(k)` with a statically non-string key | `CEL001 DISALLOWED_SYNTAX` — JavaScript `Object.keys()` returns string keys, while CEL `k in m` tests the key value without string coercion |
 | `Object.keys(m).filter(p)` / `Object.keys(m).map(p)` | `CEL003 NON_WHITELISTED_CALL` — JavaScript returns an ordered key array, but CEL map-key iteration order is not stable, so list-valued outputs would not be equivalent |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 
