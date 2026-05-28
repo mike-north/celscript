@@ -132,7 +132,7 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 |---|---|---|
 | `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed |
 | `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed |
-| `Math.abs(X)`, `.round`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
+| `Math.abs(X)`, `.round`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument; `Math.abs()` rejects the static signed int64 minimum because CEL `math.abs()` overflows for that value |
 | `Math.floor(X)`, `.ceil`, `.trunc` | `math.floor(double(<X>))`, `math.ceil(double(<X>))`, `math.trunc(double(<X>))` | each requires exactly one statically number-typed argument; `double()` keeps the output valid when a TypeScript `number` is backed by a CEL int value |
 | `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |
 | `Number(X)` where `X` is statically number | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
