@@ -302,7 +302,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isNumericLiteral(node)) {
-    return frag(normalizeNumericLiteral(node.text), locOf(node));
+    return emitNumericLiteral(node, ctx);
   }
   if (ts.isBigIntLiteral(node)) {
     ctx.diagnostics.push(
@@ -457,6 +457,12 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       return wrap(compose("!", emit(node.operand, ctx)), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.MinusToken) {
+      if (ts.isNumericLiteral(node.operand)) {
+        const normalized = normalizeNumericLiteral(node.operand.getText());
+        if (normalized === "9223372036854775808") {
+          return wrap(frag("-9223372036854775808", locOf(node)), locOf(node));
+        }
+      }
       if (!typeHasNumericOperatorSemantics(ctx.checker, node.operand)) {
         ctx.diagnostics.push(
           diag(
@@ -2109,6 +2115,43 @@ function staticNumericLiteralTextValue(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment {
+  const normalized = normalizeNumericLiteral(node.text);
+  if (isNonFiniteNumericLiteral(normalized)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "A non-finite numeric literal isn't supported. JavaScript evaluates this literal to `Infinity`, but CEL has no portable infinity or NaN value.",
+        node,
+      ),
+    );
+    return EMPTY_FRAGMENT;
+  }
+  if (isOutOfRangeCelIntegerLiteral(normalized)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "This numeric literal normalizes outside CEL's signed 64-bit integer literal range. Use an explicit CEL cast from a string if the runtime should parse the value, or keep the value within int64 bounds.",
+        node,
+      ),
+    );
+    return EMPTY_FRAGMENT;
+  }
+  return frag(normalized, locOf(node));
+}
+
+function isNonFiniteNumericLiteral(normalizedText: string): boolean {
+  // TS accepts exponent literals like `1e309`, whose runtime value is
+  // `Infinity`. Emitting that token would produce invalid CEL, so reject these
+  // at the literal site while ordinary finite decimal/exponent forms pass.
+  return !Number.isFinite(Number(normalizedText));
+}
+
+function isOutOfRangeCelIntegerLiteral(normalizedText: string): boolean {
+  if (!/^\d+$/.test(normalizedText)) return false;
+  return BigInt(normalizedText) > 9223372036854775807n;
+}
+
 function staticStringLiteralValue(node: ts.Expression | undefined): string | null {
   if (!node) return null;
   let unwrapped = node;
@@ -3392,7 +3435,7 @@ function extractCaseReturn(
  */
 function caseLabelCel(label: ts.Expression, ctx: EmitContext): Fragment | null {
   if (ts.isStringLiteralLike(label)) return frag(JSON.stringify(label.text), locOf(label));
-  if (ts.isNumericLiteral(label)) return frag(normalizeNumericLiteral(label.text), locOf(label));
+  if (ts.isNumericLiteral(label)) return emitNumericLiteral(label, ctx);
   if (label.kind === ts.SyntaxKind.TrueKeyword) return frag("true", locOf(label));
   if (label.kind === ts.SyntaxKind.FalseKeyword) return frag("false", locOf(label));
   if (label.kind === ts.SyntaxKind.NullKeyword) return frag("null", locOf(label));
@@ -3403,7 +3446,9 @@ function caseLabelCel(label: ts.Expression, ctx: EmitContext): Fragment | null {
     label.operator === ts.SyntaxKind.MinusToken &&
     ts.isNumericLiteral(label.operand)
   ) {
-    return frag(`-${normalizeNumericLiteral(label.operand.text)}`, locOf(label));
+    const operand = emitNumericLiteral(label.operand, ctx);
+    if (operand.cel === "") return EMPTY_FRAGMENT;
+    return frag(`-${operand.cel}`, locOf(label));
   }
   ctx.diagnostics.push(
     diag(
