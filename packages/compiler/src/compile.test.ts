@@ -1521,6 +1521,24 @@ describe("compile — Math namespace", () => {
   it("compiles Math.sqrt", () => {
     expect(celOfTyped("{ x: number }", "Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");
   });
+  it("rejects Math.sign() on static negative zero", () => {
+    for (const expr of [
+      "Math.sign(-0)",
+      "Math.sign((-0))",
+      "Math.sign(-0 as number)",
+      "Math.sign(-(0 as number))",
+    ]) {
+      const r = compileTyped("{ x: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("negative zero"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects Math calls with unsupported arity", () => {
     for (const expr of [
       "Math.min()",

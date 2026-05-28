@@ -99,7 +99,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 |---|---|
 | String (typed) | `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers when `sub` is statically string-typed or opaque), `.concat` (with statically string arguments) |
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat` (with statically classifiable receiver/arguments), `Array.isArray` (namespaced) |
-| `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` with statically number-typed arguments; `.min`/`.max` require one or more arguments, and the other supported methods require exactly one argument. `Math.abs(-9223372036854775808)` is rejected because CEL `math.abs()` overflows on the signed int64 minimum. |
+| `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` with statically number-typed arguments; `.min`/`.max` require one or more arguments, and the other supported methods require exactly one argument. `Math.abs(-9223372036854775808)` is rejected because CEL `math.abs()` overflows on the signed int64 minimum. `Math.sign(-0)` is rejected because JavaScript preserves negative zero while CEL `math.sign()` does not distinguish zero signs. |
 | Type-cast constructors | `String(x)` for statically string/number/boolean operands, `Number(x)` for statically number operands, `Boolean(x)` for statically boolean operands |
 | Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@mike-north/celscript-core/builtins`) |
 
@@ -127,6 +127,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Supported `Math.X` calls with invalid arity or non-number/opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript supplies infinity sentinels, ignores extra arguments, or coerces operands with `ToNumber`, while CEL math functions require explicit numeric operands |
 | Multi-argument `Math.min` / `Math.max` with a static `-0` operand | `CEL001 DISALLOWED_SYNTAX` — JavaScript has signed-zero tie-breaking rules for `min`/`max`; CEL comparison macros do not preserve all tied-zero cases |
 | `Math.abs(-9223372036854775808)` (including parenthesized or type-only wrapped forms) | `CEL001 DISALLOWED_SYNTAX` — JavaScript returns a finite `Number`, but CEL `math.abs()` returns an overflow error for the signed int64 minimum |
+| `Math.sign(-0)` (including parenthesized or type-only wrapped forms) | `CEL001 DISALLOWED_SYNTAX` — JavaScript returns `-0`, but CEL `math.sign()` returns zero without preserving the sign |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 
 ### 10.5 Pattern lifts

@@ -2167,6 +2167,19 @@ function validateMathCall(
       return false;
     }
   }
+  if (method === "sign") {
+    const firstArg = node.arguments[0];
+    if (firstArg && isStaticNegativeZero(firstArg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`Math.sign()` on static negative zero isn't supported. JavaScript preserves `-0`, but CEL `math.sign()` does not distinguish positive and negative zero.",
+          firstArg,
+        ),
+      );
+      return false;
+    }
+  }
   return true;
 }
 
