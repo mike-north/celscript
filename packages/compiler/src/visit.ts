@@ -2019,14 +2019,14 @@ function expandDestructuringBinding(
   try {
     if (ts.isObjectBindingPattern(pattern)) {
       for (const element of pattern.elements) {
-        const expanded = expandObjectBindingElement(element, receiver, ctx);
+        const expanded = expandObjectBindingElement(element, receiver, initializer, ctx);
         if (!expanded) return null;
         bindings.push(expanded);
       }
     } else {
       pattern.elements.forEach((element, index) => {
         if (ts.isOmittedExpression(element)) return; // hole — skip
-        const expanded = expandArrayBindingElement(element, receiver, index, ctx);
+        const expanded = expandArrayBindingElement(element, receiver, initializer, index, ctx);
         if (expanded) bindings.push(expanded);
       });
       // If any array element produced a diagnostic, abort the chain. We
@@ -2115,6 +2115,7 @@ function validateBindingPattern(
 function expandObjectBindingElement(
   element: ts.BindingElement,
   receiver: Fragment,
+  receiverExpr: ts.Expression,
   ctx: EmitContext
 ): ConstBinding | null {
   if (!ts.isIdentifier(element.name)) {
@@ -2148,6 +2149,16 @@ function expandObjectBindingElement(
   const sourceAccess = concatMember(receiver, keyText, sourceKey);
 
   if (element.initializer) {
+    if (destructuringDefaultSourceCanBeNull(ctx.checker, receiverExpr, sourceKey)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "This destructuring default isn't supported because the source property can be `null`. JavaScript destructuring defaults only fire for `undefined`, but the portable CEL lowering uses `null` for missing values, so it would replace explicit `null` with the default.",
+          element.initializer,
+        ),
+      );
+      return null;
+    }
     // `cel.bind(<name>, <src> == null ? <D> : <src>, …)` — `<src>` is
     // duplicated in source form. CEL is side-effect-free so this is a
     // code-size cost only, matching how the optional-chain seam fusion
@@ -2169,6 +2180,7 @@ function expandObjectBindingElement(
 function expandArrayBindingElement(
   element: ts.BindingElement,
   receiver: Fragment,
+  receiverExpr: ts.Expression,
   index: number,
   ctx: EmitContext
 ): ConstBinding | null {
@@ -2183,6 +2195,16 @@ function expandArrayBindingElement(
     { synthetic: true },
   );
   if (element.initializer) {
+    if (arrayDestructuringDefaultSourceCanBeNull(ctx.checker, receiverExpr, index)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "This destructuring default isn't supported because the source element can be `null`. JavaScript destructuring defaults only fire for `undefined`, but the portable CEL lowering uses `null` for missing values, so it would replace explicit `null` with the default.",
+          element.initializer,
+        ),
+      );
+      return null;
+    }
     // The receiver might be shorter than `index`, so we guard with
     // `size()` before reaching for the slot. CEL's `&&` short-circuits,
     // so the bracket-access never fires when the size check fails.
@@ -2204,6 +2226,82 @@ function expandArrayBindingElement(
     };
   }
   return { name: bindName, synthCel: sourceAccess };
+}
+
+function destructuringDefaultSourceCanBeNull(
+  checker: ts.TypeChecker,
+  receiverExpr: ts.Expression,
+  sourceKey: ts.PropertyName,
+): boolean {
+  const receiverType = checker.getTypeAtLocation(receiverExpr);
+  if (isOpaqueType(receiverType)) return false;
+  const keyText = ts.isIdentifier(sourceKey) || ts.isStringLiteralLike(sourceKey)
+    ? sourceKey.text
+    : null;
+  if (keyText === null) return false;
+  const prop = checker.getPropertyOfType(receiverType, keyText);
+  if (!prop) return false;
+  return typeCanIncludeNull(
+    checker.getTypeOfSymbolAtLocation(prop, sourceKey),
+    new Set(),
+  );
+}
+
+function arrayDestructuringDefaultSourceCanBeNull(
+  checker: ts.TypeChecker,
+  receiverExpr: ts.Expression,
+  index: number,
+): boolean {
+  return arrayElementTypeCanIncludeNull(
+    checker,
+    checker.getTypeAtLocation(receiverExpr),
+    index,
+    new Set(),
+  );
+}
+
+function arrayElementTypeCanIncludeNull(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  index: number,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.some((part) =>
+      arrayElementTypeCanIncludeNull(checker, part, index, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      arrayElementTypeCanIncludeNull(checker, part, index, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return arrayElementTypeCanIncludeNull(checker, constraint, index, seen);
+  }
+  if (checker.isTupleType(t)) {
+    const elementType = checker.getTypeArguments(t as ts.TypeReference)[index];
+    return elementType ? typeCanIncludeNull(elementType, new Set(seen)) : false;
+  }
+  const elementType = checker.getIndexTypeOfType(t, ts.IndexKind.Number);
+  return elementType ? typeCanIncludeNull(elementType, new Set(seen)) : false;
+}
+
+function typeCanIncludeNull(t: ts.Type, seen: Set<ts.Type>): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (t.flags & ts.TypeFlags.Null) return true;
+  if (t.isUnion()) {
+    return t.types.some((part) => typeCanIncludeNull(part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeCanIncludeNull(part, new Set(seen)));
+  }
+  return false;
 }
 
 /**

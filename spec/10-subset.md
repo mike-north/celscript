@@ -211,10 +211,10 @@ Supported sub-shapes:
 |---|---|
 | `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). |
 | `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
-| `const { a = D } = OBJ;` | Default value — when `OBJ.a` is `null`, `D` is bound instead. |
+| `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. |
 | `const [a, b] = ARR;` | Positional array pattern. |
 | `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). |
-| `const [a = D] = ARR;` | Default value with `size()`-guarded access — `D` fires when the slot is absent or null. |
+| `const [a = D] = ARR;` | Default value with `size()`-guarded access — supported only when the element type does not include `null`; nullable elements emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. |
 | `(({a, b}) => …)(OBJ)` | IIFE parameter destructuring — same expansion rules. |
 
 Rejected sub-shapes (each emits a targeted diagnostic):
@@ -225,6 +225,7 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 | `const [head, ...tail] = arr;` (array rest, outside the tail-call recursion lift) | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) | Access slots individually, or use the tail-call lift (see [`90-future-work.md § 90.3`](./90-future-work.md#903-tail-call-recursion--iteration-fold)) |
 | `const { a: { b } } = obj;` (nested) | `DESTRUCTURE_NESTED_UNSUPPORTED` (`CEL017`) | Two flat `const` declarations |
 | `const { [k]: v } = obj;` (computed key) | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) | `const v = obj[k];` |
+| `const { a = D } = obj;` / `const [a = D] = arr;` where the source property or element can be `null` | `DISALLOWED_SYNTAX` | Handle `null` explicitly before destructuring, or remove `null` from the source type |
 | Destructured parameter in `.some/.every/.filter/.map` callback | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the callback body |
 | Destructured loop variable in `for-of`/`for-in` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the loop body |
 

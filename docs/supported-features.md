@@ -345,10 +345,10 @@ cel.bind(user, user,
 |---|---|
 | `const { a, b } = obj` | `cel.bind(a, obj.a, cel.bind(b, obj.b, …))` |
 | `const { a: foo } = obj` | `cel.bind(foo, obj.a, …)` |
-| `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` |
+| `const { a = D } = obj` | `cel.bind(a, obj.a == null ? D : obj.a, …)` when `a` cannot be `null`; nullable sources are rejected |
 | `const [a, b] = arr` | `cel.bind(a, arr[0], cel.bind(b, arr[1], …))` |
 | `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped) |
-| `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` |
+| `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` when elements cannot be `null`; nullable elements are rejected |
 | `(({ a, b }) => …)(obj)` | Same expansion, with the argument as receiver |
 
 **Rejections** (each with a targeted hint):
@@ -356,6 +356,7 @@ cel.bind(user, user,
 - `...rest` in object or array patterns → `CEL016` (CEL has no portable list-slice or object-exclude)
 - Nested patterns `const { a: { b } } = obj` → `CEL017` (use two flat `const`s)
 - Computed keys `const { [k]: v } = obj` → `CEL018` (use `const v = obj[k];`)
+- Defaults on nullable source properties/elements → `CEL001` (JS defaults only fire for `undefined`, but the portable CEL guard uses `null` for missing values)
 - Destructured parameter in a macro callback (`arr.some(({a}) => …)`) → `CEL019` (destructure inside the callback body)
 - Destructured `for-of` / `for-in` loop variable → `CEL019` (destructure inside the loop body)
 
@@ -610,6 +611,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | Date | Batch | Additions |
 |---|---|---|
 | 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
+| 2026-05-28 | Nullable destructuring defaults | Defaulted object and array destructuring now rejects nullable source properties/elements. JavaScript defaults fire only for `undefined`, but the portable CEL guard uses `null` for missing values and would otherwise replace explicit `null` with the default. |
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
 | 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@mike-north/celscript-core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |

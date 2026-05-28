@@ -195,8 +195,10 @@ The "trivial receiver" predicate determines whether a synthetic `__tN` temp wrap
 | `const { a, b } = OBJ;` (trivial OBJ) | `cel.bind(a, <OBJ>.a, cel.bind(b, <OBJ>.b, <BODY>))` |
 | `const { a, b } = OBJ;` (non-trivial OBJ) | `cel.bind(__t1, <OBJ>, cel.bind(a, __t1.a, cel.bind(b, __t1.b, <BODY>)))` |
 | `const { a: renamed } = OBJ;` (trivial OBJ) | `cel.bind(renamed, <OBJ>.a, <BODY>)` |
-| `const { a = D } = OBJ;` (trivial OBJ) | `cel.bind(a, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
-| `const { a: renamed = D } = OBJ;` (trivial OBJ) | `cel.bind(renamed, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+| `const { a = D } = OBJ;` (trivial OBJ, source type excludes `null`) | `cel.bind(a, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+| `const { a: renamed = D } = OBJ;` (trivial OBJ, source type excludes `null`) | `cel.bind(renamed, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+
+Defaulted object destructuring MUST reject when the source property type can include `null`. JavaScript destructuring defaults only fire for `undefined`, while the portable CEL guard above uses `null` for a missing field. If explicit `null` can arrive, the lowering would replace it with the default instead of preserving it.
 
 When OBJ is the bound context parameter (stripped to `""` per § 10.7), the field becomes bare: `const { user } = ctx;` lowers to `cel.bind(user, user, <BODY>)` — same shape, no `.` prefix.
 
@@ -209,9 +211,11 @@ Property names that aren't valid CEL identifiers use bracket-string access: `con
 | `const [a, b] = ARR;` (trivial ARR) | `cel.bind(a, <ARR>[0], cel.bind(b, <ARR>[1], <BODY>))` |
 | `const [a, b] = ARR;` (non-trivial ARR) | `cel.bind(__t1, <ARR>, cel.bind(a, __t1[0], cel.bind(b, __t1[1], <BODY>)))` |
 | `const [a, , c] = ARR;` (trivial ARR; hole at index 1) | `cel.bind(a, <ARR>[0], cel.bind(c, <ARR>[2], <BODY>))` |
-| `const [a = D] = ARR;` (trivial ARR) | `cel.bind(a, size(<ARR>) > 0 && <ARR>[0] != null ? <ARR>[0] : <D>, <BODY>)` |
+| `const [a = D] = ARR;` (trivial ARR, element type excludes `null`) | `cel.bind(a, size(<ARR>) > 0 && <ARR>[0] != null ? <ARR>[0] : <D>, <BODY>)` |
 
 Indices are positional — a default on slot 0 does NOT renumber slot 1: `const [a = 0, b] = ARR;` still binds `b` to `<ARR>[1]`.
+
+Defaulted array destructuring MUST reject when the source element type can include `null`. The `size()` guard preserves the absent-slot case, but the `!= null` check cannot distinguish an absent slot from an explicit `null` value.
 
 #### IIFE parameter destructuring
 
