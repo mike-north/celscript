@@ -322,6 +322,38 @@ describe("compile — context access", () => {
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
+  it("rejects numeric index on a union of string-key maps (covers the union branch)", () => {
+    // `typeIsStringKeyMapReceiver` requires *every* union branch to be a
+    // string-key map. Both branches here are, so a numeric index is rejected.
+    const r = compileTyped(
+      "{ obj: Record<string, number> | Record<string, string> }",
+      "ctx.obj[0]",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects numeric index on an intersection map receiver (covers the intersection branch)", () => {
+    const r = compileTyped(
+      "{ obj: Record<string, number> & { extra?: string } }",
+      "ctx.obj[0]",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects numeric index on a generic param constrained to a string-key map (covers base-constraint branch)", () => {
+    const src =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `export default expr(<T extends Record<string, number>>(ctx: { obj: T }) => ctx.obj[0]);`;
+    const r = compile(src);
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
   it("still accepts string-literal element access on a string-key map receiver", () => {
     expect(
       celOfTyped(

@@ -5007,7 +5007,7 @@ function validateElementAccessIndex(
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Element access on a string-key map receiver requires a statically string-typed or opaque index. JavaScript coerces non-string property keys through `ToPropertyKey`, so `record[0]` looks up `record[\"0\"]`, but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key (e.g. `record[\"0\"]` or `record[String(i)]`) instead.",
+          "Element access on a string-key map receiver requires a statically string-typed or opaque index. JavaScript coerces non-string property keys through `ToPropertyKey`, so `record[0]` looks up `record[\"0\"]`, but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key — a string literal (`record[\"0\"]`), a string-typed field, or `record[String(i)]` when `i` is statically numeric (the `String(...)` cast is only accepted for statically string/number/boolean operands).",
           node.argumentExpression,
         ),
       );
