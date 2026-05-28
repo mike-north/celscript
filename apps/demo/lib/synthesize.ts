@@ -94,9 +94,9 @@ const IMPORT_LINE = `import { expr } from "@mike-north/celscript-core";`;
  *
  * When the Context type has no parseable top-level keys (anonymous,
  * generic, or unparseable input) the destructuring line is omitted and the
- * body retains access to `ctx`. That's intentional: failing closed (no
- * destructure) keeps the snippet compilable while the user types out the
- * type.
+ * body retains access to `ctx`. The compiler rejects root `ctx` value uses,
+ * so authors still get normal compile-time feedback if they try to treat an
+ * unparseable context root as a CEL value.
  */
 export function synthesizeZone(zone: ZoneSource): SynthesizedZone {
   const trimmedContext = zone.context.trim();

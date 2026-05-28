@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile } from "@mike-north/celscript-compiler";
+import { compile, DIAGNOSTIC_CODES } from "@mike-north/celscript-compiler";
 import { mapRangeToBody, synthesizeZone } from "./synthesize";
 
 describe("synthesizeZone — expression mode", () => {
@@ -190,17 +190,27 @@ describe("synthesizeZone — end-to-end compile", () => {
     );
   });
 
-  it("an expression-mode body without destructured keys still compiles", () => {
-    // When Context has no parseable keys, the body still has access to
-    // `ctx`, which the compiler strips to the empty receiver.
+  it("an expression-mode body without destructured keys still compiles when it avoids root ctx", () => {
+    // When Context has no parseable keys, synthesizeZone omits the
+    // destructuring line. Expressions that don't depend on the root context
+    // still compile normally while the author is working on the context type.
+    const zone = synthesizeZone({
+      context: `type Context = number;`,
+      body: `true`,
+      mode: "expression",
+    });
+    expect(celOf(zone)).toBe(`true`);
+  });
+
+  it("an expression-mode body using root ctx gets compiler feedback", () => {
     const zone = synthesizeZone({
       context: `type Context = number;`,
       body: `ctx > 0`,
       mode: "expression",
     });
-    expect(celOf(zone)).toBe(` > 0`);
-    // (^ this is a quirk of the receiver-strip on bare `ctx`; covered by
-    //   the compiler's existing tests — not the synthesizer's concern.)
+    const r = compile(zone.source);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
 });
 
