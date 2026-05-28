@@ -85,7 +85,7 @@ Add to `MATH_METHOD_MAP` in [`visit.ts`](../packages/compiler/src/visit.ts):
 | TS | CEL |
 |---|---|
 | `Math.sqrt(x)` | `math.sqrt(x)` |
-| `Math.trunc(x)` | `math.trunc(x)` |
+| `Math.trunc(x)` | `math.trunc(double(x))` |
 | `Math.pow(b, e)` | rejected — not in the portable math extension envelope |
 | `Math.log(x)` | rejected — not in the portable math extension envelope |
 | `Math.exp(x)` | rejected — not in the portable math extension envelope |

@@ -1449,10 +1449,20 @@ describe("compile — Math namespace", () => {
   it("compiles Math.abs(x)", () => {
     expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");
   });
-  it("compiles Math.floor/ceil/trunc", () => {
-    expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(x)");
-    expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(x)");
-    expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(x)");
+  it("casts Math.floor/ceil/trunc operands to double for CEL math overloads", () => {
+    expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(double(x))");
+    expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(double(x))");
+    expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(double(x))");
+    expect(celOfTyped("{ x: number }", "Math.floor(1)")).toBe("math.floor(double(1))");
+    expect(celOfTyped("{ x: number }", "Math.floor(-0)")).toBe("math.floor(-0.0)");
+    expect(celOfTyped("{ x: number }", "Math.floor(-(0 as number))")).toBe(
+      "math.floor(-0.0)"
+    );
+    expect(celOfTyped("{ x: number }", "Math.ceil((-0 as number))")).toBe(
+      "math.ceil(-0.0)"
+    );
+    expect(celOfTyped("{ x: number }", "Math.ceil(+(-0))")).toBe("math.ceil(-0.0)");
+    expect(celOfTyped("{ x: number }", "Math.trunc(-0)")).toBe("math.trunc(-0.0)");
   });
   it("lowers Math.round with JavaScript tie and signed-zero semantics", () => {
     expect(celOfTyped("{ x: number }", "Math.round(ctx.x)")).toBe(

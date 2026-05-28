@@ -125,9 +125,9 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `Math.min(a, b, …)` | `math.least(a, b, …)` | math extension; one or more arguments, all statically number-typed. Static unary `Math.min(-0)` emits `math.least(-0.0)`; multi-argument calls with static `-0` are rejected. |
 | `Math.max(a, b, …)` | `math.greatest(a, b, …)` | one or more arguments, all statically number-typed. Static unary `Math.max(-0)` emits `math.greatest(-0.0)`; multi-argument calls with static `-0` are rejected. |
 | `Math.abs(x)` | `math.abs(x)` | exactly one statically number-typed argument |
-| `Math.floor(x)`, `Math.ceil(x)` | `math.floor(x)`, etc. | exactly one statically number-typed argument |
+| `Math.floor(x)`, `Math.ceil(x)` | `math.floor(double(x))`, `math.ceil(double(x))` | exactly one statically number-typed argument; `double()` keeps the CEL expression valid for int-backed `number` inputs |
 | 🆕 `Math.round(x)` | `cel.bind(__t, double(x), … math.floor(__t + 0.5))` | special lowering that preserves JavaScript negative-half ties and signed zero; does not emit CEL `math.round` |
-| 🆕 `Math.trunc(x)` | `math.trunc(x)` | exactly one statically number-typed argument |
+| 🆕 `Math.trunc(x)` | `math.trunc(double(x))` | exactly one statically number-typed argument; `double()` keeps the CEL expression valid for int-backed `number` inputs |
 | `Math.sign(x)` | `math.sign(x)` | exactly one statically number-typed argument |
 | 🆕 `Math.sqrt(x)` | `math.sqrt(x)` | exactly one statically number-typed argument |
 
@@ -627,6 +627,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-28 | Math round tie-mode lowering | `Math.round(x)` now lowers through `cel.bind`, `double`, and `math.floor` instead of CEL `math.round(x)`, preserving JavaScript negative-half ties and signed zero. |
 | 2026-05-28 | Math min/max negative-zero guard | Static unary `Math.min(-0)` / `Math.max(-0)` now emit `-0.0`; multi-argument `Math.min` / `Math.max` with static `-0` rejects because CEL macros cannot preserve JavaScript's signed-zero tie-breaking. |
 | 2026-05-28 | String includes search coercion | String `.includes(v)` now rejects statically non-string search values instead of lowering JavaScript's `ToString` coercion to CEL `.contains(v)`, which requires a string argument. |
+| 2026-05-28 | Double-cast CEL-only double math calls | `Math.floor(x)`, `Math.ceil(x)`, and `Math.trunc(x)` now lower as `math.floor(double(x))`, etc., so TS `number` inputs backed by CEL ints still type-check against cel-go's double-only overloads. |
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
 | 2026-05-28 | Object.keys receiver validation | `Object.keys(m).{length,some,every,includes}` now requires `m` to be statically map/object-shaped or opaque. Typed array/tuple/string receivers reject because JavaScript enumerates string property names, while the CEL lifts operate on list values, string contents, or map keys directly. |
@@ -658,7 +659,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-13 | Tier 1 / E (revised) | `arr.concat(other, value)` → `arr + other + [value]` when argument shapes are static; array/tuple args flatten and non-spreadable scalar args append; string concat requires string arguments; `Array.isArray(x)` → `type(x) == list`. `Object.assign(...)` rejected wholesale — its defining property (mutation of first arg) doesn't survive CEL; use object spread `{...a, ...b}` (shipping in Batch F). |
 | 2026-05-13 | Tier 1 / D | JS-style casts are type constrained: `String(x)` → `string(x)` for string/number/boolean operands, `Number(x)` → `double(x)` for number operands, `Boolean(x)` → `bool(x)` for boolean operands. New explicit CEL casts whitelisted: `int(x)`, `double(x)`, `uint(x)` |
 | 2026-05-13 | Tier 1 / C | String methods: `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` (identity passthroughs); `.slice(start, end?)` rewrites to `.substring` with literal-negative-index rejection; `.substr` rejected (deprecated in JS) |
-| 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(x)`; `Math.sqrt(x)` → `math.sqrt(x)` |
+| 2026-05-13 | Tier 1 / B | `Math.trunc(x)` → `math.trunc(double(x))`; `Math.sqrt(x)` → `math.sqrt(x)` |
 | 2026-05-13 | Tier 1 / A | Hex/octal/binary/separator/exponent numeric literal normalization; `BigInt` literal rejection |
 | 2026-05-28 | Numeric operator guard | Binary numeric operators (`+ - * / %`) now reject statically non-numeric operands instead of relying on JavaScript numeric coercion that CEL arithmetic cannot preserve |
 | 2026-05-13 | Tier 1 baseline | `const` bindings, template literal lowering, `Math.{min,max,abs,floor,ceil,round,sign}`, `.includes()`, `.length` → `size`, `.trim/.split/.replace` method forms, type-only annotation stripping, explicit rejections of `let`/`var`/`==`/etc. |
