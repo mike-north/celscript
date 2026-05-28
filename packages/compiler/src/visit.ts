@@ -62,6 +62,8 @@ const MATH_METHOD_MAP: Record<string, string> = {
   sqrt: "sqrt",
 };
 
+const DOUBLE_OPERAND_MATH_METHODS = new Set(["floor", "ceil", "trunc"]);
+
 /**
  * JS-style constructor casts → CEL casts.
  *
@@ -1098,7 +1100,17 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       if (!validateMathCall(method, node, ctx)) {
         return EMPTY_FRAGMENT;
       }
-      const args = joinArgs(node.arguments.map((a) => emitMathArgument(method, a, ctx)));
+      // cel-go declares floor/ceil/trunc only for double operands. The
+      // TypeScript `number` surface can represent CEL int or double inputs,
+      // so cast here to keep the emitted expression valid for both. For
+      // min/max, emitMathArgument handles the static `-0` carve-out.
+      const args = joinArgs(
+        node.arguments.map((a) =>
+          DOUBLE_OPERAND_MATH_METHODS.has(method)
+            ? emitDoubleMathOperand(a, ctx)
+            : emitMathArgument(method, a, ctx),
+        ),
+      );
       return wrap(compose(`math.${celName}(`, args, ")"), locOf(node));
     }
 
@@ -2130,6 +2142,16 @@ function emitMathArgument(method: string, arg: ts.Expression, ctx: EmitContext):
     return frag("-0.0", locOf(arg));
   }
   return emit(arg, ctx);
+}
+
+function emitDoubleMathOperand(arg: ts.Expression, ctx: EmitContext): Fragment {
+  // Preserve static `-0` as a double literal. Emitting `double(-0)` lets CEL
+  // parse `-0` as an integer zero before the cast, losing the sign that
+  // JavaScript's Math.floor/ceil/trunc return values preserve.
+  if (Object.is(staticNumericLiteralValue(arg), -0)) {
+    return frag("-0.0", locOf(arg));
+  }
+  return compose("double(", emit(arg, ctx), ")");
 }
 
 function isStaticNegativeZero(node: ts.Expression): boolean {
