@@ -68,8 +68,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `OBJ.field` | `<OBJ>.field` (passthrough; context-param strip per [`10-subset.md` § Identifiers](./10-subset.md#107-identifiers-and-bindings)) | P1 |
 | `ctx.field`, `(ctx).field`, `ctx["field"]` where `ctx` is the bound context parameter and `"field"` is a valid CEL identifier | `field` | P1 + P2 |
 | `ctx`, `ctx === ctx`, `` `${ctx}` ``, `ctx?.field`, or `ctx[dynamic]` where `ctx` is the bound context parameter | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
-| `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver | `<OBJ>[<i>]` | P1 |
-| `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
+| `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver, and is not a statically absent or optional tuple slot | `<OBJ>[<i>]` | P1 |
+| `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string; `TUPLE[i]` when `i` is statically out of range or names an optional tuple element | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
 | `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
 | `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
@@ -215,12 +215,14 @@ Default values lower to CEL conditionals, so the default expression MUST share t
 
 | TS | CEL |
 |---|---|
-| `const [a, b] = ARR;` (trivial ARR) | `cel.bind(a, <ARR>[0], cel.bind(b, <ARR>[1], <BODY>))` |
-| `const [a, b] = ARR;` (non-trivial ARR) | `cel.bind(__t1, <ARR>, cel.bind(a, __t1[0], cel.bind(b, __t1[1], <BODY>)))` |
-| `const [a, , c] = ARR;` (trivial ARR; hole at index 1) | `cel.bind(a, <ARR>[0], cel.bind(c, <ARR>[2], <BODY>))` |
+| `const [a, b] = ARR;` (trivial ARR; each named tuple slot is in-range and required when statically known) | `cel.bind(a, <ARR>[0], cel.bind(b, <ARR>[1], <BODY>))` |
+| `const [a, b] = ARR;` (non-trivial ARR; same tuple-slot constraint) | `cel.bind(__t1, <ARR>, cel.bind(a, __t1[0], cel.bind(b, __t1[1], <BODY>)))` |
+| `const [a, , c] = ARR;` (trivial ARR; hole at index 1; named tuple slots in-range and required when statically known) | `cel.bind(a, <ARR>[0], cel.bind(c, <ARR>[2], <BODY>))` |
 | `const [a = D] = ARR;` (trivial ARR, element type excludes `null`) | `cel.bind(a, size(<ARR>) > 0 && <ARR>[0] != null ? <ARR>[0] : <D>, <BODY>)` |
 
 Indices are positional — a default on slot 0 does NOT renumber slot 1: `const [a = 0, b] = ARR;` still binds `b` to `<ARR>[1]`.
+
+Non-defaulted array destructuring MUST reject when a statically known tuple slot is out of range or optional. JavaScript would bind `undefined`; CEL has no `undefined`, and direct list indexing can fail before the expression produces a value. A defaulted binding is the supported spelling for absent tuple slots because its lowering guards the index with `size()`.
 
 Defaulted array destructuring MUST reject when the source element type can include `null`. The `size()` guard preserves the absent-slot case, but the `!= null` check cannot distinguish an absent slot from an explicit `null` value.
 

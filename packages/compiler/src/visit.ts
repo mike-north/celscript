@@ -2715,6 +2715,23 @@ function expandArrayBindingElement(
     locOf(element),
     { synthetic: true },
   );
+  if (
+    !element.initializer &&
+    tupleIndexCanBeAbsent(
+      ctx.checker,
+      ctx.checker.getTypeAtLocation(receiverExpr),
+      index,
+    )
+  ) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "This tuple destructuring slot is statically out of range or optional. JavaScript would bind `undefined`, while CEL list indexing would fail at runtime; add a default value or destructure an in-range required slot.",
+        element,
+      ),
+    );
+    return null;
+  }
   if (element.initializer) {
     if (arrayDestructuringDefaultSourceCanBeNull(ctx.checker, receiverExpr, index)) {
       ctx.diagnostics.push(
@@ -4406,9 +4423,22 @@ function validateElementAccessIndex(
 ): boolean {
   const literalIndex = staticNumericLiteralValue(node.argumentExpression);
   if (literalIndex === null) return true;
-  if (Number.isInteger(literalIndex) && literalIndex >= 0) return true;
 
   const receiverType = ctx.checker.getTypeAtLocation(node.expression);
+  if (Number.isInteger(literalIndex) && literalIndex >= 0) {
+    if (tupleIndexCanBeAbsent(ctx.checker, receiverType, literalIndex)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "This tuple index is statically out of range or optional. JavaScript would read `undefined`, while CEL list indexing would fail at runtime; add a default/guard or use an in-range required tuple slot.",
+          node.argumentExpression,
+        ),
+      );
+      return false;
+    }
+    return true;
+  }
+
   if (!typeHasSequenceIndexSemantics(ctx.checker, receiverType)) return true;
 
   ctx.diagnostics.push(
@@ -4419,6 +4449,43 @@ function validateElementAccessIndex(
     )
   );
   return false;
+}
+
+function tupleIndexCanBeAbsent(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  index: number,
+  seen = new Set<ts.Type>(),
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    const nonNullish = t.types.filter((part) => !isNullishType(part));
+    return nonNullish.some((part) =>
+      tupleIndexCanBeAbsent(checker, part, index, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      tupleIndexCanBeAbsent(checker, part, index, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return tupleIndexCanBeAbsent(checker, constraint, index, seen);
+  }
+  if (!checker.isTupleType(t)) return false;
+  const tuple = (t as ts.TupleTypeReference).target;
+  if (index < tuple.minLength) return false;
+  if (index < tuple.fixedLength) {
+    const elementFlags = tuple.elementFlags[index] ?? 0;
+    return (elementFlags & ts.ElementFlags.Optional) !== 0;
+  }
+  // Rest/variadic tuples behave like arrays past their fixed prefix; celscript
+  // currently treats those dynamic indexes like ordinary array indexing.
+  if (tuple.combinedFlags & ts.ElementFlags.Variable) return false;
+  return true;
 }
 
 type BitwiseOperandRole = "operand" | "shift-count";

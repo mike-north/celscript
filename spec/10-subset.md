@@ -82,7 +82,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Form | Status | Notes |
 |---|---|---|
 | Property access `obj.field` | Supported | passes through |
-| Element access `obj[i]` | Supported | passes through |
+| Element access `obj[i]` | Supported with constraints | passes through; statically absent or optional tuple slots MUST reject because JavaScript reads `undefined` but CEL list indexing can fail |
 | `.length` on string / array | Supported | rewrites to `size(x)` |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | rewrites to `size(m)` |
 | `Object.keys(m).{some,every,includes}(…)` | Supported (P3 pattern lift) | `.some` / `.every` rewrite to `m.{exists,all}(k, …)` and their predicate callbacks must return statically boolean or opaque values; `.includes(k)` rewrites to `k in m` when `k` is statically string-typed or opaque |
@@ -224,8 +224,8 @@ Supported sub-shapes:
 | `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). When `OBJ` is the bound context parameter, each source key MUST be a valid CEL identifier so it can lower to a bare field name. |
 | `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
 | `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the source property's CEL value family because the default lowers to a CEL conditional. |
-| `const [a, b] = ARR;` | Positional array pattern. |
-| `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). |
+| `const [a, b] = ARR;` | Positional array pattern. For statically known tuples, every non-defaulted slot MUST be an in-range required tuple element. |
+| `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). For statically known tuples, named non-defaulted slots MUST still be in-range required elements. |
 | `const [a = D] = ARR;` | Default value with `size()`-guarded access — supported only when the element type does not include `null`; nullable elements emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the element's CEL value family because the default lowers to a CEL conditional. |
 | `(({a, b}) => …)(OBJ)` | IIFE parameter destructuring — same expansion rules. |
 
@@ -240,6 +240,7 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 | `const { a = D } = obj;` / `const [a = D] = arr;` where the source property or element can be `null` | `DISALLOWED_SYNTAX` | Handle `null` explicitly before destructuring, or remove `null` from the source type |
 | `const [first] = ctx;` where `ctx` is the bound context parameter | `DISALLOWED_SYNTAX` | Destructure a list field, e.g. `const [first] = ctx.items;` |
 | `const { "weird-key": v } = ctx;` where `ctx` is the bound context parameter and the key is not a valid CEL identifier | `DISALLOWED_SYNTAX` | Use an identifier-safe context field, or access the non-identifier key through a real field value first |
+| `const [a] = tuple;` where `a` reads a statically absent or optional tuple slot | `DISALLOWED_SYNTAX` | Add a default value (`const [a = D] = tuple`) or destructure an in-range required slot |
 | Destructured parameter in `.some/.every/.filter/.map` callback | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the callback body |
 | Destructured loop variable in `for-of`/`for-in` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the loop body |
 
@@ -358,6 +359,7 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 | `x!` (non-null assertion) | `DISALLOWED_SYNTAX` | `a?.b ?? fallback` or an explicit receiver ternary using supported strict comparisons |
 | `'k' in [array literal]` | `IN_OVER_ARRAY` (`CEL009`) | `arr.includes(k)` |
 | Negative or fractional numeric indexes on typed arrays, tuples, or strings, e.g. `arr[-1]`, `arr[1.5]` | `DISALLOWED_SYNTAX` | Use a non-negative integer index, or normalize before entering the CEL zone |
+| Statically absent or optional tuple element access, e.g. `tuple[2]` on `[string]` or `tuple[0]` on `[string?]` | `DISALLOWED_SYNTAX` | Use a default/guard before entering the CEL zone, or read an in-range required tuple slot |
 | Array macro calls with a second `thisArg` argument, e.g. `arr.some(x => pred(x), thisArg)` | `DISALLOWED_SYNTAX` | Close over an explicit value expression from `ctx`; CEL macros do not bind callback `this` |
 | `.includes(value, fromIndex)` / `.includes(value, position)` on arrays or strings | `DISALLOWED_SYNTAX` | Pre-slice the value before the CEL zone, or use one-argument `.includes(value)` |
 | Typed string `.concat(nonString)` and typed array `.concat(arg)` where the list-vs-scalar shape is opaque or union-ambiguous | `DISALLOWED_SYNTAX` | Pass statically string args to string concat; pass statically known list/scalar args to array concat |
