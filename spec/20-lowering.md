@@ -144,6 +144,8 @@ Each `?.` step gets exactly one `cel.bind`. The bind name receives the receiver;
 | `a?.b.c` (chain continues after `?.` without another `?.`) | `cel.bind(__t1, <a>, __t1 == null ? null : __t1.b.c)` |
 | `a?.b?.c` | `cel.bind(__t1, <a>, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` |
 
+An outermost optional-chain result MUST NOT be lowered as either operand of a direct strict `null` comparison (`a?.b === null`, `a?.b !== null`, or reversed forms). JavaScript produces `undefined` when the optional receiver is nullish, but the portable CEL lowering above uses `null` as the short-circuit sentinel. That sentinel is observationally different for strict `null` equality, so these forms MUST emit `DISALLOWED_SYNTAX` instead of `<chain> == null` / `<chain> != null`. Non-null comparisons such as `a?.b === "admin"` and the nullish-coalescing seam below remain supported.
+
 ### Nullish coalescing
 
 | TS | CEL |

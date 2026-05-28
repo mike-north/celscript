@@ -67,7 +67,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Family | Supported forms | Rejected forms (and replacement) |
 |---|---|---|
-| Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==` |
+| Strict equality | `===`, `!==` | `==`, `!=` → `CEL002 LOOSE_EQUALITY`, use `===`/`!==`; direct `null` comparisons on optional-chain results (e.g. `a?.b === null`) → `DISALLOWED_SYNTAX` because JS short-circuits to `undefined` while portable CEL lowering uses `null` |
 | Comparison | `<`, `<=`, `>`, `>=` where both operands are in the same statically known CEL-orderable family | mixed string/number/boolean/brand comparisons → `DISALLOWED_SYNTAX` |
 | Arithmetic | `+`, `-`, `*`, `/`, `%`; binary `+` as string concat only when both operands are statically string-like | `**` → `DISALLOWED_SYNTAX` (no portable `math.pow`); binary `+` with string/brand coercion → `DISALLOWED_SYNTAX` |
 | Logical | `&&`, `\|\|`, `!` with statically boolean or opaque operands | statically non-boolean operands in boolean contexts → `DISALLOWED_SYNTAX` (JS truthiness has no CEL equivalent); `??` and `?.` are accepted but as separate features — see § 10.5 |
@@ -124,7 +124,7 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 
 | Form | Status |
 |---|---|
-| Optional chaining `a?.b`, `a?.[i]`, chains | Supported (P3 + P5) |
+| Optional chaining `a?.b`, `a?.[i]`, chains | Supported (P3 + P5), except direct strict `null` comparisons — see [Optional chain limitations](#optional-chain-limitations) |
 | Nullish coalescing `a ?? d` | Supported |
 | Optional chain + `??` seam (`a?.b ?? d`) | Supported (fused — see [`20-lowering.md`](./20-lowering.md)) |
 | Optional call `a?.()` | **Rejected** — celscript does not allow arbitrary calls; no shape to short-circuit |
@@ -202,9 +202,11 @@ An IIFE `((p1, p2, …) => body)(a1, a2, …)` MUST satisfy:
 | Parameters | Plain identifiers OR object/array binding patterns whose sub-shapes are accepted by [Destructuring bindings](#destructuring-bindings). Rest parameters (`...args`) emit `DISALLOWED_SYNTAX`. Default values on the parameter itself emit `DISALLOWED_SYNTAX` (defaults *inside* a destructuring pattern are accepted). |
 | Body | Concise arrow expression, OR a block whose shape matches one of the [body shapes](#body-shapes) above (the block may itself contain a const-decl chain, a macro-lift loop, a switch, etc.). |
 
-### Optional chain seam
+### Optional chain limitations
 
 When `??` directly wraps an outermost optional chain (`a?.b ?? d`), the implementation MUST emit the fused single-bind form per [`20-lowering.md`](./20-lowering.md#optional-chain-seam-fusion). Other compositions (e.g. `(a?.b + "x") ?? d`) MUST use the default two-bind lowering — the LHS of `??` is not the outermost chain.
+
+The implementation MUST reject `=== null` and `!== null` when either operand is an outermost optional-chain result, including the reversed forms `null === a?.b` / `null !== a?.b` and type-only wrappers around the optional chain. JavaScript optional chaining returns `undefined` when the receiver is nullish, but celscript's portable CEL lowering uses `null` as the short-circuit sentinel. Emitting CEL for `a?.b === null` would therefore return `true` when `a` is nullish, while JavaScript returns `false`; `!== null` has the opposite divergence. Authors SHOULD use `a?.b ?? fallback`, an explicit ternary on the receiver, or compare the optional-chain result to a non-null value.
 
 ### Destructuring bindings
 

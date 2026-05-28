@@ -625,6 +625,22 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         if (result !== null) return result;
       }
 
+      if (isOptionalChainNullStrictComparison(node)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Strict `null` comparisons on optional chaining results aren't supported. " +
+              "JavaScript optional chaining short-circuits to `undefined`, but celscript's " +
+              "portable CEL lowering uses `null` as the short-circuit sentinel, so " +
+              "`a?.b === null` or `a?.b !== null` can evaluate differently when `a` is " +
+              "nullish. Use `a == null ? ... : ...`, `a?.b ?? fallback`, or compare the " +
+              "optional-chain result to a non-null value.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+
       if (
         typesAreDisjoint(ctx.checker, node.left, node.right) ||
         hasBrandedTypeDisagreement(ctx.checker, node.left, node.right)
@@ -3653,6 +3669,44 @@ function matchTypeOfEquality(
     return { operand: right.expression, tag: left.text };
   }
   return null;
+}
+
+function isOptionalChainNullStrictComparison(node: ts.BinaryExpression): boolean {
+  const left = unwrapTypeOnlySyntax(node.left);
+  const right = unwrapTypeOnlySyntax(node.right);
+  return (
+    (isNullLiteralExpression(left) && isOptionalChainResultExpression(right)) ||
+    (isOptionalChainResultExpression(left) && isNullLiteralExpression(right))
+  );
+}
+
+function isNullLiteralExpression(expr: ts.Expression): boolean {
+  return expr.kind === ts.SyntaxKind.NullKeyword;
+}
+
+function isOptionalChainResultExpression(expr: ts.Expression): boolean {
+  // Only reject when the optional chain's result is compared directly.
+  // Expressions that intentionally normalize the chain first, like
+  // `(a?.b ?? null) === null`, keep their authored null-handling semantics.
+  return (
+    (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) &&
+    isOutermostOptionalChain(expr)
+  );
+}
+
+function unwrapTypeOnlySyntax(expr: ts.Expression): ts.Expression {
+  let current = unwrapParens(expr);
+  for (;;) {
+    if (
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current)
+    ) {
+      current = unwrapParens(current.expression);
+    } else {
+      return current;
+    }
+  }
 }
 
 /**
