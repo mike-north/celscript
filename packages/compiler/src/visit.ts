@@ -1097,7 +1097,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         return EMPTY_FRAGMENT;
       }
       for (const arg of node.arguments) {
-        if (rejectUnsafeStaticStringIndex("slice", arg, ctx)) {
+        if (!validateStringIndexArgument("slice", arg, ctx)) {
           return EMPTY_FRAGMENT;
         }
       }
@@ -1756,7 +1756,7 @@ function validateStringMethodBounds(
       return false;
     }
     for (const arg of node.arguments) {
-      if (rejectUnsafeStaticStringIndex("substring", arg, ctx)) {
+      if (!validateStringIndexArgument("substring", arg, ctx)) {
         return false;
       }
     }
@@ -1794,7 +1794,7 @@ function validateStringMethodBounds(
       return false;
     }
     const [index] = node.arguments;
-    if (index && rejectUnsafeStaticStringIndex("charAt", index, ctx)) {
+    if (index && !validateStringIndexArgument("charAt", index, ctx)) {
       return false;
     }
   }
@@ -1820,10 +1820,14 @@ function validateStringMethodBounds(
       );
       return false;
     }
+    const [search] = node.arguments;
+    if (search && !validateStringValueArgument(`.${method}()`, search, ctx)) {
+      return false;
+    }
     const [, offset] = node.arguments;
     // These methods take a JS fromIndex-style offset, not a string element index,
     // so keep the diagnostic aligned with the author-facing parameter.
-    if (offset && rejectUnsafeStaticStringIndex(method, offset, ctx, "offset")) {
+    if (offset && !validateStringIndexArgument(method, offset, ctx, "offset")) {
       return false;
     }
   }
@@ -2012,6 +2016,30 @@ function validateOneStringArgument(
   return true;
 }
 
+function validateStringValueArgument(
+  displayName: string,
+  arg: ts.Expression,
+  ctx: EmitContext,
+): boolean {
+  if (isRegexLiteralExpression(arg)) {
+    // Keep the targeted regex diagnostic even though this preflight normally
+    // rejects non-string values before the argument emitter runs.
+    emit(arg, ctx);
+    return false;
+  }
+  if (!typeHasStringValueSemantics(ctx.checker, arg)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${displayName}\` search argument must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string functions require a string argument.`,
+        arg,
+      ),
+    );
+    return false;
+  }
+  return true;
+}
+
 function isRegexLiteralExpression(expr: ts.Expression): boolean {
   let current = expr;
   for (;;) {
@@ -2028,6 +2056,31 @@ function isRegexLiteralExpression(expr: ts.Expression): boolean {
     }
   }
   return ts.isRegularExpressionLiteral(current);
+}
+
+function validateStringIndexArgument(
+  method: string,
+  node: ts.Expression,
+  ctx: EmitContext,
+  parameterKind: "index" | "offset" = "index",
+): boolean {
+  // JavaScript accepts booleans, strings, nullish values, and other objects
+  // here through ToInteger-style coercion. CEL string functions require a
+  // numeric bound/offset expression, so reject statically non-numeric inputs
+  // before checking literal value ranges.
+  if (!typeHasNumericOperatorSemantics(ctx.checker, node)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        parameterKind === "offset"
+          ? `\`.${method}()\` fromIndex offsets must be statically numeric or opaque. JavaScript coerces non-numeric offsets, but CEL string functions require numeric offsets.`
+          : `\`.${method}()\` indexes must be statically numeric or opaque. JavaScript coerces non-numeric indexes, but CEL string functions require numeric indexes.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  return !rejectUnsafeStaticStringIndex(method, node, ctx, parameterKind);
 }
 
 function rejectUnsafeStaticStringIndex(

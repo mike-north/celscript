@@ -981,6 +981,19 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("rejects .substring() bounds that would rely on JavaScript numeric coercion", () => {
+    for (const expr of [
+      "ctx.s.substring(ctx.flag)",
+      "ctx.s.substring(0, ctx.flag)",
+      "ctx.s.substring(ctx.startText)",
+    ]) {
+      const r = compileTyped("{ s: string; flag: boolean; startText: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("passes .charAt(i) through (cel-go strings ext has it)", () => {
     expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
     expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170)");
@@ -1001,6 +1014,18 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         ),
       ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .charAt() indexes that would rely on JavaScript numeric coercion", () => {
+    for (const expr of [
+      "ctx.s.charAt(ctx.flag)",
+      "ctx.s.charAt(ctx.indexText)",
+    ]) {
+      const r = compileTyped("{ s: string; flag: boolean; indexText: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
@@ -1034,6 +1059,20 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("rejects .indexOf() search strings and offsets that would rely on JavaScript coercion", () => {
+    for (const expr of [
+      "ctx.s.indexOf(ctx.n)",
+      "ctx.s.indexOf(ctx.flag)",
+      'ctx.s.indexOf("x", ctx.offsetText)',
+      'ctx.s.indexOf("x", ctx.flag)',
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("describes unsafe .indexOf() offsets as offsets, not string indexes", () => {
     const r = compileExpr('ctx.s.indexOf("x", -1)');
     const diagnostic = r.diagnostics.find(
@@ -1060,6 +1099,20 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         ),
       ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .lastIndexOf() search strings and offsets that would rely on JavaScript coercion", () => {
+    for (const expr of [
+      "ctx.s.lastIndexOf(ctx.n)",
+      "ctx.s.lastIndexOf(ctx.flag)",
+      'ctx.s.lastIndexOf("x", ctx.offsetText)',
+      'ctx.s.lastIndexOf("x", ctx.flag)',
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
@@ -1092,6 +1145,19 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.slice(4, 1)",
     ]) {
       const r = compileExpr(expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .slice() indexes that would rely on JavaScript numeric coercion", () => {
+    for (const expr of [
+      "ctx.s.slice(ctx.flag)",
+      "ctx.s.slice(0, ctx.flag)",
+      "ctx.s.slice(ctx.startText)",
+    ]) {
+      const r = compileTyped("{ s: string; flag: boolean; startText: string }", expr);
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
         true
       );
