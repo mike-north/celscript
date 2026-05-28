@@ -173,6 +173,8 @@ a?.b?.c ?? d
 //     cel.bind(__t2, __t1.b, __t2 == null ? d : (__t2.c == null ? d : __t2.c)))
 ```
 
+Direct strict comparisons between an optional-chain result and `null` are rejected: `a?.b === null`, `a?.b !== null`, and the reversed forms. JavaScript returns `undefined` when the optional receiver is nullish, while the portable CEL lowering uses `null` as its sentinel, so those comparisons can flip truth values. Use `a?.b ?? fallback`, an explicit receiver ternary, or compare against a non-null value.
+
 ## Type-only annotations (stripped)
 
 | TS | CEL output | Notes |
@@ -181,7 +183,7 @@ a?.b?.c ?? d
 | `<T>x` | `x` | legacy assertion syntax |
 | `x satisfies T` | `x` | TS structural check |
 
-Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or explicit handling: `a == null ? fallback : a.b`.
+Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or an explicit receiver ternary using supported strict comparisons before reading the property.
 
 ## IIFE → `cel.bind` lift
 
@@ -626,6 +628,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
 | 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@mike-north/celscript-core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
+| 2026-05-28 | Optional-chain null comparisons | Direct `=== null` / `!== null` comparisons on optional-chain results are rejected because JavaScript observes `undefined` for a nullish receiver while the portable CEL lowering uses `null` as its sentinel. |
 | 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |
 | 2026-05-18 | Destructuring bindings (#8) | Flat object and array destructuring in `const` declarations and IIFE parameters. `const { a, b } = obj;` / `const [a, b] = arr;` expand at compile time into a chain of `cel.bind` steps, one per bound name. Supports renames (`{ a: foo }`), defaults (`{ a = D }`, `[a = D]`), and array holes (`[a, , c]`). Non-trivial receivers introduce a synthetic `__tN` temp. Rest patterns (`CEL016`), nested patterns (`CEL017`), computed keys (`CEL018`), and destructured macro-callback / loop-variable parameters (`CEL019`) are rejected with targeted hints. |
 | 2026-05-14 | Bitwise + Object.keys + typeof + switch | Bitwise operators (`& \| ^ << >> ~`) lower to `math.bitAnd`/`bitOr`/`bitXor`/`bitShiftLeft`/`bitShiftRight`/`bitNot` (math extension). `Object.keys(m).{length,some,every,includes}` rewrite to `size(m)` / `m.exists` / `m.all` / `k in m` — receiver-side lift for order-insensitive key checks. `typeof x === "T"` lifts to `type(x) == <celtype>` for `string`/`boolean`/`number` (with int/double disjunction for the latter); `object`/`undefined`/`function`/`symbol`/`bigint` rejected with redirects. `switch` with literal labels lifts to a chain of ternaries; requires a `default` clause and each case must `return`. |

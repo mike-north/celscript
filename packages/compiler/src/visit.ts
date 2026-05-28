@@ -552,7 +552,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) with nullish coalescing (`?? fallback`) for a null-safe access, or write the null check explicitly: `a == null ? fallback : a.b`.",
+        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) with nullish coalescing (`?? fallback`) for a null-safe access, or write an explicit receiver ternary with supported strict comparisons before reading the property.",
         node
       )
     );
@@ -662,6 +662,23 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       if (tof) {
         const result = emitTypeOfCheck(tof, op === ts.SyntaxKind.EqualsEqualsEqualsToken, node, ctx);
         if (result !== null) return result;
+      }
+
+      if (isOptionalChainNullStrictComparison(node)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "Strict `null` comparisons on optional chaining results aren't supported. " +
+              "JavaScript optional chaining short-circuits to `undefined`, but celscript's " +
+              "portable CEL lowering uses `null` as the short-circuit sentinel, so " +
+              "`a?.b === null` or `a?.b !== null` can evaluate differently when `a` is " +
+              "nullish. Use `a?.b ?? fallback`, write an explicit receiver ternary with " +
+              "supported strict comparisons before reading the property, or compare the " +
+              "optional-chain result to a non-null value.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
       }
 
       if (
@@ -3936,6 +3953,44 @@ function matchTypeOfEquality(
     return { operand: right.expression, tag: left.text };
   }
   return null;
+}
+
+function isOptionalChainNullStrictComparison(node: ts.BinaryExpression): boolean {
+  const left = unwrapTypeOnlySyntax(node.left);
+  const right = unwrapTypeOnlySyntax(node.right);
+  return (
+    (isNullLiteralExpression(left) && isOptionalChainResultExpression(right)) ||
+    (isOptionalChainResultExpression(left) && isNullLiteralExpression(right))
+  );
+}
+
+function isNullLiteralExpression(expr: ts.Expression): boolean {
+  return expr.kind === ts.SyntaxKind.NullKeyword;
+}
+
+function isOptionalChainResultExpression(expr: ts.Expression): boolean {
+  // Only reject when the optional chain's result is compared directly.
+  // Expressions that intentionally normalize the chain first, like
+  // `(a?.b ?? null) === null`, keep their authored null-handling semantics.
+  return (
+    (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) &&
+    isOutermostOptionalChain(expr)
+  );
+}
+
+function unwrapTypeOnlySyntax(expr: ts.Expression): ts.Expression {
+  let current = unwrapParens(expr);
+  for (;;) {
+    if (
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current)
+    ) {
+      current = unwrapParens(current.expression);
+    } else {
+      return current;
+    }
+  }
 }
 
 /**

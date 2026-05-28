@@ -1942,6 +1942,50 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
       'cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"'
     );
   });
+  it("rejects strict null comparisons on optional-chain results", () => {
+    for (const body of [
+      "ctx.user?.role === null",
+      "ctx.user?.role !== null",
+      "null === ctx.user?.role",
+      "null !== ctx.user?.role",
+      "(ctx.user?.role as string | null | undefined) === null",
+      "(ctx.user?.role satisfies string | null | undefined) !== null",
+    ]) {
+      const r = compileTyped("{ user: { role: string | null } | null }", body);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("optional chaining") &&
+            d.message.includes("null") &&
+            d.message.includes("a?.b ?? fallback") &&
+            !d.message.includes("a == null"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("still allows optional-chain comparisons to non-null values", () => {
+    expect(
+      celOfTyped(
+        "{ user: { role: string | null } | null }",
+        'ctx.user?.role === "admin"',
+      )
+    ).toBe('cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"');
+  });
+  it("still allows explicit optional-chain null normalization before comparison", () => {
+    // The direct optional-chain/null comparison is rejected because CEL cannot
+    // distinguish absent-chain null from present-value null, but an explicit
+    // `?? null` documents that the author wants those cases normalized.
+    expect(
+      celOfTyped(
+        "{ user: { role: string | null } | null }",
+        "(ctx.user?.role ?? null) === null",
+      )
+    ).toBe(
+      "(cel.bind(__t1, user, __t1 == null ? null : (__t1.role == null ? null : __t1.role))) == null",
+    );
+  });
   it("works when the receiver isn't a simple identifier", () => {
     // `ctx.lookup(k)?.field` — receiver is a call expression.
     // The compiler currently rejects non-whitelisted calls so this can't be
@@ -2009,6 +2053,7 @@ describe("compile — x! still rejects, with updated message (Tier 3 batch M)", 
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d).toBeDefined();
     expect(d?.message).toContain("a?.b");
+    expect(d?.message).not.toContain("a == null");
   });
 });
 
