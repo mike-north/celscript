@@ -130,7 +130,7 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 | `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed |
 | `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed |
 | `Math.abs(X)`, `.floor`, `.ceil`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
-| `Math.round(X)` | **reject** with `CEL001 DISALLOWED_SYNTAX` | JavaScript rounds negative half ties toward positive infinity; CEL `math.round` rounds ties away from zero |
+| `Math.round(X)` | `cel.bind(__t, double(<X>), __t == 0.0 ? __t : (__t < 0.0 && __t >= -0.5 ? -0.0 : math.floor(__t + 0.5)))` | special lowering; does not use CEL `math.round` because CEL and JavaScript disagree on negative-half ties. The zero branch preserves JavaScript signed-zero results. |
 | `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |
 | `Number(X)` where `X` is statically number | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
 | `Boolean(X)` where `X` is statically boolean | `bool(<X>)` | rejects JS truthiness coercion |

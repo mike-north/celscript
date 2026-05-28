@@ -46,9 +46,10 @@ const STRING_METHOD_MAP: Record<string, string> = {
  * across the common CEL runtimes). `Math.pow`, `Math.log`, `Math.exp`, and
  * trig functions are intentionally absent — they're not in the math extension
  * spec, so emitting them would violate the "stay inside CEL's capability
- * envelope" principle. `Math.round` is also intentionally absent: CEL's
- * `math.round` rounds negative ties away from zero, while JavaScript rounds
- * ties toward +Infinity.
+ * envelope" principle. `Math.round` is handled as a special case instead of
+ * appearing here because its JavaScript semantics require more than a direct
+ * `math.round` call: CEL's `math.round` rounds negative ties away from zero,
+ * while JavaScript rounds ties toward +Infinity and preserves signed zero.
  */
 const MATH_METHOD_MAP: Record<string, string> = {
   min: "least",
@@ -1038,14 +1039,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
     if (ts.isIdentifier(target) && target.text === "Math") {
       if (method === "round") {
-        ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "`Math.round()` isn't supported because JavaScript rounds negative half ties toward +Infinity (for example, `Math.round(-1.5) === -1`) while CEL `math.round()` rounds ties away from zero. Rewrite the TypeScript explicitly, for example with `Math.floor(x + 0.5)`, if that is the rounding mode you want.",
-            node,
-          ),
-        );
-        return EMPTY_FRAGMENT;
+        if (!validateMathCall(method, node, ctx)) {
+          return EMPTY_FRAGMENT;
+        }
+        return emitMathRoundCall(node, ctx);
       }
       const celName = MATH_METHOD_MAP[method];
       if (!celName) {
@@ -1053,7 +1050,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           diag(
             DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
             `\`Math.${method}()\` isn't mapped to a CEL function. Supported: ${Object.keys(
-              MATH_METHOD_MAP
+              { ...MATH_METHOD_MAP, round: "round" }
             )
               .map((k) => `Math.${k}`)
               .join(", ")}.`,
@@ -2021,6 +2018,40 @@ function validateMathCall(
     }
   }
   return true;
+}
+
+function emitMathRoundCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
+  const arg = node.arguments[0];
+  if (!arg) return EMPTY_FRAGMENT;
+
+  const name = freshBindName(ctx);
+  const value = emit(arg, ctx);
+
+  // ECMAScript `Math.round` is `floor(x + 0.5)` except for signed-zero
+  // results. CEL `math.round` uses a different tie mode, so bind a double
+  // once, preserve +/-0 directly, and handle the `[-0.5, 0)` window where
+  // JavaScript returns `-0`.
+  return wrap(
+    compose(
+      "cel.bind(",
+      name,
+      ", double(",
+      value,
+      "), ",
+      name,
+      " == 0.0 ? ",
+      name,
+      " : (",
+      name,
+      " < 0.0 && ",
+      name,
+      " >= -0.5 ? -0.0 : math.floor(",
+      name,
+      " + 0.5)))",
+    ),
+    locOf(node),
+    { synthetic: true },
+  );
 }
 
 function validateOneStringArgumentMethod(

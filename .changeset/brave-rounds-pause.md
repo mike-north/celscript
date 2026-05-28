@@ -2,4 +2,4 @@
 "@mike-north/celscript-compiler": patch
 ---
 
-Reject `Math.round()` instead of lowering to CEL `math.round()`, because JavaScript and CEL round negative half ties differently.
+Lower `Math.round()` with an explicit `cel.bind`/`math.floor` expression instead of CEL `math.round()`, preserving JavaScript negative-half ties and signed zero.

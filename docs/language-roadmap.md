@@ -85,7 +85,7 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 | `str.split("separator")`, `str.split("separator", 0)` | identity passthrough | Static non-empty separator required; explicit limits other than `0` rejected |
 | `str.replace(search, replacement)` | `str.replace(search, replacement, 1)` | Static replacement literals only; limit preserves JS first-match string replacement |
 | `str.toLowerCase()`, `str.toUpperCase()` | **Rejected** | JS is Unicode-aware; CEL `lowerAscii` / `upperAscii` would only preserve ASCII input |
-| `Math.min / max / abs / floor / ceil / sign` | `math.least / greatest / abs / floor / ceil / sign` | `Math.round` is rejected because CEL and JavaScript disagree on negative-half ties |
+| `Math.min / max / abs / floor / ceil / round / sign` | `math.least / greatest / abs / floor / ceil / cel.bind+math.floor / sign` | `Math.round` uses a special lowering instead of CEL `math.round` so JavaScript negative-half ties and signed zero are preserved |
 
 ### `const` bindings inside block bodies
 
