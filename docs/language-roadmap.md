@@ -27,7 +27,7 @@ Hosts consuming the compiled CEL must enable these extension libraries on their 
 | Extension | Purpose | Symbols we emit |
 |---|---|---|
 | `strings` | string helpers | `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches` (method form) |
-| `math` | numeric helpers | `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.round`, `math.sign` |
+| `math` | numeric helpers | `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.sign` |
 | `bindings` | let-bindings | `cel.bind` (emitted by every `const` declaration) |
 
 cel-go example:
@@ -85,7 +85,7 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 | `str.split("separator")`, `str.split("separator", 0)` | identity passthrough | Static non-empty separator required; explicit limits other than `0` rejected |
 | `str.replace(search, replacement)` | `str.replace(search, replacement, 1)` | Static replacement literals only; limit preserves JS first-match string replacement |
 | `str.toLowerCase()`, `str.toUpperCase()` | **Rejected** | JS is Unicode-aware; CEL `lowerAscii` / `upperAscii` would only preserve ASCII input |
-| `Math.min / max / abs / floor / ceil / round / sign` | `math.least / greatest / abs / floor / ceil / round / sign` | |
+| `Math.min / max / abs / floor / ceil / round / sign` | `math.least / greatest / abs / floor / ceil / cel.bind+math.floor / sign` | `Math.round` uses a special lowering instead of CEL `math.round` so JavaScript negative-half ties and signed zero are preserved |
 
 ### `const` bindings inside block bodies
 

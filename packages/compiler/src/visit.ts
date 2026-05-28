@@ -46,7 +46,10 @@ const STRING_METHOD_MAP: Record<string, string> = {
  * across the common CEL runtimes). `Math.pow`, `Math.log`, `Math.exp`, and
  * trig functions are intentionally absent — they're not in the math extension
  * spec, so emitting them would violate the "stay inside CEL's capability
- * envelope" principle.
+ * envelope" principle. `Math.round` is handled as a special case instead of
+ * appearing here because its JavaScript semantics require more than a direct
+ * `math.round` call: CEL's `math.round` rounds negative ties away from zero,
+ * while JavaScript rounds ties toward +Infinity and preserves signed zero.
  */
 const MATH_METHOD_MAP: Record<string, string> = {
   min: "least",
@@ -54,7 +57,6 @@ const MATH_METHOD_MAP: Record<string, string> = {
   abs: "abs",
   floor: "floor",
   ceil: "ceil",
-  round: "round",
   trunc: "trunc",
   sign: "sign",
   sqrt: "sqrt",
@@ -1058,13 +1060,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 
     // `Math.X(...)` → `math.<MATH_METHOD_MAP[X]>(...)` (CEL math extension).
     if (ts.isIdentifier(target) && target.text === "Math") {
+      if (method === "round") {
+        if (!validateMathCall(method, node, ctx)) {
+          return EMPTY_FRAGMENT;
+        }
+        return emitMathRoundCall(node, ctx);
+      }
       const celName = MATH_METHOD_MAP[method];
       if (!celName) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
             `\`Math.${method}()\` isn't mapped to a CEL function. Supported: ${Object.keys(
-              MATH_METHOD_MAP
+              { ...MATH_METHOD_MAP, round: "round" }
             )
               .map((k) => `Math.${k}`)
               .join(", ")}.`,
@@ -2034,6 +2042,46 @@ function validateMathCall(
   return true;
 }
 
+function emitMathRoundCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
+  const arg = node.arguments[0];
+  if (!arg) return EMPTY_FRAGMENT;
+
+  const name = freshBindName(ctx);
+  const staticValue = staticNumericLiteralValue(arg);
+  const value =
+    staticValue !== null && Object.is(staticValue, -0) ? frag("-0.0", locOf(arg)) : emit(arg, ctx);
+
+  // ECMAScript `Math.round` is `floor(x + 0.5)` except for signed-zero
+  // results. CEL `math.round` uses a different tie mode, so bind a double
+  // once, preserve +/-0 directly, and handle the `[-0.5, 0)` window where
+  // JavaScript returns `-0`.
+  //
+  // Static `-0` must be normalized before the `double(...)` cast: in CEL,
+  // `double(-0)` is allowed to become positive zero, while `double(-0.0)`
+  // preserves the source's JavaScript signed-zero result.
+  return wrap(
+    compose(
+      "cel.bind(",
+      name,
+      ", double(",
+      value,
+      "), ",
+      name,
+      " == 0.0 ? ",
+      name,
+      " : (",
+      name,
+      " < 0.0 && ",
+      name,
+      " >= -0.5 ? -0.0 : math.floor(",
+      name,
+      " + 0.5)))",
+    ),
+    locOf(node),
+    { synthetic: true },
+  );
+}
+
 function validateOneStringArgumentMethod(
   method: string,
   node: ts.CallExpression,
@@ -2313,10 +2361,9 @@ function staticNumericLiteralValue(node: ts.Expression | undefined): number | nu
   if (
     ts.isPrefixUnaryExpression(unwrapped) &&
     (unwrapped.operator === ts.SyntaxKind.MinusToken ||
-      unwrapped.operator === ts.SyntaxKind.PlusToken) &&
-    ts.isNumericLiteral(unwrapped.operand)
+      unwrapped.operator === ts.SyntaxKind.PlusToken)
   ) {
-    const value = staticNumericLiteralTextValue(unwrapped.operand.text);
+    const value = staticNumericLiteralValue(unwrapped.operand);
     if (value === null) return null;
     return unwrapped.operator === ts.SyntaxKind.MinusToken ? -value : value;
   }

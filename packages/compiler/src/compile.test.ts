@@ -1429,11 +1429,24 @@ describe("compile — Math namespace", () => {
   it("compiles Math.abs(x)", () => {
     expect(celOfTyped("{ delta: number }", "Math.abs(ctx.delta)")).toBe("math.abs(delta)");
   });
-  it("compiles Math.floor/ceil/round/trunc", () => {
+  it("compiles Math.floor/ceil/trunc", () => {
     expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(x)");
     expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(x)");
-    expect(celOfTyped("{ x: number }", "Math.round(ctx.x)")).toBe("math.round(x)");
     expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(x)");
+  });
+  it("lowers Math.round with JavaScript tie and signed-zero semantics", () => {
+    expect(celOfTyped("{ x: number }", "Math.round(ctx.x)")).toBe(
+      "cel.bind(__t1, double(x), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+    );
+    expect(celOfTyped("{ x: number }", "Math.round(-1.5)")).toBe(
+      "cel.bind(__t1, double(-1.5), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+    );
+    expect(celOfTyped("{ x: number }", "Math.round(-0)")).toBe(
+      "cel.bind(__t1, double(-0.0), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+    );
+    expect(celOfTyped("{ x: number }", "Math.round(+(-0 as number))")).toBe(
+      "cel.bind(__t1, double(-0.0), __t1 == 0.0 ? __t1 : (__t1 < 0.0 && __t1 >= -0.5 ? -0.0 : math.floor(__t1 + 0.5)))"
+    );
   });
   it("compiles Math.sqrt", () => {
     expect(celOfTyped("{ x: number }", "Math.sqrt(ctx.x)")).toBe("math.sqrt(x)");
