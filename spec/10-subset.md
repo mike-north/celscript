@@ -96,8 +96,8 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Receiver | Supported methods |
 |---|---|
-| String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers) |
-| Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat`, `Array.isArray` (namespaced) |
+| String (typed) | `.toLowerCase`, `.toUpperCase`, `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` (non-negative indices), `.includes` (type-aware dispatch — routes to `s.contains(sub)` for string receivers), `.concat` (with statically string arguments) |
+| Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat` (with statically classifiable receiver/arguments), `Array.isArray` (namespaced) |
 | `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` |
 | Type-cast constructors | `String(x)`, `Number(x)`, `Boolean(x)` |
 | Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@mike-north/celscript-core/builtins`) |
@@ -109,6 +109,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String methods on statically non-string receivers | `CEL004 UNSUPPORTED_ARRAY_METHOD` — JavaScript objects can define methods with these names, but CEL string methods only apply to strings |
 | String `.trim()`, `.toLowerCase()`, `.toUpperCase()` with arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript ignores extra arguments, while CEL exposes zero-argument string functions |
 | String `.startsWith()`, `.endsWith()`, `.contains()`, `.matches()` method forms without exactly one statically string-typed or opaque argument; function forms without exactly two statically string-typed or opaque arguments | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces or overloads arguments, while CEL requires string arguments |
+| `.concat()` on a receiver that is not statically string or array; string `.concat()` with non-string/opaque arguments; array `.concat()` arguments that are neither statically array/tuple nor statically non-spreadable scalar | `CEL001 DISALLOWED_SYNTAX` — JavaScript string concat coerces, and array concat conditionally flattens arrays but appends scalars; CEL needs a single static lowering |
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
 | String `.substring()` with no start index, extra arguments, a statically negative/fractional bound, or statically reversed bounds | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/clamps/coerces/ignores/swaps bounds, while CEL requires explicit ordered non-negative integer bounds |
 | String `.charAt()` with no index, extra arguments, or a statically negative/fractional index | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults to `0`, ignores extras, coerces fractions, or returns `""`, while CEL requires exactly one non-negative integer index |

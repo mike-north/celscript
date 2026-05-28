@@ -205,33 +205,35 @@ Yes — extend [`@mike-north/celscript-core/builtins`](../packages/core/src/buil
 | TS | CEL | Status |
 |---|---|---|
 | `arr1 + arr2` | `arr1 + arr2` | already passes through; needs a test |
-| `arr.concat(other)` | `arr + other` | rewrite |
-| `Object.assign({}, a, b)` | `a + b` | rewrite (CEL `+` merges maps) |
+| `arr.concat(other, value)` | `arr + other + [value]` | requires static receiver/argument classification |
+| `Object.assign(...)` | rejected | mutation identity has no CEL equivalent; use object spread |
 | `Array.isArray(x)` | `type(x) == list` | dispatch on identifier-call `Array.isArray` |
 
 ### Implementation
 
-- `arr.concat(other)` — add to a new dispatch in `emitCall` similar to `.includes()`. Variadic: `a.concat(b, c)` → `a + b + c`.
-- `Object.assign({}, ...maps)` — pattern detection. Specifically the form where the first arg is an empty object literal (idiomatic "merge without mutation"). Single arg → just emit the arg. With non-empty first arg or with a variable first arg, reject (those imply mutation in JS).
+- `arr.concat(other, value)` — classify the receiver and arguments. String concat requires string arguments. Array concat lowers array/tuple arguments as list concatenation and non-spreadable scalar arguments as singleton-list append.
+- `Object.assign(...)` — reject every form. Even a throwaway first argument still uses a mutation-shaped JavaScript primitive; object spread is the accepted non-mutating form.
 - `Array.isArray(x)` — namespaced call like `Math.X`.
 
 ### Risks
 
-- `Object.assign(target, src)` (mutating form) is rejected by principle 4 since mutation isn't preserved. Only the non-mutating `Object.assign({}, ...)` idiom is accepted.
+- Untyped `.concat()` receivers/arguments are rejected because JavaScript's runtime string coercion and array flattening require different CEL lowerings.
+- `Object.assign(target, src)` and `Object.assign({}, src)` are both rejected by principle 4 since mutation-shaped JavaScript identity is not preserved.
 
 ### Tests
 
 - `ctx.a + ctx.b` for two lists → identity passthrough
-- `ctx.a.concat(ctx.b)` → `a + b`
-- `Object.assign({}, ctx.a, ctx.b)` → `a + b`
+- `ctx.a.concat(ctx.b)` where both are typed lists → `a + b`
+- `ctx.a.concat(ctx.value)` where `value` is a typed scalar → `a + [value]`
+- `Object.assign({}, ctx.a, ctx.b)` → rejected
 - `Object.assign(ctx.target, ctx.src)` → rejected (mutation)
 - `Array.isArray(ctx.x)` → `type(x) == list`
 
 ### Principles check
 
-- **P1:** ✅ — CEL `+` on lists and maps has matching semantics.
-- **P3:** ✅ — accepting both `arr1 + arr2`, `.concat()`, and `Object.assign({},…)` for the same CEL primitive.
-- **P4:** ✅ — mutating `Object.assign(target, …)` correctly rejected.
+- **P1:** ✅ — CEL `+` on lists and maps has matching semantics when concat shapes are static.
+- **P3:** ✅ — accepting both `arr1 + arr2` and `.concat()` for statically known list concatenation/append shapes.
+- **P4:** ✅ — `Object.assign(...)` correctly rejected.
 
 ---
 

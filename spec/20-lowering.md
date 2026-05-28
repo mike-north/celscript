@@ -91,9 +91,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
 | `ARR.includes(V)` where `ARR` is statically `string` | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
 | `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
-| `ARR.concat(X, Y, …)` where `ARR` is statically array and each arg's shape is statically known | `<ARR> + (<X> if X is array-like else [<X>]) + …` |
-| `S.concat(X, Y, …)` where `S` and every arg are statically string-like | `<S> + <X> + <Y> + …` |
-| `.concat(X, Y, …)` on an untyped receiver | `<RECEIVER> + <X> + <Y> + …` (untyped fallback) |
+| `ARR.concat(LIST, VALUE, …)` where `ARR` and `LIST` are statically arrays/tuples and `VALUE` is statically non-spreadable scalar | `<ARR> + <LIST> + [<VALUE>] + …` |
+| `S.concat(X, Y, …)` where `S`, `X`, and `Y` are statically strings | `<S> + <X> + <Y> + …` |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |
 | `S + X` where one side can be statically string-like but both sides are not statically string-like | **reject** `DISALLOWED_SYNTAX` — JS string coercion is not CEL `+` |
 
