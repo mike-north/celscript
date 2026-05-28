@@ -1118,10 +1118,34 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.substring(0, ctx.flag)",
       "ctx.s.substring(ctx.startText)",
     ]) {
-      const r = compileTyped("{ s: string; flag: boolean; startText: string }", expr);
-      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
-        true
+      const r = compileTyped(
+        "{ s: string; flag: boolean; startText: string }",
+        expr,
       );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .substring() on string literals when static bounds cannot map to CEL character indexes", () => {
+    for (const expr of [
+      '"".substring(1)',
+      '"abc".substring(4)',
+      '"abc".substring(1, 4)',
+      '("abc" as string).substring(1, 4)',
+      '"\\u{1F600}".substring(1)',
+      '"\\u{1F600}x".substring(0, 1)',
+      '"x\\u{1F600}".substring(2)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
@@ -1153,10 +1177,33 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.charAt(ctx.flag)",
       "ctx.s.charAt(ctx.indexText)",
     ]) {
-      const r = compileTyped("{ s: string; flag: boolean; indexText: string }", expr);
-      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
-        true
+      const r = compileTyped(
+        "{ s: string; flag: boolean; indexText: string }",
+        expr,
       );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .charAt() on string literals when the static index is outside the receiver length", () => {
+    for (const expr of [
+      '"".charAt(0)',
+      '"abc".charAt(3)',
+      '"abc".charAt(4)',
+      '("abc" satisfies string).charAt(3)',
+      '"\\u{1F600}".charAt(0)',
+      '"x\\u{1F600}".charAt(1)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
@@ -1288,10 +1335,34 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.slice(0, ctx.flag)",
       "ctx.s.slice(ctx.startText)",
     ]) {
-      const r = compileTyped("{ s: string; flag: boolean; startText: string }", expr);
-      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
-        true
+      const r = compileTyped(
+        "{ s: string; flag: boolean; startText: string }",
+        expr,
       );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .slice() on string literals when static bounds cannot map to CEL character indexes", () => {
+    for (const expr of [
+      '"".slice(1)',
+      '"abc".slice(4)',
+      '"abc".slice(1, 4)',
+      '("abc" as string).slice(1, 4)',
+      '"\\u{1F600}".slice(1)',
+      '"\\u{1F600}x".slice(0, 1)',
+      '"x\\u{1F600}".slice(2)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
       expect(r.zones[0]?.cel).toBeNull();
     }
   });

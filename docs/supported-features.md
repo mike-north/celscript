@@ -111,11 +111,11 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `s.replace(a, b)` | `s.replace(a, b, 1)` | explicit string search and a static replacement literal without `$` tokens required; CEL's limit argument preserves JavaScript string-pattern first-match semantics |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | exactly one string argument; method form alongside function-form builtin |
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | exactly one string argument |
-| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | explicit numeric integer start required; statically unsafe bounds and extra args rejected |
-| 🆕 `s.charAt(i)` | identical | exactly one statically numeric non-negative integer index required |
-| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS); explicit string search value required, and statically unsafe offsets are rejected |
-| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | explicit string search value required, and statically unsafe offsets are rejected |
-| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; explicit numeric integer start required; statically unsafe indices and extra args rejected |
+| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | explicit integer start required; statically unsafe bounds, including literal-receiver out-of-range and astral-boundary-crossing bounds, and extra args rejected |
+| 🆕 `s.charAt(i)` | identical | exactly one statically valid non-negative character index required; literal-receiver out-of-range and astral-code-point indexes rejected |
+| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS); explicit search string required, and statically unsafe offsets are rejected |
+| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | explicit search string required, and statically unsafe offsets are rejected |
+| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; explicit integer start required; statically unsafe indices, including literal-receiver out-of-range and astral-boundary-crossing bounds, and extra args rejected |
 | 🆕 `s.substr(start, length)` | **rejected** | deprecated in JS; use `.substring(start, end)` or `.slice(start, end)` |
 
 ## Math namespace

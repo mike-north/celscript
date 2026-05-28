@@ -438,8 +438,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |
-| `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension; statically non-string search values and non-numeric bounds/offsets rejected before JS coercion can diverge from CEL |
-| `.slice(start, end?)` | `.substring(start, end?)` | T1/C | statically non-numeric or negative indices rejected — CEL's `substring` requires numeric non-negative bounds |
+| `.substring`, `.charAt` | identical | T1/C | strings extension; unsafe static bounds rejected where JS fallback/clamping or UTF-16 code-unit indexing diverges |
+| `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension; missing search strings, extra arguments, and statically unsafe offsets rejected |
+| `.slice(start, end?)` | `.substring(start, end?)` | T1/C | static negative/reversed bounds and literal-receiver out-of-range/astral-boundary-crossing indices rejected — CEL's `substring` requires valid non-negative character bounds |
 | `.substr` | ❌ | T1/C | deprecated in JS |
 | `.includes(sub)` (substring) | `.contains(sub)` | T2/H | type-aware — string receiver routes to `.contains` |
 | `.repeat`, `.padStart`, `.padEnd`, `.normalize`, `.codePointAt`, etc. | ❌ | — | not in strings ext (P2) |

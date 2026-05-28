@@ -1108,6 +1108,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (rejectStaticStringLiteralOutOfRangeBounds("slice", node, target, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       const targetCel = emit(target, ctx);
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(
@@ -1515,7 +1518,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
-      if (!validateStringMethodBounds(method, node, ctx)) {
+      if (!validateStringMethodBounds(method, node, target, ctx)) {
         return EMPTY_FRAGMENT;
       }
       const argFrags: Fragment[] = [];
@@ -1657,6 +1660,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 function validateStringMethodBounds(
   method: string,
   node: ts.CallExpression,
+  target: ts.Expression,
   ctx: EmitContext,
 ): boolean {
   if (method === "trim") {
@@ -1770,6 +1774,9 @@ function validateStringMethodBounds(
       );
       return false;
     }
+    if (rejectStaticStringLiteralOutOfRangeBounds(method, node, target, ctx)) {
+      return false;
+    }
   }
 
   if (method === "charAt") {
@@ -1795,6 +1802,9 @@ function validateStringMethodBounds(
     }
     const [index] = node.arguments;
     if (index && !validateStringIndexArgument("charAt", index, ctx)) {
+      return false;
+    }
+    if (rejectStaticStringLiteralOutOfRangeBounds(method, node, target, ctx)) {
       return false;
     }
   }
@@ -2190,6 +2200,70 @@ function isStaticZeroDivisor(node: ts.Expression): boolean {
   // equal to zero here. Dynamic divisors are intentionally left to CEL runtime
   // evaluation because the author can guard them with normal expressions.
   return value !== null && value === 0;
+}
+
+function rejectStaticStringLiteralOutOfRangeBounds(
+  method: string,
+  node: ts.CallExpression,
+  target: ts.Expression,
+  ctx: EmitContext,
+): boolean {
+  const literal = staticStringLiteralValue(target);
+  if (literal === null) {
+    return false;
+  }
+
+  const length = literal.length;
+  const firstAstralIndex = firstAstralCodeUnitIndex(literal);
+  const outOfRangeArg = node.arguments.find((arg) => {
+    const value = staticNumericLiteralValue(arg);
+    if (value === null) {
+      return false;
+    }
+    // Earlier guards already reject fractional and negative values. This check
+    // handles statically known JS clamping / empty-string fallback on literal
+    // receivers. CEL string functions index Unicode characters, while JS string
+    // methods index UTF-16 code units, so a static bound that crosses an astral
+    // code point would refer to a different location even before it is beyond
+    // the literal's JS length.
+    if (method === "charAt") {
+      if (firstAstralIndex !== null && value >= firstAstralIndex) {
+        return true;
+      }
+      return value >= length;
+    }
+    if (firstAstralIndex !== null && value > firstAstralIndex) {
+      return true;
+    }
+    return value > length;
+  });
+
+  if (!outOfRangeArg) {
+    return false;
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`.${method}()\` on a string literal requires static bounds to align with CEL character indexes and stay within the literal length. JavaScript uses UTF-16 code-unit indexes and clamps out-of-range bounds or returns "", but CEL string functions require valid character bounds.`,
+      outOfRangeArg,
+    ),
+  );
+  return true;
+}
+
+function firstAstralCodeUnitIndex(value: string): number | null {
+  for (let index = 0; index < value.length - 1; index++) {
+    const high = value.charCodeAt(index);
+    if (high < 0xd800 || high > 0xdbff) {
+      continue;
+    }
+    const low = value.charCodeAt(index + 1);
+    if (low >= 0xdc00 && low <= 0xdfff) {
+      return index;
+    }
+  }
+  return null;
 }
 
 // String-index guards must see through TS-only wrappers because emit() strips
