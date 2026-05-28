@@ -53,12 +53,12 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X in OBJ` (other cases, OBJ not an array literal) | `<X> in <OBJ>` | P1 |
 | Unary `+X` | `<X>` when `X` is statically numeric; otherwise rejected because CEL has no unary `+` operator and JS numeric coercion cannot be preserved | P1 |
 | Unary `-X` | `-<X>` when `X` is statically numeric or opaque; statically non-numeric operands are rejected because JS numeric coercion has no CEL equivalent | P1 |
-| `X & Y` | `math.bitAnd(<X>, <Y>)` | P2 |
-| `X \| Y` | `math.bitOr(<X>, <Y>)` | P2 |
-| `X ^ Y` | `math.bitXor(<X>, <Y>)` | P2 |
-| `X << Y` | `math.bitShiftLeft(<X>, <Y>)` | P2 |
-| `X >> Y` | `math.bitShiftRight(<X>, <Y>)` | P2 |
-| `~X` | `math.bitNot(<X>)` | P2 |
+| `X & Y` | `math.bitAnd(<X>, <Y>)`; reject static operands that would require JS 32-bit coercion | P2 |
+| `X \| Y` | `math.bitOr(<X>, <Y>)`; reject static operands that would require JS 32-bit coercion | P2 |
+| `X ^ Y` | `math.bitXor(<X>, <Y>)`; reject static operands that would require JS 32-bit coercion | P2 |
+| `X << Y` | `math.bitShiftLeft(<X>, <Y>)`; reject static non-Int32 left operands, static shift counts outside `0..31`, or static results outside signed 32-bit range | P2 |
+| `X >> Y` | `math.bitShiftRight(<X>, <Y>)`; reject static negative or non-Int32 left operands and static shift counts outside `0..31` because CEL shifts int operands through unsigned representation | P2 |
+| `~X` | `math.bitNot(<X>)`; reject static operands that would require JS 32-bit coercion | P2 |
 
 ## 20.3 Member access and structures
 

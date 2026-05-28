@@ -26,9 +26,9 @@ Symbols:
 | `?:` ternary | identical | condition must be statically boolean or opaque |
 | `in` over object | `key in obj` | object/map key-presence check; rejected over array literals — use `.includes()` instead. **🆕 type-aware**: when the key is a string literal and the receiver has that field statically declared, lifts to `has(obj.field)` (CEL's idiomatic field-presence form, especially useful for optional fields) |
 | unary `+`, `-` | unary `+x` emits `x`; unary `-` emits identically | unary `+` requires a statically numeric operand because CEL has no unary `+` operator. Unary `-` rejects statically non-numeric operands because JS numeric coercion has no CEL equivalent. `++`/`--` rejected (mutation) |
-| 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension |
-| 🆕 `<<`, `>>` | `math.bitShiftLeft(a, b)`, `math.bitShiftRight(a, b)` | signed shifts; `>>>` (unsigned) rejected — CEL `bitShiftRight` is signed |
-| 🆕 unary `~` | `math.bitNot(x)` | bitwise NOT |
+| 🆕 `&`, `\|`, `^` | `math.bitAnd(a, b)`, `math.bitOr(a, b)`, `math.bitXor(a, b)` | bitwise via CEL math extension; static operands must already be signed 32-bit integers |
+| 🆕 `<<`, `>>` | `math.bitShiftLeft(a, b)`, `math.bitShiftRight(a, b)` | static shift counts must be `0..31`; static `<<` results must stay signed 32-bit; static negative `>>` operands are rejected because CEL shifts int operands through unsigned representation. `>>>` is rejected because its full JS uint32 coercion/result model is not preserved |
+| 🆕 unary `~` | `math.bitNot(x)` | bitwise NOT; static operands must already be signed 32-bit integers |
 | 🆕 `typeof x === "T"` | `type(x) == <celtype>` | runtime-type discriminator; `"string"`→`string`, `"boolean"`→`bool`, `"number"`→`(type(x) == int \|\| type(x) == double)`. `"object"` / `"undefined"` / `"function"` / `"symbol"` / `"bigint"` rejected with redirects |
 
 ## Literals

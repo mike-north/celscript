@@ -96,6 +96,10 @@ const TYPE_CAST_MAP: Record<string, string> = {
 const BRANDED_CONSTRUCTOR_NAMES = ["timestamp", "duration", "bytes"] as const;
 type BrandedConstructorName = (typeof BRANDED_CONSTRUCTOR_NAMES)[number];
 
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+const MAX_JS_SHIFT_COUNT = 31;
+
 function isBrandedConstructorName(name: string): name is BrandedConstructorName {
   return (BRANDED_CONSTRUCTOR_NAMES as readonly string[]).includes(name);
 }
@@ -440,6 +444,9 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       return wrap(emit(node.operand, ctx), locOf(node));
     }
     if (node.operator === ts.SyntaxKind.TildeToken) {
+      if (!validateStaticBitwiseIntegerOperand(node.operand, ctx, "operand")) {
+        return EMPTY_FRAGMENT;
+      }
       // Bitwise NOT via the CEL math extension.
       return wrap(
         compose("math.bitNot(", emit(node.operand, ctx), ")"),
@@ -689,39 +696,54 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     // bit primitives. The math extension is enabled alongside `strings` and
     // `bindings` on every supported runtime (cel-go, cel-cpp, cel-java).
     case ts.SyntaxKind.AmpersandToken:
+      if (!validateStaticBitwiseBinaryOperands(node, ctx, "operand")) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose("math.bitAnd(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
         locOf(node),
       );
     case ts.SyntaxKind.BarToken:
+      if (!validateStaticBitwiseBinaryOperands(node, ctx, "operand")) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose("math.bitOr(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
         locOf(node),
       );
     case ts.SyntaxKind.CaretToken:
+      if (!validateStaticBitwiseBinaryOperands(node, ctx, "operand")) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose("math.bitXor(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
         locOf(node),
       );
     case ts.SyntaxKind.LessThanLessThanToken:
+      if (!validateStaticBitwiseBinaryOperands(node, ctx, "left-shift")) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose("math.bitShiftLeft(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
         locOf(node),
       );
     case ts.SyntaxKind.GreaterThanGreaterThanToken:
+      if (!validateStaticBitwiseBinaryOperands(node, ctx, "right-shift")) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose("math.bitShiftRight(", emit(node.left, ctx), ", ", emit(node.right, ctx), ")"),
         locOf(node),
       );
     case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken:
-      // JS `>>>` is unsigned right shift, treating the operand as a uint32.
-      // CEL's `math.bitShiftRight` is signed. Reject to avoid silent
-      // divergence — authors can write `int(uint(x) >> n)` if they
-      // genuinely want unsigned semantics.
+      // JS `>>>` combines uint32 coercion with an unsigned 32-bit result.
+      // CEL's right shift operates on CEL ints and cannot preserve that full
+      // JavaScript value model, even though supported `>>` inputs shift
+      // through an unsigned representation.
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Unsigned right shift `>>>` isn't supported — JS treats the operand as a uint32, but CEL's `math.bitShiftRight` is signed. Use `>>` for signed shift or convert explicitly via `int(uint(x) >> n)`.",
+          "Unsigned right shift `>>>` isn't supported — JS applies uint32 coercion and returns an unsigned 32-bit result, which celscript cannot preserve in CEL int lowering. Use `>>` only when the operand is already a non-negative signed-32-bit integer.",
           node.operatorToken
         )
       );
@@ -3365,7 +3387,7 @@ function validateElementAccessIndex(
   node: ts.ElementAccessExpression,
   ctx: EmitContext
 ): boolean {
-  const literalIndex = staticNumericIndexValue(node.argumentExpression);
+  const literalIndex = staticNumericLiteralValue(node.argumentExpression);
   if (literalIndex === null) return true;
   if (Number.isInteger(literalIndex) && literalIndex >= 0) return true;
 
@@ -3382,42 +3404,96 @@ function validateElementAccessIndex(
   return false;
 }
 
-function staticNumericIndexValue(expr: ts.Expression): number | null {
-  const unwrapped = unwrapTypeOnlyForStaticNumericIndex(expr);
-  if (ts.isNumericLiteral(unwrapped)) return Number(unwrapped.text.replace(/_/g, ""));
+type BitwiseOperandRole = "operand" | "shift-count";
+
+function validateStaticBitwiseBinaryOperands(
+  node: ts.BinaryExpression,
+  ctx: EmitContext,
+  kind: "operand" | "left-shift" | "right-shift",
+): boolean {
+  if (!validateStaticBitwiseIntegerOperand(node.left, ctx, "operand")) return false;
   if (
-    ts.isPrefixUnaryExpression(unwrapped) &&
-    unwrapped.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(unwrapped.operand)
+    !validateStaticBitwiseIntegerOperand(
+      node.right,
+      ctx,
+      kind === "operand" ? "operand" : "shift-count",
+    )
   ) {
-    return -Number(unwrapped.operand.text.replace(/_/g, ""));
+    return false;
   }
-  if (
-    ts.isPrefixUnaryExpression(unwrapped) &&
-    unwrapped.operator === ts.SyntaxKind.PlusToken &&
-    ts.isNumericLiteral(unwrapped.operand)
-  ) {
-    return Number(unwrapped.operand.text.replace(/_/g, ""));
-  }
-  return null;
+  if (kind === "left-shift") return validateStaticLeftShiftResult(node, ctx);
+  if (kind === "right-shift") return validateStaticRightShiftSign(node, ctx);
+  return true;
 }
 
-function unwrapTypeOnlyForStaticNumericIndex(expr: ts.Expression): ts.Expression {
-  let unwrapped = expr;
-  let changed = true;
-  while (changed) {
-    changed = false;
-    unwrapped = unwrapParens(unwrapped);
-    if (
-      ts.isAsExpression(unwrapped) ||
-      ts.isTypeAssertionExpression(unwrapped) ||
-      ts.isSatisfiesExpression(unwrapped)
-    ) {
-      unwrapped = unwrapped.expression;
-      changed = true;
-    }
-  }
-  return unwrapped;
+// JavaScript bitwise operators first coerce through ToInt32, and shift counts
+// additionally mask to the low five bits. CEL's math bit functions operate on
+// the integer values they receive. When the lossy JS coercion is visible from a
+// static literal, reject instead of emitting CEL that would parse but evaluate
+// differently.
+function validateStaticBitwiseIntegerOperand(
+  expr: ts.Expression,
+  ctx: EmitContext,
+  role: BitwiseOperandRole,
+): boolean {
+  const value = staticNumericLiteralValue(expr);
+  if (value === null) return true;
+
+  const valid =
+    role === "shift-count"
+      ? Number.isInteger(value) && value >= 0 && value <= MAX_JS_SHIFT_COUNT
+      : Number.isInteger(value) && value >= INT32_MIN && value <= INT32_MAX;
+
+  if (valid) return true;
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      role === "shift-count"
+        ? "Static bitwise shift counts must be integers from 0 to 31. JavaScript masks shift counts through 32-bit coercion, while CEL math bit shifts use the count directly."
+        : "Static bitwise operands must be 32-bit integers. JavaScript bitwise operators coerce numbers through signed 32-bit integers, while CEL math bit functions use the integer value directly.",
+      expr,
+    ),
+  );
+  return false;
+}
+
+function validateStaticLeftShiftResult(
+  node: ts.BinaryExpression,
+  ctx: EmitContext,
+): boolean {
+  const left = staticNumericLiteralValue(node.left);
+  const right = staticNumericLiteralValue(node.right);
+  if (left === null || right === null) return true;
+
+  const shifted = left * 2 ** right;
+  if (shifted >= INT32_MIN && shifted <= INT32_MAX) return true;
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Static left shifts must keep their result within signed 32-bit range. JavaScript wraps overflowing left shifts through Int32, while CEL math.bitShiftLeft uses the integer value directly.",
+      node,
+    ),
+  );
+  return false;
+}
+
+function validateStaticRightShiftSign(
+  node: ts.BinaryExpression,
+  ctx: EmitContext,
+): boolean {
+  const left = staticNumericLiteralValue(node.left);
+  if (left === null || left >= 0) return true;
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      "Static right-shift operands must be non-negative. JavaScript `>>` sign-extends signed 32-bit values, while CEL math.bitShiftRight shifts through an unsigned representation.",
+      node.left,
+    ),
+  );
+  return false;
 }
 
 function freshBindName(ctx: EmitContext): string {
