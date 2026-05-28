@@ -12,7 +12,7 @@ In the lowering tables:
 - `LIT` is a literal.
 - `NAME` is an identifier.
 - `__t1`, `__t2`, `…` are fresh `cel.bind` names. The implementation MUST allocate them with a per-emit-pass counter so any single zone uses each name exactly once. Authors cannot collide because no celscript-allowed identifier starts with `__t`.
-- The bound context parameter's name is stripped from member chains: `ctx.user.role` produces `user.role`, not `ctx.user.role`. The strip applies only to the outer arrow's parameter — macro-bound, IIFE-bound, and `const`-bound names emit unchanged.
+- The bound context parameter's name is stripped from member chains: `ctx.user.role` and `ctx["user"].role` produce `user.role`, not `ctx.user.role`. The context root itself has no CEL value; emitters MUST reject it outside direct field access or destructuring. The strip applies only to the outer arrow's parameter — macro-bound, IIFE-bound, and `const`-bound names emit unchanged.
 - "P-marker" links each lowering to the principle(s) that justify it.
 
 The reference implementation lives in [`packages/compiler/src/visit.ts`](../packages/compiler/src/visit.ts) and [`packages/compiler/src/compile.test.ts`](../packages/compiler/src/compile.test.ts) provides hand-written conformance assertions for every entry below.
@@ -65,6 +65,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | TS | CEL | P-marker |
 |---|---|---|
 | `OBJ.field` | `<OBJ>.field` (passthrough; context-param strip per [`10-subset.md` § Identifiers](./10-subset.md#107-identifiers-and-bindings)) | P1 |
+| `ctx.field`, `(ctx).field`, `ctx["field"]` where `ctx` is the bound context parameter and `"field"` is a valid CEL identifier | `field` | P1 + P2 |
+| `ctx`, `ctx === ctx`, `` `${ctx}` ``, `ctx?.field`, or `ctx[dynamic]` where `ctx` is the bound context parameter | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver | `<OBJ>[<i>]` | P1 |
 | `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
@@ -201,7 +203,7 @@ The "trivial receiver" predicate determines whether a synthetic `__tN` temp wrap
 
 Defaulted object destructuring MUST reject when the source property type can include `null`. JavaScript destructuring defaults only fire for `undefined`, while the portable CEL guard above uses `null` for a missing field. If explicit `null` can arrive, the lowering would replace it with the default instead of preserving it.
 
-When OBJ is the bound context parameter (stripped to `""` per § 10.7), the field becomes bare: `const { user } = ctx;` lowers to `cel.bind(user, user, <BODY>)` — same shape, no `.` prefix.
+When OBJ is the bound context parameter (stripped to `""` per § 10.7), valid CEL-identifier fields become bare: `const { user } = ctx;` lowers to `cel.bind(user, user, <BODY>)` — same shape, no `.` prefix. This is the only non-member-access use of the root context parameter that lowers. Root array destructuring and root object destructuring keys that are not valid CEL identifiers MUST reject because they would otherwise emit `[0]` or `["key"]` with no receiver.
 
 Property names that aren't valid CEL identifiers use bracket-string access: `const { "weird-key": v } = obj;` lowers to `cel.bind(v, obj["weird-key"], <BODY>)`.
 

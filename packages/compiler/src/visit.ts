@@ -342,11 +342,18 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isIdentifier(node)) {
-    if (node.text === ctx.contextParamName) {
-      return EMPTY_FRAGMENT;
-    }
     if (ctx.boundIdentifiers.has(node.text)) {
       return frag(node.text, locOf(node));
+    }
+    if (node.text === ctx.contextParamName) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "The bound context parameter cannot be emitted as a CEL value. Reference a field such as `ctx.user`, or destructure fields before using them.",
+          node,
+        ),
+      );
+      return EMPTY_FRAGMENT;
     }
     if (isWhitelistedBuiltin(node.text)) {
       return frag(node.text, locOf(node));
@@ -362,10 +369,23 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isPropertyAccessExpression(node)) {
+    if (node.questionDotToken && isContextParamReference(node.expression, ctx)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as `ctx.user`, then optional-chain from that field if needed.",
+          node.questionDotToken,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
     if (isOutermostOptionalChain(node)) {
       return emitOptionalChain(node, ctx);
     }
     const member = node.name.text;
+    if (isContextParamReference(node.expression, ctx)) {
+      return wrap(frag(member, locOf(node.name)), locOf(node));
+    }
     // `x.length` (string/array) → CEL `size(x)`. Same value for both kinds.
     // `Object.keys(m).length` → `size(m)` (number of keys == size of map).
     if (member === "length") {
@@ -389,8 +409,32 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   }
 
   if (ts.isElementAccessExpression(node)) {
+    if (node.questionDotToken && isContextParamReference(node.expression, ctx)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as `ctx.items`, then optional-chain from that field if needed.",
+          node.questionDotToken,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
     if (isOutermostOptionalChain(node)) {
       return emitOptionalChain(node, ctx);
+    }
+    if (isContextParamReference(node.expression, ctx)) {
+      const index = unwrapTransparentExpression(node.argumentExpression);
+      if (ts.isStringLiteralLike(index) && isValidCelIdentifier(index.text)) {
+        return wrap(frag(index.text, locOf(index)), locOf(node));
+      }
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Bracket access on the bound context parameter must use a statically known CEL identifier field, such as `ctx[\"user\"]`. Dynamic root context access has no CEL root object to emit.",
+          node.argumentExpression,
+        ),
+      );
+      return EMPTY_FRAGMENT;
     }
     if (!validateElementAccessIndex(node, ctx)) return EMPTY_FRAGMENT;
     const target = emit(node.expression, ctx);
@@ -1321,6 +1365,11 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const boundName = param.name.text;
       const boundIdent = param.name;
+      // Emit the receiver before the macro parameter enters scope. A callback
+      // parameter may shadow the outer context parameter (`ctx.items.map(ctx => …)`),
+      // but that shadowing applies only inside the callback body, not to the
+      // receiver expression being iterated.
+      const targetCel = emit(target, ctx);
       ctx.boundIdentifiers.add(boundName);
       try {
         if (
@@ -1332,7 +1381,6 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         const inner = ts.isBlock(callback.body)
           ? (lowerBlock(callback.body, ctx) ?? EMPTY_FRAGMENT)
           : emit(callback.body, ctx);
-        const targetCel = emit(target, ctx);
         return wrap(
           compose(
             targetCel,
@@ -2007,6 +2055,16 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
     parts.push(frag(JSON.stringify(node.head.text), locOf(node.head)));
   }
   for (const span of node.templateSpans) {
+    if (isContextParamReference(span.expression, ctx)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "The bound context parameter cannot be interpolated because it has no CEL value. Interpolate a specific field such as `ctx.user.id` instead.",
+          span.expression,
+        ),
+      );
+      continue;
+    }
     const operandType = ctx.checker.getTypeAtLocation(span.expression);
     if (!isInterpolableType(operandType)) {
       ctx.diagnostics.push(
@@ -2289,9 +2347,15 @@ function expandDestructuringBinding(
     return null;
   }
 
-  const trivialReceiver = isTrivialReceiverExpression(initializer)
-    ? emit(initializer, ctx)
-    : null;
+  const contextReceiver = isContextParamReference(initializer, ctx);
+  if (contextReceiver && !validateRootContextDestructuring(pattern, ctx)) {
+    return null;
+  }
+  const trivialReceiver = contextReceiver
+    ? EMPTY_FRAGMENT
+    : isTrivialReceiverExpression(initializer)
+      ? emit(initializer, ctx)
+      : null;
 
   const bindings: ConstBinding[] = [];
   let receiver: Fragment;
@@ -2343,6 +2407,42 @@ function expandDestructuringBinding(
   }
 
   return bindings;
+}
+
+function validateRootContextDestructuring(
+  pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern,
+  ctx: EmitContext,
+): boolean {
+  if (ts.isArrayBindingPattern(pattern)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Array destructuring cannot read from the bound context parameter because the context root has no CEL list value. Destructure a list field instead, such as `const [first] = ctx.items`.",
+        pattern,
+      ),
+    );
+    return false;
+  }
+
+  let ok = true;
+  for (const element of pattern.elements) {
+    if (ts.isOmittedExpression(element)) continue;
+    const sourceKey = element.propertyName ?? element.name;
+    const keyText = ts.isIdentifier(sourceKey) || ts.isStringLiteralLike(sourceKey)
+      ? sourceKey.text
+      : null;
+    if (keyText === null || !isValidCelIdentifier(keyText)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Destructuring from the bound context parameter only supports fields that can become bare CEL identifiers. Use a valid identifier field name, or access the non-identifier field through a real context field value first.",
+          sourceKey,
+        ),
+      );
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 /**
@@ -3805,6 +3905,28 @@ function unwrapParens(expr: ts.Expression): ts.Expression {
     expr = expr.expression;
   }
   return expr;
+}
+
+function unwrapTransparentExpression(expr: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(expr) ||
+    ts.isAsExpression(expr) ||
+    ts.isTypeAssertionExpression(expr) ||
+    ts.isSatisfiesExpression(expr)
+  ) {
+    expr = expr.expression;
+  }
+  return expr;
+}
+
+function isContextParamReference(expr: ts.Expression, ctx: EmitContext): boolean {
+  const unwrapped = unwrapTransparentExpression(expr);
+  return (
+    ctx.contextParamName !== undefined &&
+    ts.isIdentifier(unwrapped) &&
+    unwrapped.text === ctx.contextParamName &&
+    !ctx.boundIdentifiers.has(unwrapped.text)
+  );
 }
 
 function boolLiteralValue(expr: ts.Expression | undefined): boolean | undefined {
