@@ -1418,6 +1418,12 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         }
         argFrags.push(emit(arg, ctx));
       }
+      if (method === "replace") {
+        // CEL's two-arg `replace` replaces all occurrences, while JS
+        // `String.prototype.replace` with a string pattern replaces only
+        // the first. Add CEL's explicit replacement limit to preserve JS.
+        argFrags.push(compose("1"));
+      }
       const targetCel = emit(target, ctx);
       return wrap(
         compose(targetCel, `.${stringMethodCel}(`, joinArgs(argFrags), ")"),
@@ -1477,6 +1483,15 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     }
 
     if (isWhitelistedBuiltin(calleeText)) {
+      if (
+        (calleeText === "startsWith" ||
+          calleeText === "endsWith" ||
+          calleeText === "contains" ||
+          calleeText === "matches") &&
+        !validateOneStringArgumentBuiltin(calleeText, node, ctx)
+      ) {
+        return EMPTY_FRAGMENT;
+      }
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(
         compose(frag(calleeText, locOf(node.expression)), "(", args, ")"),
@@ -1527,6 +1542,81 @@ function validateStringMethodBounds(
   node: ts.CallExpression,
   ctx: EmitContext,
 ): boolean {
+  if (method === "trim" || method === "toLowerCase" || method === "toUpperCase") {
+    if (node.arguments.length > 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}()\` takes no arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.`,
+          node,
+        ),
+      );
+      return false;
+    }
+  }
+
+  if (
+    method === "startsWith" ||
+    method === "endsWith" ||
+    method === "contains" ||
+    method === "matches"
+  ) {
+    if (!validateOneStringArgumentMethod(method, node, ctx)) {
+      return false;
+    }
+  }
+
+  if (method === "split") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` without a separator isn't supported. JavaScript returns the whole string as a one-item array, but CEL requires an explicit separator.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` takes one or two arguments in celscript. JavaScript ignores extra arguments, but CEL would not preserve that call shape.",
+          node,
+        ),
+      );
+      return false;
+    }
+    const [separator, limit] = node.arguments;
+    const staticSeparator = staticStringLiteralValue(separator);
+    if (staticSeparator === null || staticSeparator === "") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.split()` separator must be a statically known non-empty string literal. JavaScript's empty-string separator splits UTF-16 code units, while CEL string splitting follows UTF-8/rune boundaries in common runtimes.",
+          separator,
+        ),
+      );
+      return false;
+    }
+    if (limit) {
+      const value = staticNumericLiteralValue(limit);
+      // CEL's positive split limit keeps the unsplit remainder in the last
+      // element; JS truncates the result array. Literal 0 is the portable
+      // overlap because both languages return an empty list.
+      if (value !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.split()` limit must be the literal `0` when present. JavaScript truncates positive limits and coerces negative/fractional/dynamic limits, while CEL keeps the unsplit remainder for positive limits and treats negative limits as unlimited.",
+            limit,
+          ),
+        );
+        return false;
+      }
+    }
+  }
+
   if (method === "substring") {
     if (node.arguments.length === 0) {
       ctx.diagnostics.push(
@@ -1621,7 +1711,158 @@ function validateStringMethodBounds(
     }
   }
 
+  if (method === "replace") {
+    if (node.arguments.length < 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` requires explicit search and replacement strings in celscript. JavaScript defaults missing arguments through string coercion, but CEL has no equivalent default.",
+          node,
+        ),
+      );
+      return false;
+    }
+    if (node.arguments.length > 2) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` takes exactly two arguments in celscript. JavaScript ignores extra arguments, while CEL treats a third argument as a replacement limit.",
+          node,
+        ),
+      );
+      return false;
+    }
+    const [searchArg, replacementArg] = node.arguments;
+    if (searchArg && !typeHasStringValueSemantics(ctx.checker, searchArg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`.replace()` search argument must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string replacement requires a string search value.",
+          searchArg,
+        ),
+      );
+      return false;
+    }
+    if (replacementArg) {
+      const replacement = staticStringLiteralValue(replacementArg);
+      if (replacement === null || replacement.includes("$")) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.replace()` replacement must be a statically known string literal without `$` replacement tokens. JavaScript expands replacement tokens and coerces dynamic values, but CEL treats the replacement literally.",
+            replacementArg,
+          ),
+        );
+        return false;
+      }
+    }
+  }
+
   return true;
+}
+
+function validateOneStringArgumentMethod(
+  method: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  return validateOneStringArgument(
+    `.${method}()`,
+    node,
+    node.arguments,
+    ctx,
+  );
+}
+
+function validateOneStringArgumentBuiltin(
+  name: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  if (node.arguments.length !== 2) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${name}()\` requires exactly two string arguments in celscript. JavaScript defaults, overloads, coerces, or ignores arguments in ways CEL cannot preserve.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  for (const arg of node.arguments) {
+    if (isRegexLiteralExpression(arg)) {
+      // Regex literals have a dedicated spec diagnostic; argument preflight
+      // runs before normal emission, so emit the literal before falling back.
+      emit(arg, ctx);
+      return false;
+    }
+    if (!typeHasStringValueSemantics(ctx.checker, arg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`${name}()\` arguments must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string functions require string arguments.`,
+          arg,
+        ),
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateOneStringArgument(
+  displayName: string,
+  call: ts.CallExpression,
+  args: readonly ts.Expression[],
+  ctx: EmitContext,
+  invalidArity = args.length !== 1,
+): boolean {
+  if (invalidArity) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${displayName}\` requires exactly one string argument in celscript. JavaScript defaults, overloads, coerces, or ignores arguments in ways CEL cannot preserve.`,
+        call,
+      ),
+    );
+    return false;
+  }
+  const [arg] = args;
+  if (arg && isRegexLiteralExpression(arg)) {
+    // Keep the targeted regex diagnostic even though this preflight normally
+    // rejects non-string values before the argument emitter runs.
+    emit(arg, ctx);
+    return false;
+  }
+  if (arg && !typeHasStringValueSemantics(ctx.checker, arg)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${displayName}\` argument must be statically string-typed or opaque. JavaScript coerces other values to strings, but CEL string functions require a string argument.`,
+        arg,
+      ),
+    );
+    return false;
+  }
+  return true;
+}
+
+function isRegexLiteralExpression(expr: ts.Expression): boolean {
+  let current = expr;
+  for (;;) {
+    if (ts.isParenthesizedExpression(current)) {
+      current = current.expression;
+    } else if (
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current)
+    ) {
+      current = current.expression;
+    } else {
+      break;
+    }
+  }
+  return ts.isRegularExpressionLiteral(current);
 }
 
 function rejectUnsafeStaticStringIndex(
@@ -1693,6 +1934,28 @@ function staticNumericLiteralTextValue(text: string): number | null {
   // Unknown/non-finite literals should not drive static string-bound rejection;
   // emit() remains responsible for preserving the normalized literal text.
   return Number.isFinite(value) ? value : null;
+}
+
+function staticStringLiteralValue(node: ts.Expression | undefined): string | null {
+  if (!node) return null;
+  let unwrapped = node;
+  for (;;) {
+    if (ts.isParenthesizedExpression(unwrapped)) {
+      unwrapped = unwrapped.expression;
+    } else if (
+      ts.isAsExpression(unwrapped) ||
+      ts.isTypeAssertionExpression(unwrapped) ||
+      ts.isSatisfiesExpression(unwrapped)
+    ) {
+      unwrapped = unwrapped.expression;
+    } else {
+      break;
+    }
+  }
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return unwrapped.text;
+  }
+  return null;
 }
 
 /**
@@ -3742,6 +4005,34 @@ function isAssignableToString(t: ts.Type): boolean {
 
 function isOpaqueType(t: ts.Type): boolean {
   return (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0;
+}
+
+function typeHasStringValueSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasStringValueSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasStringValueSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return true;
+  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasStringValueSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasStringValueSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasStringValueSemanticsType(checker, constraint, seen);
+  }
+  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
 }
 
 /**

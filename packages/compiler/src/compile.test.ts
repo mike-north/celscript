@@ -473,6 +473,47 @@ describe("compile — builtins", () => {
   it("compiles matches()", () => {
     expect(celOf('matches(ctx.s, "^foo")')).toBe('matches(s, "^foo")');
   });
+  it("rejects function-form string predicates with missing, extra, or statically non-string arguments", () => {
+    for (const expr of [
+      "startsWith(ctx.s)",
+      "endsWith(ctx.s)",
+      "contains(ctx.s)",
+      "matches(ctx.s)",
+      'startsWith(ctx.s, "x", 1)',
+      'endsWith(ctx.s, "x", 1)',
+      'contains(ctx.s, "x", "ignored")',
+      'matches(ctx.s, "x", "ignored")',
+      'startsWith(ctx.n, "x")',
+      'endsWith(ctx.flag, "x")',
+      'contains(ctx.n, "x")',
+      'matches(ctx.flag, "x")',
+      "startsWith(ctx.s, ctx.n)",
+      "endsWith(ctx.s, ctx.flag)",
+      "contains(ctx.s, ctx.n)",
+      "matches(ctx.s, ctx.flag)",
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("keeps regex-literal diagnostics for function-form matches()", () => {
+    for (const expr of [
+      "matches(ctx.s, /foo/)",
+      "matches(ctx.s, (/foo/))",
+      "matches(ctx.s, (/foo/ as any))",
+      "matches(ctx.s, (/foo/ satisfies any))",
+      "matches(ctx.s, (<any>/foo/))",
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.REGEX_LITERAL)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
 });
 
 describe("compile — negative cases", () => {
@@ -574,13 +615,168 @@ describe("compile — string method passthroughs", () => {
   it("compiles .matches() as a method", () => {
     expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
   });
-  it("compiles .split() identically", () => {
-    expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
+  it("rejects no-arg string methods with ignored JavaScript arguments", () => {
+    for (const expr of [
+      'ctx.s.trim("ignored")',
+      'ctx.s.toLowerCase("ignored")',
+      'ctx.s.toUpperCase("ignored")',
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
-  it("compiles .replace() identically", () => {
+  it("rejects one-arg string methods with missing, extra, or statically non-string arguments", () => {
+    for (const expr of [
+      "ctx.s.startsWith()",
+      "ctx.s.endsWith()",
+      "ctx.s.contains()",
+      "ctx.s.matches()",
+      'ctx.s.startsWith("x", 1)',
+      'ctx.s.endsWith("x", 1)',
+      'ctx.s.contains("x", "ignored")',
+      'ctx.s.matches("x", "ignored")',
+      "ctx.s.startsWith(ctx.n)",
+      "ctx.s.endsWith(ctx.flag)",
+      "ctx.s.contains(ctx.n)",
+      "ctx.s.matches(ctx.flag)",
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("keeps regex-literal diagnostics for .matches()", () => {
+    for (const expr of [
+      "ctx.s.matches(/foo/)",
+      "ctx.s.matches((/foo/))",
+      "ctx.s.matches((/foo/ as any))",
+      "ctx.s.matches((/foo/ satisfies any))",
+      "ctx.s.matches((<any>/foo/))",
+    ]) {
+      const r = compileTyped("{ s: string }", expr);
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.REGEX_LITERAL)).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("compiles .split(separator) and .split(separator, 0) identically", () => {
+    expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
+    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0)');
+  });
+  it("rejects .split() forms whose JS defaults, coercions, or limits do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.csv.split()",
+      'ctx.csv.split(",", 1.5)',
+      'ctx.csv.split(",", 1)',
+      'ctx.csv.split(",", 2)',
+      'ctx.csv.split(",", -1)',
+      'ctx.csv.split(",", ctx.limit)',
+      'ctx.csv.split(",", 1, "ignored")',
+    ]) {
+      const r = compileTyped("{ csv: string; limit: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .split() separators with statically non-string values", () => {
+    for (const expr of [
+      "ctx.csv.split(ctx.n)",
+      "ctx.csv.split(ctx.flag)",
+      "ctx.csv.split(ctx.delimiter)",
+      'ctx.csv.split("")',
+    ]) {
+      const r = compileTyped(
+        "{ csv: string; delimiter: string; n: number; flag: boolean }",
+        expr,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rewrites .replace(search, replacement) to preserve JS first-match semantics", () => {
     expect(celOf('ctx.path.replace("/old", "/new")')).toBe(
-      'path.replace("/old", "/new")'
+      'path.replace("/old", "/new", 1)'
     );
+    expect(
+      celOfTyped(
+        "{ s: string; needle: string }",
+        'ctx.s.replace(ctx.needle, "replacement")',
+      ),
+    ).toBe('s.replace(needle, "replacement", 1)');
+  });
+  it("rejects .replace() forms whose JS defaults or ignored args do not survive in CEL", () => {
+    for (const expr of [
+      "ctx.s.replace()",
+      'ctx.s.replace("x")',
+      'ctx.s.replace("x", "y", 1)',
+    ]) {
+      const r = compileExpr(expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .replace() with statically non-string search arguments", () => {
+    for (const expr of [
+      'ctx.s.replace(ctx.n, "x")',
+      'ctx.s.replace(ctx.flag, "x")',
+    ]) {
+      const r = compileTyped("{ s: string; n: number; flag: boolean }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects .replace() search arguments with CEL branded non-string values", () => {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `import type { Timestamp } from "@mike-north/celscript-core";\n` +
+      `export default expr<{ s: string; t: Timestamp }>((ctx) => ctx.s.replace(ctx.t, "x"));`;
+    const r = compile(source);
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects .replace() replacement values that may use JS replacement tokens or coercion", () => {
+    for (const expr of [
+      'ctx.s.replace("x", ctx.replacement)',
+      'ctx.s.replace("x", ctx.n)',
+      'ctx.s.replace("x", "$&")',
+      'ctx.s.replace("x", "$$")',
+    ]) {
+      const r = compileTyped("{ s: string; replacement: string; n: number }", expr);
+      expect(
+        r.diagnostics.some(
+          (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects string methods on typed non-string receivers", () => {
     for (const r of [
