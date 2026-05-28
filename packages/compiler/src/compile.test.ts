@@ -139,9 +139,50 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
 describe("compile — context access", () => {
   it("strips the bound context parameter from member chains", () => {
     expect(celOf("ctx.user.role")).toBe("user.role");
+    expect(celOf("(ctx).user.role")).toBe("user.role");
+    expect(celOf('ctx["user"].role')).toBe("user.role");
   });
   it("preserves array indexing", () => {
     expect(celOf("ctx.items[0]")).toBe("items[0]");
+  });
+  it("does not strip inner bindings that shadow the context parameter", () => {
+    expect(celOfTyped("{ items: { id: string }[] }", "ctx.items.map(ctx => ctx.id)")).toBe(
+      "items.map(ctx, ctx.id)"
+    );
+  });
+  it("rejects using the root context parameter as a CEL value", () => {
+    const cases: readonly (readonly [ctxType: string, body: string])[] = [
+      ["{ user: { role: string } }", "ctx"],
+      ["{ user: { role: string } }", "ctx === ctx"],
+      ["{ user: { role: string } }", 'typeof ctx === "number"'],
+      ["{ user: { role: string } }", "Array.isArray(ctx)"],
+      ["{ user: { role: string } }", "`ctx=${ctx}`"],
+      ["{ user: { role: string } }", "ctx?.user"],
+      ["{ user: { role: string } }", "ctx?.user.role"],
+      ["{ items: string[] }", "ctx?.items[0]"],
+      ["{ user: { role: string }; key: string }", "ctx[ctx.key]"],
+    ];
+    for (const [ctxType, body] of cases) {
+      const r = compileTyped(ctxType, body);
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+        body,
+      ).toBe(
+        true
+      );
+      expect(r.zones[0]?.cel, body).toBeNull();
+    }
+  });
+  it("uses the actual context parameter name in root context diagnostics", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { user: { role: string } };\n` +
+        `export default expr<Ctx>((input) => input);`,
+    );
+    const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(diagnostic?.message).toContain("input.user");
+    expect(diagnostic?.message).not.toContain("ctx.user");
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("rejects negative or fractional indexes on typed sequence receivers", () => {
     for (const r of [
@@ -2855,6 +2896,18 @@ describe("compile — destructuring bindings (#8)", () => {
       ).toBe(
         'cel.bind(user, user, cel.bind(req, req, user.role == "admin" && req.method == "GET"))'
       );
+    });
+
+    it("rejects root context destructuring that cannot become bare CEL fields", () => {
+      for (const r of [
+        compileBlock(`  const [first] = ctx;\n  return first;`),
+        compileBlock(`  const { "weird-key": v } = ctx;\n  return v;`),
+      ]) {
+        expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
+          true
+        );
+        expect(r.zones[0]?.cel).toBeNull();
+      }
     });
 
     it("renames a destructured field via `propertyName: bindName`", () => {

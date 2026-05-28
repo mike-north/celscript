@@ -152,7 +152,7 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 
 A conforming implementation MUST resolve identifier references in this order:
 
-1. The bound context parameter (the arrow's first parameter). The implementation MUST strip the parameter name from emitted CEL — `ctx.user.role` becomes `user.role`.
+1. The bound context parameter (the arrow's first parameter). The implementation MUST strip the parameter name from emitted CEL when it is used as a field receiver — `ctx.user.role` and `ctx["user"].role` become `user.role`. The root parameter itself is not a CEL value; `ctx`, `ctx === ctx`, root optional chains such as `ctx?.user`, and dynamic root bracket access such as `ctx[ctx.key]` MUST reject with `CEL001 DISALLOWED_SYNTAX`. Direct destructuring from the root parameter remains supported (`const { user } = ctx;`).
 2. A macro-bound name (the parameter of `.some/.every/.filter/.map(<param> => …)` or a `for-of`/`for-in` loop variable). MUST emit the name unchanged.
 3. A `const`-declared name in the surrounding block body or in a containing IIFE. This includes names introduced by destructuring patterns (`const { a, b } = obj;` brings `a` and `b` into the same scope as a flat declaration). MUST emit the name unchanged.
 4. A whitelisted builtin: `size`, `matches`, `startsWith`, `endsWith`, `contains`, `int`, `double`, `uint`.
@@ -216,7 +216,7 @@ Supported sub-shapes:
 
 | Form | Notes |
 |---|---|
-| `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). |
+| `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). When `OBJ` is the bound context parameter, each source key MUST be a valid CEL identifier so it can lower to a bare field name. |
 | `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
 | `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. |
 | `const [a, b] = ARR;` | Positional array pattern. |
@@ -233,6 +233,8 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 | `const { a: { b } } = obj;` (nested) | `DESTRUCTURE_NESTED_UNSUPPORTED` (`CEL017`) | Two flat `const` declarations |
 | `const { [k]: v } = obj;` (computed key) | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) | `const v = obj[k];` |
 | `const { a = D } = obj;` / `const [a = D] = arr;` where the source property or element can be `null` | `DISALLOWED_SYNTAX` | Handle `null` explicitly before destructuring, or remove `null` from the source type |
+| `const [first] = ctx;` where `ctx` is the bound context parameter | `DISALLOWED_SYNTAX` | Destructure a list field, e.g. `const [first] = ctx.items;` |
+| `const { "weird-key": v } = ctx;` where `ctx` is the bound context parameter and the key is not a valid CEL identifier | `DISALLOWED_SYNTAX` | Use an identifier-safe context field, or access the non-identifier key through a real field value first |
 | Destructured parameter in `.some/.every/.filter/.map` callback | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the callback body |
 | Destructured loop variable in `for-of`/`for-in` | `DESTRUCTURE_IN_MACRO_CALLBACK` (`CEL019`) | Bind one name, destructure inside the loop body |
 

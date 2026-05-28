@@ -8,7 +8,7 @@ For the longer story (why something is or isn't supported), see [principles.md](
 
 ## How to read this doc
 
-Each row shows a real example you could write inside a `cel()` arrow body. The "CEL output" column shows what the compiler emits — modulo the implicit context-parameter strip (we drop the bound parameter name from member chains, so `ctx.user.role` shows up as `user.role` in CEL).
+Each row shows a real example you could write inside a `cel()` arrow body. The "CEL output" column shows what the compiler emits — modulo the implicit context-parameter strip (we drop the bound parameter name from member chains, so `ctx.user.role` and `ctx["user"].role` show up as `user.role` in CEL). The bound context parameter itself is not a CEL value; use fields or destructure them first.
 
 Symbols:
 - 🆕 = added in the current campaign (Tier 1 expansion); the rest were in the initial v0 surface
@@ -54,6 +54,7 @@ Symbols:
 |---|---|---|
 | `obj.field` | `obj.field` | dot access |
 | `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access |
+| `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
 | `x.length` (string or array) | `size(x)` | same value for both target kinds |
 
 ## Array methods (macros)
@@ -352,6 +353,8 @@ cel.bind(user, user,
 | `const [a, , c] = arr` | `cel.bind(a, arr[0], cel.bind(c, arr[2], …))` (hole skipped) |
 | `const [a = D] = arr` | `cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : D, …)` when elements cannot be `null`; nullable elements are rejected |
 | `(({ a, b }) => …)(obj)` | Same expansion, with the argument as receiver |
+
+When destructuring directly from the bound context parameter, only identifier-safe object fields are supported: `const { user } = ctx` lowers to a bare `user` field bind. Array destructuring from `ctx`, and non-identifier keys such as `const { "weird-key": v } = ctx`, are rejected because the context root itself has no CEL value.
 
 **Rejections** (each with a targeted hint):
 
