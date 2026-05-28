@@ -1473,7 +1473,9 @@ function validateStringMethodBounds(
       return false;
     }
     const [, offset] = node.arguments;
-    if (offset && rejectUnsafeStaticStringIndex(method, offset, ctx)) {
+    // These methods take a JS fromIndex-style offset, not a string element index,
+    // so keep the diagnostic aligned with the author-facing parameter.
+    if (offset && rejectUnsafeStaticStringIndex(method, offset, ctx, "offset")) {
       return false;
     }
   }
@@ -1485,6 +1487,7 @@ function rejectUnsafeStaticStringIndex(
   method: string,
   node: ts.Expression,
   ctx: EmitContext,
+  parameterKind: "index" | "offset" = "index",
 ): boolean {
   const value = staticNumericLiteralValue(node);
   if (value === null || (Number.isInteger(value) && value >= 0)) {
@@ -1493,7 +1496,9 @@ function rejectUnsafeStaticStringIndex(
   ctx.diagnostics.push(
     diag(
       DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-      `\`.${method}()\` requires statically known indexes to be non-negative integers. JavaScript coerces fractional indexes and handles negative indexes differently, but CEL string functions require integer non-negative indexes.`,
+      parameterKind === "offset"
+        ? `\`.${method}()\` requires statically known fromIndex offsets to be non-negative integers. JavaScript coerces fractional offsets and handles negative offsets differently, but CEL string functions require integer non-negative offsets.`
+        : `\`.${method}()\` requires statically known indexes to be non-negative integers. JavaScript coerces fractional indexes and handles negative indexes differently, but CEL string functions require integer non-negative indexes.`,
       node,
     ),
   );

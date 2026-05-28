@@ -514,6 +514,16 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("describes unsafe .indexOf() offsets as offsets, not string indexes", () => {
+    const r = compileExpr('ctx.s.indexOf("x", -1)');
+    const diagnostic = r.diagnostics.find(
+      (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+    );
+
+    expect(diagnostic?.message).toContain("offset");
+    expect(diagnostic?.message).toContain("fromIndex");
+    expect(diagnostic?.message).not.toContain("indexes");
+  });
   it("rejects .lastIndexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
     for (const expr of [
       "ctx.s.lastIndexOf()",
