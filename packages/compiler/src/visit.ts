@@ -4932,6 +4932,58 @@ function applyStep(
     : compose(receiver, "[", step.index, "]");
 }
 
+/**
+ * True iff `t` is a statically known map whose declared keys are strings —
+ * a `Record<string, T>`, an inline `{[k: string]: T}` index signature, or
+ * any object whose only declared index signature is over strings. List-like
+ * types (arrays, tuples, anything with a numeric index signature), string
+ * types, branded scalars, and opaque (`any` / `unknown` / `never`) types
+ * are excluded so this only fires when we are certain CEL would see a
+ * string-keyed map and would not perform JavaScript's `ToPropertyKey`
+ * coercion.
+ *
+ * Used by `validateElementAccessIndex` to reject `record[<non-string>]`
+ * before lowering, mirroring the existing `<non-string> in record`
+ * rejection.
+ */
+function typeIsStringKeyMapReceiver(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type> = new Set<ts.Type>(),
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) =>
+      typeIsStringKeyMapReceiver(checker, part, new Set(seen)),
+    );
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) =>
+      typeIsStringKeyMapReceiver(checker, part, new Set(seen)),
+    );
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeIsStringKeyMapReceiver(checker, constraint, seen);
+  }
+  if (checker.isArrayType(t) || checker.isTupleType(t)) return false;
+  if (isAssignableToString(t)) return false;
+  if ((t.flags & ts.TypeFlags.Object) === 0) return false;
+  if (checker.getIndexTypeOfType(t, ts.IndexKind.Number) !== undefined) {
+    return false;
+  }
+  return checker.getIndexTypeOfType(t, ts.IndexKind.String) !== undefined;
+}
+
 // JS accepts `arr[-1]` / `arr[1.5]` as ordinary property lookups that
 // typically evaluate to `undefined`; CEL sequence indexes are real list/string
 // indexes and must be non-negative integers. Only reject when the bad index is
@@ -4941,10 +4993,31 @@ function validateElementAccessIndex(
   node: ts.ElementAccessExpression,
   ctx: EmitContext
 ): boolean {
+  const receiverType = ctx.checker.getTypeAtLocation(node.expression);
+
+  // JavaScript coerces every property key through `ToPropertyKey`, so
+  // `record[0]` and `record[true]` look up `record["0"]` and `record["true"]`.
+  // CEL map indexing has no such coercion — `map[int]` against a CEL map
+  // whose keys are declared as strings errors at evaluation time. Reject
+  // when the receiver is statically a string-key map (object/Record with a
+  // string index signature, no number index signature) and the index is
+  // statically not string-typed.
+  if (typeIsStringKeyMapReceiver(ctx.checker, receiverType)) {
+    if (!typeHasStringValueSemantics(ctx.checker, node.argumentExpression)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Element access on a string-key map receiver requires a statically string-typed or opaque index. JavaScript coerces non-string property keys through `ToPropertyKey`, so `record[0]` looks up `record[\"0\"]`, but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key (e.g. `record[\"0\"]` or `record[String(i)]`) instead.",
+          node.argumentExpression,
+        ),
+      );
+      return false;
+    }
+  }
+
   const literalIndex = staticNumericLiteralValue(node.argumentExpression);
   if (literalIndex === null) return true;
 
-  const receiverType = ctx.checker.getTypeAtLocation(node.expression);
   if (Number.isInteger(literalIndex) && literalIndex >= 0) {
     if (tupleIndexCanBeAbsent(ctx.checker, receiverType, literalIndex)) {
       ctx.diagnostics.push(

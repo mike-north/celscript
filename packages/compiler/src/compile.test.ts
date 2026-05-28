@@ -285,6 +285,71 @@ describe("compile — context access", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("rejects numeric or non-string element access on a string-key map receiver", () => {
+    // JavaScript coerces property keys through `ToPropertyKey`, so
+    // `record[0]` looks up `record["0"]`. CEL map indexing has no such
+    // coercion — `map[int]` against a map declared with string keys errors
+    // at evaluation time. Reject when the receiver has a string index
+    // signature and the index is statically not string-typed (numeric
+    // literals, typed `number` access expressions, statically numeric
+    // computed indexes, …). This mirrors the existing `key in obj` guard
+    // for non-string keys and keeps the receiver-and-index contract
+    // symmetric across both membership and element-access forms.
+    for (const body of [
+      "ctx.obj[0]",
+      "ctx.obj[1]",
+      "ctx.obj[ctx.i]",
+      "ctx.obj[ctx.i + 1]",
+    ]) {
+      const r = compileTyped(
+        "{ obj: Record<string, number>; i: number }",
+        body,
+      );
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message, body).toContain("string-key map receiver");
+      expect(r.zones[0]?.cel, body).toBeNull();
+    }
+  });
+  it("rejects boolean indexes on a string-key map receiver", () => {
+    const r = compileTyped(
+      "{ obj: Record<string, number>; flag: boolean }",
+      "ctx.obj[ctx.flag]",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("still accepts string-literal element access on a string-key map receiver", () => {
+    expect(
+      celOfTyped(
+        "{ env: Record<string, string> }",
+        'ctx.env["HOME"]',
+      ),
+    ).toBe('env["HOME"]');
+  });
+  it("still accepts a statically string-typed dynamic key on a string-key map receiver", () => {
+    expect(
+      celOfTyped(
+        "{ env: Record<string, string>; key: string }",
+        "ctx.env[ctx.key]",
+      ),
+    ).toBe("env[key]");
+  });
+  it("still accepts numeric element access on arrays and tuples (list-like receivers)", () => {
+    expect(celOfTyped("{ items: string[] }", "ctx.items[0]")).toBe("items[0]");
+    expect(celOfTyped("{ pair: [string, number] }", "ctx.pair[1]")).toBe(
+      "pair[1]",
+    );
+  });
+  it("still accepts opaque receivers with any index — untyped fallback", () => {
+    // No Ctx type → ctx is `any` → receiver is opaque; we can't prove it's a
+    // string-key map, so the syntactic emitter compiles unchanged.
+    expect(celOf("ctx.obj[0]")).toBe("obj[0]");
+    expect(celOf("ctx.obj[ctx.i]")).toBe("obj[i]");
+  });
 });
 
 describe("compile — operators", () => {
