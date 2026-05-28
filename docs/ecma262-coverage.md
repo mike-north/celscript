@@ -449,7 +449,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Number(x)` cast | `double(x)` | T1/D | statically number operands only; explicit `double(x)` remains available |
+| `Number(x)` cast | `double(x)`; static `Number(-0)` emits `-0.0` | T1/D | statically number operands only; explicit `double(x)` remains available |
 | `int(x)`, `double(x)`, `uint(x)` (explicit CEL casts) | identical | T1/D | whitelisted builtins |
 | `Number.parseInt`, `Number.parseFloat` | ❌ | — | not in core |
 | `Number.isNaN`, `isFinite`, etc. | ❌ | — | CEL has no `NaN` |

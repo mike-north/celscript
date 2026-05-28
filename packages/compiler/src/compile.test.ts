@@ -1900,6 +1900,10 @@ describe("compile — type casts (Tier 1 batch D)", () => {
   });
   it("compiles JS-style Number(x) only for statically number operands", () => {
     expect(celOfTyped("{ n: number }", "Number(ctx.n)")).toBe("double(n)");
+    expect(celOfTyped("{ n: number }", "Number(-0)")).toBe("-0.0");
+    expect(celOfTyped("{ n: number }", "Number((-0 as number))")).toBe("-0.0");
+    expect(celOfTyped("{ n: number }", "Number(-(0 as number))")).toBe("-0.0");
+    expect(celOfTyped("{ n: number }", "Number(+(-0))")).toBe("-0.0");
   });
   it("compiles JS-style Boolean(x) only for statically boolean operands", () => {
     expect(celOfTyped("{ flag: boolean }", "Boolean(ctx.flag)")).toBe("bool(flag)");
@@ -1931,6 +1935,7 @@ describe("compile — type casts (Tier 1 batch D)", () => {
     expect(celOf("int(ctx.s)")).toBe("int(s)");
     expect(celOf("double(ctx.s)")).toBe("double(s)");
     expect(celOf("uint(ctx.n)")).toBe("uint(n)");
+    expect(celOf("double(-0)")).toBe("double(-0)");
   });
   it("composes a cast with a method call", () => {
     expect(celOfTyped("{ n: number }", 'String(ctx.n).startsWith("v")')).toBe(

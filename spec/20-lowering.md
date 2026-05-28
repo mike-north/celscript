@@ -131,7 +131,7 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 | `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed |
 | `Math.abs(X)`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
 | `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |
-| `Number(X)` where `X` is statically number | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
+| `Number(X)` where `X` is statically number | `double(<X>)`; static `Number(-0)` lowers to `-0.0` | JS `Number` is a 64-bit float; `double` is the closest CEL type, but static negative zero must be emitted as a double literal so CEL parsing does not normalize it through integer zero first |
 | `Boolean(X)` where `X` is statically boolean | `bool(<X>)` | rejects JS truthiness coercion |
 | `int(X)`, `double(X)`, `uint(X)` (whitelisted) | identical | explicit CEL casts |
 
