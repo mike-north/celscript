@@ -481,8 +481,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 |---|---|---|---|
 | Spread `{...a, ...b}` | map `+` merge | T1/F | canonical |
 | `Object.assign(target, …)` | ❌ | T1/E | mutation (P4); ESLint autofix rewrites to spread inside `expr()` zones |
-| `Object.keys(m).length` / `.some` / `.every` / `.filter` / `.map` / `.includes` | ✅ | — | receiver-side rewrite to `size(m)` / `m.exists` / `m.all` / `m.filter` / `m.map` / `k in m` (CEL macros on maps iterate keys natively) |
-| `Object.keys(m)` standalone | ❌ | — | no "list of map keys" value in CEL core; standalone use rejected with redirect to the supported idioms |
+| `Object.keys(m).length` / `.some` / `.every` / `.includes` | ✅ | — | receiver-side rewrite to `size(m)` / `m.exists` / `m.all` / `k in m`; supported because these idioms are order-insensitive |
+| `Object.keys(m).filter` / `.map` | ❌ | — | JavaScript returns an ordered key array, while CEL map-key iteration order is not stable enough for list-valued outputs |
+| `Object.keys(m)` standalone | ❌ | — | no ordered "list of map keys" value in CEL core; standalone use rejected with redirect to the supported idioms |
 | `Object.values`, `Object.entries` | ❌ | — | no CEL primitive for iterating map values or entry-pairs into a list |
 | `Object.hasOwn`, `Object.fromEntries`, `Object.freeze`, `Object.defineProperty` | ❌ | — | reflective / mutating |
 
@@ -590,7 +591,7 @@ Forms where shipping is plausible but currently deferred:
 | `**` exponentiation | Would lower to `math.pow`. Deferred because `math.pow` availability varies across CEL implementations (cel-go has it; cel-cpp's surface is leaner) |
 | Comma operator | Currently falls through to the generic "operator not supported" message. A targeted message saying "use `const` to sequence intermediate values" would be a small UX improvement |
 | Bare `return;` (no expression) | Currently rejected by `INVALID_ZONE_SHAPE`. Could be rejected at the parse stage with a more targeted message |
-| ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ `Object.keys(m).METHOD(...)` shipped (receiver-side rewrite); `.values` and `.entries` remain out of scope (no CEL primitive). |
+| ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ Order-insensitive `Object.keys(m)` idioms shipped (`.length`, `.some`, `.every`, `.includes`); list-valued `.filter` / `.map`, `.values`, and `.entries` remain out of scope (no faithful CEL primitive). |
 | `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
 | Reject `for-in` over a typed array | Tier 3/O currently lifts `for (const i in arr)` unconditionally, producing `.exists(i, …)` which iterates list *values* — but JS `for-in` over an array gives *index strings*. With Tier 2's type checker we can detect array receivers and reject with a redirect to `for-of`. Today's behavior is a latent P1 violation for that specific pattern |
 | Numeric `int` / `double` discipline | Tier 2 has the type info; the open question is whether to require explicit `int(x)` / `double(x)` at the seam where the operand types differ. Needs a scoping doc |

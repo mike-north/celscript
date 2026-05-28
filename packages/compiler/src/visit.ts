@@ -149,7 +149,7 @@ const DURATION_ACCESSOR_MAP: Record<string, string> = {
  * `Object.keys(m)` is only lowerable when the following method can be mapped
  * onto CEL's native map-key iteration or key membership operations.
  */
-const OBJECT_KEYS_RECEIVER_METHODS = new Set(["some", "every", "filter", "map", "includes"]);
+const OBJECT_KEYS_RECEIVER_METHODS = new Set(["some", "every", "includes"]);
 
 /**
  * Reference-counted multiset of bound identifier names.
@@ -952,17 +952,17 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
 
   if (ts.isPropertyAccessExpression(node.expression)) {
     const method = node.expression.name.text;
-    // `Object.keys(m).<method>(…)` — rewrite the receiver from
-    // `Object.keys(m)` to `m`. CEL macros on a map (.exists/.all/.filter/
-    // .map) iterate keys natively, and `v in m` checks key membership, so
-    // every supported Object.keys idiom routes through the existing
-    // method dispatchers below without further special handling.
+    // `Object.keys(m).<method>(…)` — rewrite supported order-insensitive
+    // idioms from `Object.keys(m)` to `m`. CEL map macros can test keys
+    // with `.exists` / `.all`, and `v in m` checks key membership, but
+    // list-producing `.filter` / `.map` are rejected because map-key order
+    // is not stable enough to preserve JavaScript's ordered key array.
     const objectKeysTarget = objectKeysArgument(node.expression.expression);
     if (objectKeysTarget && !OBJECT_KEYS_RECEIVER_METHODS.has(method)) {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
-          `\`Object.keys(m).${method}()\` isn't supported. Use one of the supported Object.keys idioms: \`.length\`, \`.some(p)\`, \`.every(p)\`, \`.filter(p)\`, \`.map(p)\`, or \`.includes(k)\`.`,
+          `\`Object.keys(m).${method}()\` isn't supported. CEL map-key iteration has no stable order for list-producing operations, so celscript only supports order-insensitive Object.keys idioms: \`.length\`, \`.some(p)\`, \`.every(p)\`, or \`.includes(k)\`.`,
           node
         )
       );
@@ -1080,16 +1080,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       if (method === "keys") {
         // `Object.keys(m)` in isolation returns a list of map keys; CEL
-        // doesn't have a primitive for "keys of a map as a list," so the
-        // bare call has no faithful lowering. The supported idioms
-        // (`.length`, `.some`/`.every`/`.filter`/`.map`, `.includes`) get
-        // rewritten ahead of this point in emit() / emitCall() by treating
-        // the receiver as the map itself, since CEL's macros on maps
-        // iterate keys natively.
+        // doesn't have a primitive for "keys of a map as an ordered list,"
+        // so the bare call has no faithful lowering. The supported idioms
+        // (`.length`, `.some`/`.every`, `.includes`) are order-insensitive
+        // and get rewritten ahead of this point in emit() / emitCall().
+        // List-producing `.filter` / `.map` are intentionally rejected
+        // because CEL map-key iteration order is not stable.
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
-            "`Object.keys(m)` standalone has no CEL primitive — CEL doesn't model a list-of-keys value separately from the map. Use it through one of the supported idioms: `Object.keys(m).length` → `size(m)`, `.some(p)` → `m.exists(k, p)`, `.every(p)` → `m.all(k, p)`, `.filter(p)` → `m.filter(k, p)`, `.map(p)` → `m.map(k, p)`, `.includes(k)` → `k in m`.",
+            "`Object.keys(m)` standalone has no CEL primitive — CEL doesn't model JavaScript's ordered list of object keys separately from the map. Use one of the supported order-insensitive idioms: `Object.keys(m).length` → `size(m)`, `.some(p)` → `m.exists(k, p)`, `.every(p)` → `m.all(k, p)`, or `.includes(k)` → `k in m`.",
             node
           )
         );
@@ -1245,10 +1245,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         return EMPTY_FRAGMENT;
       }
       if (!objectKeysTarget && !typeHasListMethodSemantics(ctx.checker, target)) {
+        const mapKeyHint =
+          method === "some" || method === "every"
+            ? ` Use \`Object.keys(obj).${method}(...)\` for order-insensitive map-key iteration.`
+            : " `Object.keys(obj).filter(...)` and `.map(...)` are not supported for map-key iteration because CEL map-key order is not stable for list-valued outputs.";
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
-            `\`.${method}()\` is only supported on array receivers. Use \`Object.keys(obj).${method}(...)\` for map-key iteration.`,
+            `\`.${method}()\` is only supported on array receivers.${mapKeyHint}`,
             node.expression.name,
           ),
         );
@@ -3338,9 +3342,9 @@ function emitIIFE(
  * If `expr` is a call of the form `Object.keys(<map>)` with exactly one
  * argument, return that argument. Otherwise return `null`.
  *
- * Used to rewrite the receiver of method calls / property accesses so
- * `Object.keys(m).METHOD(...)` flows through the existing map-method
- * dispatchers (CEL macros on maps iterate keys natively).
+ * Used to rewrite the receiver of method calls / property accesses so the
+ * order-insensitive `Object.keys(m).METHOD(...)` idioms flow through existing
+ * map-method dispatchers. The caller rejects list-producing key methods.
  */
 function objectKeysArgument(expr: ts.Expression): ts.Expression | null {
   if (!ts.isCallExpression(expr)) return null;

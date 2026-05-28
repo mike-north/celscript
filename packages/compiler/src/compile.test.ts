@@ -456,6 +456,20 @@ describe("compile — array macros", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("does not redirect object .filter/.map calls to unsupported Object.keys list macros", () => {
+    for (const expr of [
+      "ctx.user.filter((u) => u.active)",
+      "ctx.user.map((u) => u.active)",
+    ]) {
+      const r = compileTyped("{ user: { active: boolean } }", expr);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+      );
+      expect(diagnostic?.message).toContain("map-key order");
+      expect(diagnostic?.message).not.toContain("Use `Object.keys");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects macro callbacks that bind more than one parameter", () => {
     const r = compileTyped("{ items: string[] }", "ctx.items.some((item, index) => item === index)");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
@@ -506,7 +520,7 @@ describe("compile — array macros", () => {
       ),
       compileTyped(
         "{ labels: Record<string, string>; scope: { prefix: string } }",
-        "Object.keys(ctx.labels).map((key) => key + ctx.scope.prefix, ctx.scope)"
+        "Object.keys(ctx.labels).some((key) => key.startsWith(ctx.scope.prefix), ctx.scope)"
       ),
     ]) {
       const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
@@ -2164,15 +2178,18 @@ describe("compile — Object.keys patterns", () => {
       celOf("Object.keys(ctx.labels).every((k) => k.startsWith(ctx.prefix))")
     ).toBe("labels.all(k, k.startsWith(prefix))");
   });
-  it("lifts Object.keys(m).filter(p) to m.filter(k, p)", () => {
-    expect(
-      celOf('Object.keys(ctx.labels).filter((k) => k.startsWith("env"))')
-    ).toBe('labels.filter(k, k.startsWith("env"))');
-  });
-  it("lifts Object.keys(m).map(p) to m.map(k, p)", () => {
-    expect(
-      celOf("Object.keys(ctx.labels).map((k) => k.toLowerCase())")
-    ).toBe("labels.map(k, k.lowerAscii())");
+  it("rejects Object.keys(m).filter/map because CEL map-key order is not stable", () => {
+    for (const expr of [
+      'Object.keys(ctx.labels).filter((k) => k.startsWith("env"))',
+      "Object.keys(ctx.labels).map((k) => k.toLowerCase())",
+    ]) {
+      const r = compileExpr(expr);
+      const d = r.diagnostics.find(
+        (x) => x.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL,
+      );
+      expect(d?.message).toContain("order");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("lifts Object.keys(m).includes(k) to k in m", () => {
     expect(celOf('Object.keys(ctx.labels).includes("env")')).toBe(
@@ -2189,7 +2206,7 @@ describe("compile — Object.keys patterns", () => {
     const d = r.diagnostics.find(
       (x) => x.code === DIAGNOSTIC_CODES.NON_WHITELISTED_CALL
     );
-    expect(d?.message).toContain("supported idioms");
+    expect(d?.message).toContain("supported order-insensitive idioms");
   });
   it("rejects unsupported Object.keys(m) receiver methods", () => {
     for (const expr of [
