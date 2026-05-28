@@ -115,7 +115,7 @@ The strings extension on every reference CEL runtime exposes these names. Identi
 | `S.startsWith(P)`, `S.endsWith(P)`, `S.contains(P)`, `S.matches(P)` | identical | both method and function forms accepted (P3) |
 | `S.substring(start, end?)` | identical | requires one or two integer arguments; statically negative, fractional, or reversed bounds rejected because JS coerces/clamps/swaps them and CEL does not |
 | `S.charAt(I)` | identical | requires exactly one statically non-negative integer index; JS's default/extra-arg/fractional/negative-index fallback is rejected |
-| `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | strings ext |
+| `S.indexOf(P, F?)`, `S.lastIndexOf(P, F?)` | identical | requires an explicit search string and, when present, a statically non-negative integer offset; JS's missing-search/extra-arg/fractional/negative-offset behavior is rejected |
 | `S.slice(start, end?)` | `<S>.substring(<start>, <end>?)` | requires one or two integer arguments; statically negative, fractional, or reversed indices rejected |
 
 ### Math, casts

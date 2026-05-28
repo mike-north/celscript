@@ -110,6 +110,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
 | String `.substring()` with no start index, extra arguments, a statically negative/fractional bound, or statically reversed bounds | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/clamps/coerces/ignores/swaps bounds, while CEL requires explicit ordered non-negative integer bounds |
 | String `.charAt()` with no index, extra arguments, or a statically negative/fractional index | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults to `0`, ignores extras, coerces fractions, or returns `""`, while CEL requires exactly one non-negative integer index |
+| String `.indexOf()` / `.lastIndexOf()` with no search string, extra arguments, or a statically negative/fractional offset | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/clamps offsets, while CEL requires an explicit search string and integer non-negative offset |
 | String `.slice()` with no start index, extra arguments, statically negative/fractional index, or statically reversed bounds | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments but CEL `substring` requires explicit ordered non-negative integer indices |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | `CEL003 NON_WHITELISTED_CALL` — not in the math extension envelope (P2) |
 

@@ -109,8 +109,8 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | method form |
 | 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | explicit integer start required; statically unsafe bounds and extra args rejected |
 | 🆕 `s.charAt(i)` | identical | exactly one statically non-negative integer index required |
-| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS) |
-| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | |
+| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS); explicit search string required, and statically unsafe offsets are rejected |
+| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | explicit search string required, and statically unsafe offsets are rejected |
 | 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; explicit integer start required; statically unsafe indices and extra args rejected |
 | 🆕 `s.substr(start, length)` | **rejected** | deprecated in JS; use `.substring(start, end)` or `.slice(start, end)` |
 
