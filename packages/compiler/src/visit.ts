@@ -1257,6 +1257,16 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (objectKeysTarget && !typeHasStringValueSemantics(ctx.checker, val)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`Object.keys(m).includes(k)` requires `k` to be statically string-typed or opaque. JavaScript's `Object.keys()` returns string keys, but CEL map membership tests the key value without string coercion.",
+            val,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const receiverType = ctx.checker.getTypeAtLocation(target);
       if (isAssignableToString(receiverType)) {
         return wrap(
