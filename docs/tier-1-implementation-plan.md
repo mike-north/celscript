@@ -2,7 +2,7 @@
 
 Concrete, batched plan for the **remaining** Tier 1 work — purely syntactic features that don't require the type checker. Each batch is sized to land as a focused commit, with its own tests and a principles check against [principles.md](./principles.md).
 
-Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.trim`/`.split`/`.replace`/etc.), `Math.{min,max,abs,floor,ceil,round,sign}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
+Tier 1 already in (✅): primitive literals, template literals with interpolation, core operators, member access, `.length`, array macros, `.includes()`, string method lowerings (`.trim`/`.split`/`.replace`/etc.; Unicode case conversion rejected), arity- and type-constrained `Math.{min,max,abs,floor,ceil,round,trunc,sign,sqrt}`, type-only stripping (`as`/`<T>`/`satisfies`), `const` bindings, and all the explicit rejections.
 
 What follows is everything in Tier 1 that's **not yet shipped**, ordered by smallest blast radius first so each batch can land independently.
 
@@ -86,21 +86,21 @@ Add to `MATH_METHOD_MAP` in [`visit.ts`](../packages/compiler/src/visit.ts):
 |---|---|
 | `Math.sqrt(x)` | `math.sqrt(x)` |
 | `Math.trunc(x)` | `math.trunc(x)` |
-| `Math.pow(b, e)` | `math.pow(b, e)` |
-| `Math.log(x)` | `math.log(x)` (if available in math ext) |
-| `Math.exp(x)` | `math.exp(x)` (if available) |
+| `Math.pow(b, e)` | rejected — not in the portable math extension envelope |
+| `Math.log(x)` | rejected — not in the portable math extension envelope |
+| `Math.exp(x)` | rejected — not in the portable math extension envelope |
 
 ### Implementation
 
-Single-line additions to `MATH_METHOD_MAP`. The `Math.X` dispatch in `emitCall` already handles unknown methods with an actionable diagnostic; no new code paths.
+Single-line additions to `MATH_METHOD_MAP`, plus arity/type validation before lowering. The `Math.X` dispatch in `emitCall` already handles unknown methods with an actionable diagnostic.
 
 ### Tests
 
-One `celOf("Math.sqrt(ctx.x)")` per new method, plus the existing "rejects unsupported Math methods" test still passes for genuinely-unsupported entries (`Math.tan`, etc.).
+One typed `celOf("Math.sqrt(ctx.x)")` per new method, plus coverage that supported methods reject JS-only arity defaults, ignored extra arguments, and non-number coercion. The existing "rejects unsupported Math methods" test still passes for genuinely unsupported entries (`Math.tan`, etc.).
 
 ### Decision
 
-Audit cel-go's `ext.Math()` to confirm which methods are reliably available. Items not in the cel-go math ext shouldn't ship in this batch — defer until we either confirm they're in cel-cpp/cel-java too, or accept the portability cost. Initial safe set: `sqrt`, `pow`, `trunc`. Defer `log`/`exp`/trig.
+Audit cel-go's `ext.Math()` to confirm which methods are reliably available. Items not in the cel-go math ext shouldn't ship in this batch — defer until we either confirm they're in cel-cpp/cel-java too, or accept the portability cost. Initial safe set shipped as `sqrt` and `trunc`; `pow`/`log`/`exp`/trig remain rejected.
 
 ### Principles check
 
@@ -150,13 +150,13 @@ Identity mappings are one-line additions to `STRING_METHOD_MAP`. The `charAt` re
 
 | TS | CEL |
 |---|---|
-| `String(x)` | `string(x)` |
-| `Boolean(x)` | `bool(x)` |
-| `Number(x)` | `double(x)` *(default; see decision)* |
+| `String(x)` | `string(x)` for statically string/number/boolean operands |
+| `Boolean(x)` | `bool(x)` for statically boolean operands |
+| `Number(x)` | `double(x)` for statically number operands |
 
 ### Implementation
 
-Add an identifier-call dispatch in `emitCall` alongside the existing builtin-call path. Detect `CallExpression` whose callee is `Identifier` named `String`, `Number`, or `Boolean`, single argument, route to the CEL cast.
+Add an identifier-call dispatch in `emitCall` alongside the existing builtin-call path. Detect `CallExpression` whose callee is `Identifier` named `String`, `Number`, or `Boolean`, require one argument, validate that the argument type has equivalent JS/CEL cast semantics, then route to the CEL cast.
 
 ```ts
 const TYPE_CAST_MAP: Record<string, string> = {
@@ -176,7 +176,7 @@ CEL has both. JS `Number(x)` returns a (float) `number`. Three options:
 2. **Default to `int`** — matches CEL's policy-typical use case but loses precision on fractional inputs.
 3. **Wait for Tier 2** — disambiguate based on the argument's TS type. `Number(x)` where `x: string "42"` → `int`; where `x: string "3.14"` → `double`. Heavier.
 
-Picking option 1 with the understanding that Tier 2 may refine. Document in the diagnostic if a user wants the other behavior — they should use the explicit CEL builtin (`int(x)` / `double(x)`).
+Picking option 1 for statically number operands. Numeric strings and other coercion shapes are rejected; authors who want CEL runtime parsing should use the explicit CEL builtin (`int(x)` / `double(x)`).
 
 **Sub-decision: expose `int(x)` and `double(x)` as TS-callable functions?**
 
@@ -184,17 +184,18 @@ Yes — extend [`@mike-north/celscript-core/builtins`](../packages/core/src/buil
 
 ### Tests
 
-- `String(ctx.n)` → `string(n)`
-- `Boolean(ctx.x)` → `bool(x)`
-- `Number(ctx.s)` → `double(s)`
+- `String(ctx.n)` → `string(n)` when `n: number`
+- `Boolean(ctx.flag)` → `bool(flag)` when `flag: boolean`
+- `Number(ctx.n)` → `double(n)` when `n: number`
+- `Number(ctx.s)`, `Boolean(ctx.s)`, and `String(ctx.items)` reject
 - Explicit `int(ctx.s)` and `double(ctx.s)` work from the new builtins
 - `String(ctx.s).trim()` composes correctly
 
 ### Principles check
 
-- **P1:** ✅ for primitives (string→string, bool→bool agree); ✅ for `Number(s)` of numeric-shaped strings.
+- **P1:** ✅ for statically safe primitives (string/number/boolean for `String`, number for `Number`, boolean for `Boolean`).
 - **P3:** ✅ — accepting both the JS-style `String(x)` and the CEL-style `string(x)` builtin.
-- **P4:** ⚠️ — JS `Number(undefined)` is `NaN`, CEL has no `NaN`. Document this as a runtime divergence. Tier 2 may reject `Number(x)` over potentially-undefined operands.
+- **P4:** ✅ — broad JS constructor coercion (`Number("1")`, `Boolean("false")`, `String(list)`) is rejected rather than silently remapped to different CEL cast semantics.
 
 ---
 

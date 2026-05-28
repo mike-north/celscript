@@ -1063,6 +1063,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      if (!validateMathCall(method, node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(compose(`math.${celName}(`, args, ")"), locOf(node));
     }
@@ -1591,6 +1594,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const arg = node.arguments[0];
       if (!arg) return EMPTY_FRAGMENT;
+      if (!validateJsStyleCast(calleeText, arg, node, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       return wrap(compose(`${celCast}(`, emit(arg, ctx), ")"), locOf(node));
     }
 
@@ -1934,6 +1940,78 @@ function emitConcatArgument(
   // JS Array#concat appends a non-array argument as one element. CEL list `+`
   // only concatenates lists, so wrap known scalar values in a singleton list.
   return wrap(compose("[", emit(arg, ctx), "]"), locOf(arg));
+}
+
+function validateJsStyleCast(
+  name: string,
+  arg: ts.Expression,
+  call: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  const checker = ctx.checker;
+  if (name === "String" && typeHasKnownStringCastSemantics(checker, arg)) {
+    return true;
+  }
+  if (name === "Number" && typeHasKnownNumberCastSemantics(checker, arg)) {
+    return true;
+  }
+  if (name === "Boolean" && typeHasKnownBooleanCastSemantics(checker, arg)) {
+    return true;
+  }
+
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`${name}()\` is only supported when the operand type has the same coercion semantics in JavaScript and CEL. Use an explicit CEL cast builtin if you want CEL runtime casting semantics.`,
+      call,
+    ),
+  );
+  return false;
+}
+
+function validateMathCall(
+  method: string,
+  node: ts.CallExpression,
+  ctx: EmitContext,
+): boolean {
+  // CEL math functions do not model JavaScript's Math arity defaults, ignored
+  // extra args, or ToNumber coercion, so each whitelisted call shape is checked
+  // before we emit the otherwise simple namespaced lowering.
+  if (method === "min" || method === "max") {
+    if (node.arguments.length === 0) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`Math.${method}()\` requires at least one argument in celscript. JavaScript returns an infinity sentinel for zero arguments, which CEL cannot represent portably.`,
+          node,
+        ),
+      );
+      return false;
+    }
+  } else if (node.arguments.length !== 1) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`Math.${method}()\` requires exactly one argument in celscript. JavaScript ignores extra arguments or supplies coercion defaults that CEL math functions do not preserve.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
+  for (const arg of node.arguments) {
+    if (!typeHasKnownNumberCastSemantics(ctx.checker, arg)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`Math.${method}()\` arguments must be statically number-typed. JavaScript coerces non-number values before calling Math functions, but CEL math functions require numeric operands.`,
+          arg,
+        ),
+      );
+      return false;
+    }
+  }
+  return true;
 }
 
 function validateOneStringArgumentMethod(
@@ -4704,6 +4782,88 @@ function isOpaqueType(t: ts.Type): boolean {
 
 function typeHasStringValueSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeHasStringValueSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownStringCastSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownStringCastSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownNumberCastSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownNumberCastSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownBooleanCastSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  return typeHasKnownBooleanCastSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+function typeHasKnownStringCastSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t) || isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
+    return false;
+  }
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasKnownStringCastSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasKnownStringCastSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownStringCastSemanticsType(checker, constraint, seen);
+  }
+  return hasStringCastPrimitiveSemantics(t);
+}
+
+function typeHasKnownNumberCastSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasKnownNumberCastSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasKnownNumberCastSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownNumberCastSemanticsType(checker, constraint, seen);
+  }
+  return (t.flags & ts.TypeFlags.NumberLike) !== 0;
+}
+
+function typeHasKnownBooleanCastSemanticsType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isOpaqueType(t)) return false;
+  if (t.isUnion()) {
+    return t.types.every((part) => typeHasKnownBooleanCastSemanticsType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasKnownBooleanCastSemanticsType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasKnownBooleanCastSemanticsType(checker, constraint, seen);
+  }
+  return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
+}
+
+function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {
+  const safeFlags = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
+  return (t.flags & safeFlags) !== 0;
 }
 
 function typeHasKnownStringValueSemantics(

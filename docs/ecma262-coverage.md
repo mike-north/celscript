@@ -420,9 +420,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension |
-| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor`, … | T1 baseline + B | math extension |
-| `Math.sqrt` | `math.sqrt` | T1/B | math extension |
+| `Math.min`, `Math.max` | `math.least`, `math.greatest` | T1 baseline | math extension; require one or more arguments, all statically number-typed |
+| `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.sign` | `math.abs`, `math.floor`, … | T1 baseline + B | math extension; require exactly one statically number-typed argument |
+| `Math.sqrt` | `math.sqrt` | T1/B | math extension; requires exactly one statically number-typed argument |
 | `Math.pow`, `Math.log`, `Math.exp`, trig functions | ❌ | — | not portable across CEL math-extension implementations (P2) |
 | `Math.PI`, `Math.E` constants | ❌ | — | no constant lookups in math ext; inline the literal |
 | `Math.random` | ❌ | — | non-pure (P1) |
@@ -431,7 +431,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `String(x)` cast | `string(x)` | T1/D | cast |
+| `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | `.trim` | T1 baseline | no arguments |
@@ -448,7 +448,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Number(x)` cast | `double(x)` | T1/D | cast |
+| `Number(x)` cast | `double(x)` | T1/D | statically number operands only; explicit `double(x)` remains available |
 | `int(x)`, `double(x)`, `uint(x)` (explicit CEL casts) | identical | T1/D | whitelisted builtins |
 | `Number.parseInt`, `Number.parseFloat` | ❌ | — | not in core |
 | `Number.isNaN`, `isFinite`, etc. | ❌ | — | CEL has no `NaN` |
@@ -457,7 +457,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Boolean(x)` cast | `bool(x)` | T1/D | cast |
+| `Boolean(x)` cast | `bool(x)` | T1/D | statically boolean operands only; JS truthiness coercion rejected |
 
 ### `Array` prototype (ECMA § 23.1)
 
