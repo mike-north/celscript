@@ -481,6 +481,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       );
       return EMPTY_FRAGMENT;
     }
+    if (!validateConditionalBranches(node, ctx)) return EMPTY_FRAGMENT;
     const cond = emit(node.condition, ctx);
     const t = emit(node.whenTrue, ctx);
     const f = emit(node.whenFalse, ctx);
@@ -784,6 +785,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       );
       return EMPTY_FRAGMENT;
     case ts.SyntaxKind.QuestionQuestionToken: {
+      if (!validateNullishCoalescingBranches(node, ctx)) return EMPTY_FRAGMENT;
       // Batch P seam optimization: when the LHS is an optional chain, fold
       // the `??` fallback directly into each `?.` step's null branch and
       // into a final inline null check. This saves one `cel.bind` over the
@@ -3458,6 +3460,38 @@ function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolea
   return false;
 }
 
+function validateConditionalBranches(node: ts.ConditionalExpression, ctx: EmitContext): boolean {
+  if (conditionalBranchesHaveCompatibleCelType(ctx.checker, node.whenTrue, node.whenFalse)) {
+    return true;
+  }
+  const trueType = ctx.checker.typeToString(ctx.checker.getTypeAtLocation(node.whenTrue));
+  const falseType = ctx.checker.typeToString(ctx.checker.getTypeAtLocation(node.whenFalse));
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `CEL ternary branches must share a compatible result type. TypeScript allows \`${trueType} | ${falseType}\`, but CEL conditionals type-check as one result type; rewrite the branches to return the same CEL value family.`,
+      node,
+    ),
+  );
+  return false;
+}
+
+function validateNullishCoalescingBranches(node: ts.BinaryExpression, ctx: EmitContext): boolean {
+  if (nullishBranchesHaveCompatibleCelType(ctx.checker, node.left, node.right)) {
+    return true;
+  }
+  const leftType = ctx.checker.typeToString(ctx.checker.getTypeAtLocation(node.left));
+  const fallbackType = ctx.checker.typeToString(ctx.checker.getTypeAtLocation(node.right));
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `CEL nullish coalescing lowers to a conditional, so the non-nullish left value and fallback must share a compatible result type. TypeScript allows \`${leftType} | ${fallbackType}\`, but CEL conditionals type-check as one result type.`,
+      node.operatorToken,
+    ),
+  );
+  return false;
+}
+
 function isAllowedBrandedPlus(left: ts.Type, right: ts.Type): boolean {
   return (
     (isBrandedType(left, "Timestamp") && isBrandedType(right, "Duration")) ||
@@ -3491,6 +3525,115 @@ function typeCanBeBrandedType(
     return t.types.some((part) => typeCanBeBrandedType(part, brandName, checker));
   }
   return false;
+}
+
+function conditionalBranchesHaveCompatibleCelType(
+  checker: ts.TypeChecker,
+  whenTrue: ts.Expression,
+  whenFalse: ts.Expression,
+): boolean {
+  const trueType = checker.getTypeAtLocation(whenTrue);
+  const falseType = checker.getTypeAtLocation(whenFalse);
+  if (isOpaqueType(trueType) || isOpaqueType(falseType)) return true;
+
+  const trueFamilies = celResultFamilies(checker, trueType, new Set());
+  const falseFamilies = celResultFamilies(checker, falseType, new Set());
+  if (trueFamilies === null || falseFamilies === null) return true;
+
+  // CEL's conditional operator is typed as `bool ? A : A -> A`. We compare
+  // value families rather than raw TS literal types so `1 ? 2 : 3` style
+  // numeric branches are accepted while `number : string` is rejected before
+  // the emitted CEL reaches the host type checker.
+  const trueNonNull = withoutNullFamily(trueFamilies);
+  const falseNonNull = withoutNullFamily(falseFamilies);
+  if (trueNonNull.size === 0 || falseNonNull.size === 0) return true;
+  return setsEqual(trueNonNull, falseNonNull);
+}
+
+function nullishBranchesHaveCompatibleCelType(
+  checker: ts.TypeChecker,
+  left: ts.Expression,
+  fallback: ts.Expression,
+): boolean {
+  const leftType = checker.getTypeAtLocation(left);
+  const fallbackType = checker.getTypeAtLocation(fallback);
+  if (isOpaqueType(leftType) || isOpaqueType(fallbackType)) return true;
+
+  const leftFamilies = celResultFamilies(checker, leftType, new Set());
+  const fallbackFamilies = celResultFamilies(checker, fallbackType, new Set());
+  if (leftFamilies === null || fallbackFamilies === null) return true;
+
+  const leftNonNull = withoutNullFamily(leftFamilies);
+  const fallbackNonNull = withoutNullFamily(fallbackFamilies);
+  if (leftNonNull.size === 0 || fallbackNonNull.size === 0) return true;
+  return setsEqual(leftNonNull, fallbackNonNull);
+}
+
+type CelResultFamily =
+  | "string"
+  | "number"
+  | "boolean"
+  | "null"
+  | "list"
+  | "object"
+  | "timestamp"
+  | "duration"
+  | "bytes";
+
+function celResultFamilies(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen: Set<ts.Type>,
+): Set<CelResultFamily> | null {
+  if (seen.has(t)) return null;
+  seen.add(t);
+  if (isOpaqueType(t)) return null;
+  if (t.isUnion()) {
+    const result = new Set<CelResultFamily>();
+    for (const part of t.types) {
+      const partFamilies = celResultFamilies(checker, part, new Set(seen));
+      if (partFamilies === null) return null;
+      for (const family of partFamilies) result.add(family);
+    }
+    return result;
+  }
+  if (isBrandedType(t, "Timestamp")) return new Set(["timestamp"]);
+  if (isBrandedType(t, "Duration")) return new Set(["duration"]);
+  if (isBrandedType(t, "Bytes")) return new Set(["bytes"]);
+  if (t.isIntersection()) {
+    const result = new Set<CelResultFamily>();
+    for (const part of t.types) {
+      const partFamilies = celResultFamilies(checker, part, new Set(seen));
+      if (partFamilies === null) continue;
+      for (const family of partFamilies) result.add(family);
+    }
+    return result.size === 0 ? null : result;
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return celResultFamilies(checker, constraint, seen);
+  }
+  if (t.flags & ts.TypeFlags.StringLike) return new Set(["string"]);
+  if (t.flags & ts.TypeFlags.NumberLike) return new Set(["number"]);
+  if (t.flags & ts.TypeFlags.BooleanLike) return new Set(["boolean"]);
+  if (t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) {
+    return new Set(["null"]);
+  }
+  if (typeHasKnownListSemanticsType(checker, t, new Set())) return new Set(["list"]);
+  if (t.flags & ts.TypeFlags.Object) return new Set(["object"]);
+  return null;
+}
+
+function withoutNullFamily(families: Set<CelResultFamily>): Set<CelResultFamily> {
+  return new Set([...families].filter((family) => family !== "null"));
+}
+
+function setsEqual<T>(left: Set<T>, right: Set<T>): boolean {
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
 }
 
 /**

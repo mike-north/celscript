@@ -338,6 +338,56 @@ describe("compile — conditional", () => {
   it("emits ternary in CEL syntax", () => {
     expect(celOf("ctx.a ? 1 : 2")).toBe("a ? 1 : 2");
   });
+
+  it("accepts typed ternaries whose branches share a CEL result type", () => {
+    expect(celOfTyped("{ ok: boolean; a: string; b: string }", "ctx.ok ? ctx.a : ctx.b")).toBe(
+      "ok ? a : b"
+    );
+    expect(celOfTyped("{ ok: boolean; a: number; b: number }", "ctx.ok ? ctx.a : ctx.b")).toBe(
+      "ok ? a : b"
+    );
+  });
+
+  it("rejects typed ternaries whose branch result types are disjoint", () => {
+    for (const r of [
+      compileTyped("{ ok: boolean }", 'ctx.ok ? 1 : "fallback"'),
+      compileTyped("{ ok: boolean; count: number; role: string }", "ctx.ok ? ctx.count : ctx.role"),
+      compileTyped(
+        "{ ok: boolean; user: { role: string }; role: string }",
+        "ctx.ok ? ctx.user : ctx.role"
+      ),
+      compileTyped(
+        "{ ok: boolean; value: string | number; fallback: string }",
+        "ctx.ok ? ctx.value : ctx.fallback"
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("ternary branches")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects branded CEL value types against their TypeScript runtime representation", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import type { Timestamp } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { ok: boolean; timestamp: Timestamp; iso: string };\n` +
+        `export default expr<Ctx>((ctx) => ctx.ok ? ctx.timestamp : ctx.iso);`
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("ternary branches")
+      )
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
 });
 
 describe("compile — array .includes()", () => {
@@ -1730,6 +1780,33 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
     expect(celOf('ctx.name ?? ctx.fallback ?? "default"')).toBe(
       'cel.bind(__t1, cel.bind(__t2, name, __t2 == null ? fallback : __t2), __t1 == null ? "default" : __t1)'
     );
+  });
+  it("accepts typed nullish coalescing with compatible fallback result types", () => {
+    expect(celOfTyped("{ name?: string }", 'ctx.name ?? "anon"')).toBe(
+      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+    );
+    expect(celOfTyped("{ count?: number }", "ctx.count ?? 0")).toBe(
+      "cel.bind(__t1, count, __t1 == null ? 0 : __t1)"
+    );
+  });
+  it("rejects typed nullish coalescing with an incompatible fallback result type", () => {
+    for (const r of [
+      compileTyped("{ name?: string }", "ctx.name ?? 0"),
+      compileTyped("{ count?: number; fallback: string }", "ctx.count ?? ctx.fallback"),
+      compileTyped(
+        "{ user?: { role?: string }; fallback: number }",
+        "ctx.user?.role ?? ctx.fallback"
+      ),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("nullish coalescing")
+        )
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
 });
 
