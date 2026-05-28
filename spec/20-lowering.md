@@ -73,11 +73,13 @@ Logical operators and ternary conditions MUST reject non-boolean, `any`, or `unk
 | `ctx`, `ctx === ctx`, `` `${ctx}` ``, `ctx?.field`, or `ctx[dynamic]` where `ctx` is the bound context parameter | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `OBJ[i]` where `i` is not a statically-known negative/fractional number on a typed array/tuple/string receiver, and is not a statically absent or optional tuple slot | `<OBJ>[<i>]` | P1 |
 | `ARR[-1]`, `ARR[1.5]`, `STR[-1]` when the receiver is statically array/tuple/string; `TUPLE[i]` when `i` is statically out of range or names an optional tuple element | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
-| `STR.length` or `ARR.length` | `size(<STR-or-ARR>)` | P1 |
-| `Object.keys(M).length` | `size(<M>)` | P3 (receiver rewrite) |
-| `Object.keys(M).some(K => <COND>)` | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
-| `Object.keys(M).every(K => <COND>)` | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
-| `Object.keys(M).includes(K)` where `K` is statically string-typed or opaque | `<K> in <M>` | P3; JS `Object.keys()` produces string keys, so statically non-string keys are rejected instead of lowering to CEL membership without JS string coercion |
+| `ARR.length` where `ARR` is statically array/tuple/list-like or opaque | `size(<ARR>)` | P1 |
+| `STR.length` where `STR` is statically string-like | **reject** with `CEL001 DISALLOWED_SYNTAX`; JS counts UTF-16 code units while CEL `size(string)` counts Unicode code points | P1 + P5 |
+| `Object.keys(M).length` where `M` is statically map/object-shaped or opaque | `size(<M>)` | P3 (receiver rewrite) |
+| `Object.keys(M).some(K => <COND>)` where `M` is statically map/object-shaped or opaque | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
+| `Object.keys(M).every(K => <COND>)` where `M` is statically map/object-shaped or opaque | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
+| `Object.keys(M).includes(K)` where `M` is statically map/object-shaped or opaque and `K` is statically string-typed or opaque | `<K> in <M>` | P3; JS `Object.keys()` produces string keys, so statically non-string keys are rejected instead of lowering to CEL membership without JS string coercion |
+| `Object.keys(X).{length,some,every,includes}` where `X` is statically an array/tuple/string receiver | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5; JavaScript enumerates string property names such as `"0"`, but the CEL lift operates on list values, string contents, or map keys directly |
 | `Object.keys(M).filter(K => <COND>)` / `.map(K => <EXPR>)` | **reject** with `CEL003 NON_WHITELISTED_CALL`; CEL map-key iteration order is not stable, so list-valued outputs cannot preserve JavaScript's ordered `Object.keys()` array | P1 + P5 |
 | `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
 | `Array.isArray(X)` | `type(<X>) == list` | P3 |
@@ -128,12 +130,11 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 
 | TS | CEL | Notes |
 |---|---|---|
-| `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed. Static unary `Math.min(-0)` emits `math.least(-0.0)`; multi-argument calls with static `-0` reject because CEL cannot preserve JavaScript's signed-zero tie-breaking. |
-| `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed. Static unary `Math.max(-0)` emits `math.greatest(-0.0)`; multi-argument calls with static `-0` reject because CEL cannot preserve JavaScript's signed-zero tie-breaking. |
-| `Math.abs(X)`, `.floor`, `.ceil`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
-| `Math.round(X)` | `cel.bind(__t, double(<X>), __t == 0.0 ? __t : (__t < 0.0 && __t >= -0.5 ? -0.0 : math.floor(__t + 0.5)))` | special lowering; does not use CEL `math.round` because CEL and JavaScript disagree on negative-half ties. The zero branch preserves JavaScript signed-zero results. |
+| `Math.min(X, Y, …)` | `math.least(<X>, <Y>, …)` | rename to math ext; requires one or more arguments, all statically number-typed |
+| `Math.max(X, Y, …)` | `math.greatest(<X>, <Y>, …)` | requires one or more arguments, all statically number-typed |
+| `Math.abs(X)`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` | `math.abs(<X>)`, etc. | each requires exactly one statically number-typed argument |
 | `String(X)` where `X` is statically string, number, or boolean | `string(<X>)` | JS-style cast over primitives whose CEL `string()` result is equivalent |
-| `Number(X)` where `X` is statically number | `double(<X>)`; static `Number(-0)` lowers to `-0.0` | JS `Number` is a 64-bit float; `double` is the closest CEL type, but static negative zero must be emitted as a double literal so CEL parsing does not normalize it through integer zero first |
+| `Number(X)` where `X` is statically number | `double(<X>)` | JS `Number` is a 64-bit float; `double` is the closest CEL type |
 | `Boolean(X)` where `X` is statically boolean | `bool(<X>)` | rejects JS truthiness coercion |
 | `int(X)`, `double(X)`, `uint(X)` (whitelisted) | identical | explicit CEL casts |
 

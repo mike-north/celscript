@@ -2874,9 +2874,33 @@ describe("compile — Object.keys patterns", () => {
     );
   });
   it("lifts typed Object.keys(m).includes(k) to k in m", () => {
+    expect(celOfTyped("{ labels: Record<string, string> }", "Object.keys(ctx.labels).length")).toBe(
+      "size(labels)"
+    );
+    expect(
+      celOfTyped(
+        "{ labels: Record<string, string> }",
+        'Object.keys(ctx.labels).some((k) => k === "env")',
+      )
+    ).toBe('labels.exists(k, k == "env")');
     expect(
       celOfTyped("{ labels: Record<string, string> }", 'Object.keys(ctx.labels).includes("env")')
     ).toBe('"env" in labels');
+  });
+  it("rejects Object.keys() lifts on typed array or string receivers", () => {
+    for (const r of [
+      compileTyped("{ items: string[] }", "Object.keys(ctx.items).length"),
+      compileTyped("{ items: readonly string[] }", 'Object.keys(ctx.items).includes("0")'),
+      compileTyped("{ pair: [string, string] }", 'Object.keys(ctx.pair).some((k) => k === "0")'),
+      compileTyped("{ name: string }", 'Object.keys(ctx.name).every((k) => k !== "x")'),
+    ]) {
+      const d = r.diagnostics.find(
+        (x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(d?.message).toContain("Object.keys");
+      expect(d?.message).toContain("map/object");
+      expect(r.zones[0]?.cel).toBeNull();
+    }
   });
   it("rejects Object.keys(m).includes(k) when k is statically non-string", () => {
     for (const r of [
