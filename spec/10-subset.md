@@ -56,7 +56,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | BigInt `1n` | **Inherently rejected** — P4 | CEL `int` is signed 64-bit, no arbitrary-precision; use `int("…")` |
 | String literal (single or double quoted) | Supported | re-emitted with double quotes |
 | Template literal without interpolation | Supported | emitted as a plain string literal |
-| Template literal with interpolation `` `head${x}tail` `` | Supported with limitation | every interpolation operand MUST be type-`string`/`number`/`boolean`/`null` or `any`/`unknown`. List or map operands MUST emit `CEL005 TEMPLATE_INTERPOLATION` (P5 + P1). |
+| Template literal with interpolation `` `head${x}tail` `` | Supported with limitation | every interpolation operand MUST be type-`string`/`number`/`boolean`/`null` or `any`/`unknown`. `undefined`/`void`, list, or map operands MUST emit `CEL005 TEMPLATE_INTERPOLATION` (P5 + P1). |
 | Tagged template `` tag`…` `` | **Inherently rejected** — P4 | user-defined tag function at runtime has no CEL form |
 | Regex literal `/foo/g` | **Inherently rejected** — P4, emits `CEL006` | use `matches(s, "foo")` |
 | Boolean / null literals | Supported | identity passthrough |
