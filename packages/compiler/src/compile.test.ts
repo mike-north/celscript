@@ -2411,6 +2411,22 @@ describe("compile — destructuring bindings (#8)", () => {
       `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${blockBody}\n});`
     );
   }
+  function compileTypedBlock(ctxType: string, blockBody: string) {
+    return compile(
+      `import { expr } from "@mike-north/celscript-core";\ntype Ctx = ${ctxType};\nexport default expr<Ctx>((ctx) => {\n${blockBody}\n});`
+    );
+  }
+  function celOfTypedBlock(ctxType: string, blockBody: string): string {
+    const r = compileTypedBlock(ctxType, blockBody);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`
+      );
+    }
+    return r.zones[0].cel;
+  }
   function celOfBlock(blockBody: string): string {
     const r = compileBlock(blockBody);
     if (r.zones[0]?.cel == null) {
@@ -2481,6 +2497,33 @@ describe("compile — destructuring bindings (#8)", () => {
       ).toBe("cel.bind(foo, obj.a == null ? 5 : obj.a, foo)");
     });
 
+    it("rejects defaulted nullable object destructuring", () => {
+      for (const body of [
+        `  const { a = "fallback" } = ctx.obj;\n  return a;`,
+        `  const { a: renamed = "fallback" } = ctx.obj;\n  return renamed;`,
+      ]) {
+        const r = compileTypedBlock("{ obj: { a: string | null } }", body);
+        expect(
+          r.diagnostics.some(
+            (d) =>
+              d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+              d.message.includes("destructuring default") &&
+              d.message.includes("null"),
+          ),
+        ).toBe(true);
+        expect(r.zones[0]?.cel).toBeNull();
+      }
+    });
+
+    it("allows object destructuring defaults when the source cannot be null", () => {
+      expect(
+        celOfTypedBlock(
+          "{ obj: { a?: number } }",
+          `  const { a = 5 } = ctx.obj;\n  return a + 1;`,
+        )
+      ).toBe("cel.bind(a, obj.a == null ? 5 : obj.a, a + 1)");
+    });
+
     it("chains across multiple destructuring declarations", () => {
       expect(
         celOfBlock(
@@ -2544,6 +2587,28 @@ describe("compile — destructuring bindings (#8)", () => {
       // Spec § 20.5: `const [a = D] = ARR;` → `size(ARR) > 0 && ARR[0] != null ? ARR[0] : D`
       expect(
         celOfBlock(`  const [a = 0] = ctx.arr;\n  return a;`)
+      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, a)");
+    });
+
+    it("rejects defaulted nullable array destructuring", () => {
+      const r = compileTypedBlock(
+        "{ arr: (string | null)[] }",
+        `  const [a = "fallback"] = ctx.arr;\n  return a;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("destructuring default") &&
+            d.message.includes("null"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("allows array destructuring defaults when elements cannot be null", () => {
+      expect(
+        celOfTypedBlock("{ arr: number[] }", `  const [a = 0] = ctx.arr;\n  return a;`)
       ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, a)");
     });
 
