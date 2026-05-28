@@ -348,7 +348,7 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 |---|---|---|
 | `let`, `var` | `DISALLOWED_SYNTAX` | `const` |
 | `==`, `!=` | `LOOSE_EQUALITY` (`CEL002`) | `===`, `!==` |
-| `x!` (non-null assertion) | `DISALLOWED_SYNTAX` | `a?.b ?? fallback` or `a == null ? fallback : a.b` |
+| `x!` (non-null assertion) | `DISALLOWED_SYNTAX` | `a?.b ?? fallback` or an explicit receiver ternary using supported strict comparisons |
 | `'k' in [array literal]` | `IN_OVER_ARRAY` (`CEL009`) | `arr.includes(k)` |
 | Negative or fractional numeric indexes on typed arrays, tuples, or strings, e.g. `arr[-1]`, `arr[1.5]` | `DISALLOWED_SYNTAX` | Use a non-negative integer index, or normalize before entering the CEL zone |
 | Array macro calls with a second `thisArg` argument, e.g. `arr.some(x => pred(x), thisArg)` | `DISALLOWED_SYNTAX` | Close over an explicit value expression from `ctx`; CEL macros do not bind callback `this` |

@@ -90,7 +90,7 @@ A construct's "conceptual identity" is the semantic property a JS developer assu
 | `/foo/g` (regex literal) | RegExp object (stateful `lastIndex`, methods) | `matches(s, "foo")` builtin |
 | `obj instanceof X` | prototype chain | comparison against the value |
 | `typeof x` | JS runtime type tags | comparison against the value |
-| `x!` (non-null assertion) | runtime claim "this isn't null" with no enforcement primitive in CEL (no `throw`) | optional chaining `a?.b` or explicit `a == null ? fallback : a.b` |
+| `x!` (non-null assertion) | runtime claim "this isn't null" with no enforcement primitive in CEL (no `throw`) | optional chaining `a?.b` or an explicit receiver ternary using supported strict comparisons |
 | `'foo' in [array literal]` | index-property check (always false for strings on arrays) | `.includes(x)` |
 | `Object.assign(target, …)` | mutates the first argument — the keyword's defining property, present even in the throwaway `Object.assign({}, …)` form | object spread `{ ...a, ...b }` |
 | Tagged template literals | user-defined tag function executed at runtime | inline the resulting expression |

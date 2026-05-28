@@ -46,7 +46,7 @@ Update the `x!` rejection diagnostic to point at `a?.b` and `a ?? d` as the now-
 
 3. **`??` lowering** — in `emitBinary` for `QuestionQuestionToken`, emit `cel.bind(__tN, <left>, __tN == null ? <right> : __tN)`. Remove the previous "not supported yet" rejection.
 
-4. **Update `x!` diagnostic** — change the message from "use optional chaining when it lands" to "use optional chaining (`a?.b`) or explicit `a == null ? fallback : a.b`."
+4. **Update `x!` diagnostic** — change the message from "use optional chaining when it lands" to "use optional chaining (`a?.b`) or an explicit receiver ternary using supported strict comparisons."
 
 ### Tests
 

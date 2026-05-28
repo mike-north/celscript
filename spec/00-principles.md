@@ -103,7 +103,7 @@ This is the rule that says "we don't redefine what the keyword means." If `let` 
 |---|---|---|
 | `let`, `var` | reassignability, hoisting | `const` |
 | `==`, `!=` | type coercion | `===`, `!==` |
-| `x!` (non-null assertion) | runtime "this isn't null" claim — no `throw` in CEL to enforce | Optional chaining `a?.b` with `?? fallback`, or explicit `a == null ? fallback : a.b` |
+| `x!` (non-null assertion) | runtime "this isn't null" claim — no `throw` in CEL to enforce | Optional chaining `a?.b` with `?? fallback`, or an explicit receiver ternary using supported strict comparisons |
 | `/foo/g` (regex literal) | stateful RegExp object (`lastIndex`, `.test`, etc.) | `matches(s, "foo")` |
 | `instanceof X` | prototype chain | Direct value comparison (`x.kind === "X"`) |
 | `typeof x` (bare) | JS runtime type tags | `type(x) == TYPE_CEL` via the `typeof x === "T"` lift (see [`20-lowering.md`](./20-lowering.md)) |

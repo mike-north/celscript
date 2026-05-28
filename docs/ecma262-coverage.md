@@ -537,7 +537,7 @@ TypeScript adds syntactic forms over JS. celscript treats most as *erasable* —
 | Type annotations `x: T`, parameter types, return types | ✅ (erased) | T1 baseline — TS-only, stripped |
 | `x as T`, legacy `<T>x` | ✅ (erased) | T1 baseline |
 | `x satisfies T` | ✅ (erased) | T1 baseline |
-| `x!` (non-null assertion) | ❌ | runtime claim "this isn't null" with no `throw` to enforce — silently stripping would lie (P4). Use optional chaining `a?.b` + `?? fallback` (T3/M) or explicit `a == null ? d : a.b` |
+| `x!` (non-null assertion) | ❌ | runtime claim "this isn't null" with no `throw` to enforce — silently stripping would lie (P4). Use optional chaining `a?.b` + `?? fallback` (T3/M) or an explicit receiver ternary using supported strict comparisons |
 | `enum` declarations | ❌ | runtime objects with reverse-lookup tables; use unioned string literals + a typed context field instead |
 | `namespace` / `module` declarations | ❌ | runtime IIFE-emitted objects |
 | Generics `<T>` on functions / interfaces / types | ✅ (erased) | T1 baseline — used for `expr<Ctx>` |

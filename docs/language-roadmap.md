@@ -173,7 +173,7 @@ Every rejection below is grounded in principle 4: a defining semantic property o
 | `let` | Reassignability | `const` |
 | `var` | Reassignability + hoisting | `const` |
 | `==`, `!=` | Type coercion | `===`, `!==` |
-| `x!` (non-null assertion) | Author's runtime claim "this isn't null" — CEL has no `throw` to enforce it, and stripping silently turns the claim into a lie | Optional chaining `a?.b` with `?? fallback`, or explicit handling: `a == null ? fallback : a.b` |
+| `x!` (non-null assertion) | Author's runtime claim "this isn't null" — CEL has no `throw` to enforce it, and stripping silently turns the claim into a lie | Optional chaining `a?.b` with `?? fallback`, or an explicit receiver ternary using supported strict comparisons |
 | `/foo/g` (regex literal) | RegExp object (stateful `lastIndex`, `.test()`, etc.) | `matches(s, "foo")` |
 | `obj instanceof X` | Prototype chain lookup | Compare against the value directly |
 | `typeof x` | JS runtime type tags | Compare against the value directly |

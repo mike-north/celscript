@@ -180,7 +180,7 @@ Direct strict comparisons between an optional-chain result and `null` are reject
 | `<T>x` | `x` | legacy assertion syntax |
 | `x satisfies T` | `x` | TS structural check |
 
-Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or explicit handling: `a == null ? fallback : a.b`.
+Note: `x!` (non-null assertion) is **rejected** — its runtime claim ("this isn't null") can't be enforced without `throw`. Use [optional chaining `a?.b`](#optional-chaining--nullish-coalescing) with nullish coalescing (`?? fallback`) for null-safe access, or an explicit receiver ternary using supported strict comparisons before reading the property.
 
 ## IIFE → `cel.bind` lift
 

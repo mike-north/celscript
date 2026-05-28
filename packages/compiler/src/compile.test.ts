@@ -1764,7 +1764,9 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
           (d) =>
             d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
             d.message.includes("optional chaining") &&
-            d.message.includes("null"),
+            d.message.includes("null") &&
+            d.message.includes("a?.b ?? fallback") &&
+            !d.message.includes("a == null"),
         ),
       ).toBe(true);
       expect(r.zones[0]?.cel).toBeNull();
@@ -1845,6 +1847,7 @@ describe("compile — x! still rejects, with updated message (Tier 3 batch M)", 
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d).toBeDefined();
     expect(d?.message).toContain("a?.b");
+    expect(d?.message).not.toContain("a == null");
   });
 });
 

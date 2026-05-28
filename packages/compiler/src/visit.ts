@@ -513,7 +513,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) with nullish coalescing (`?? fallback`) for a null-safe access, or write the null check explicitly: `a == null ? fallback : a.b`.",
+        "Non-null assertion `x!` carries a runtime claim that CEL has no way to enforce (no `throw`). Stripping the `!` would silently turn the claim into a lie. Use optional chaining (`a?.b`) with nullish coalescing (`?? fallback`) for a null-safe access, or write an explicit receiver ternary with supported strict comparisons before reading the property.",
         node
       )
     );
@@ -633,7 +633,8 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
               "JavaScript optional chaining short-circuits to `undefined`, but celscript's " +
               "portable CEL lowering uses `null` as the short-circuit sentinel, so " +
               "`a?.b === null` or `a?.b !== null` can evaluate differently when `a` is " +
-              "nullish. Use `a == null ? ... : ...`, `a?.b ?? fallback`, or compare the " +
+              "nullish. Use `a?.b ?? fallback`, write an explicit receiver ternary with " +
+              "supported strict comparisons before reading the property, or compare the " +
               "optional-chain result to a non-null value.",
             node.operatorToken,
           ),
