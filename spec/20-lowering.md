@@ -46,7 +46,8 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X && Y` | `<X> && <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
 | `X \|\| Y` | `<X> \|\| <Y>` when both operands are statically boolean or opaque; statically non-boolean operands are rejected | P1 |
 | `!X` | `!<X>` when `X` is statically boolean or opaque; statically non-boolean operands are rejected | P1 |
-| `X + Y`, `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> + <Y>`, etc. — operator passes through | P1 |
+| `X + Y` | `<X> + <Y>` when both operands are statically numeric/opaque, both operands are statically string, or the operands match a documented branded CEL arithmetic pair; otherwise rejected | P1 |
+| `X - Y`, `X * Y`, `X / Y`, `X % Y` | `<X> - <Y>`, etc. when both operands are statically numeric/opaque; `-` also accepts documented branded timestamp/duration arithmetic pairs. Statically non-numeric operands are rejected because JS numeric coercion has no CEL equivalent. | P1 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical | P1 |
 | `X ? Y : Z` when `X` is statically boolean or opaque and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known incompatible value families before lowering |
 | `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |

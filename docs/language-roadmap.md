@@ -55,7 +55,7 @@ No type-checker needed. Each entry has a 1:1 (or 1:n) AST-level mapping and corr
 |---|---|---|
 | `===` `!==` | `==` `!=` | Strict-equality compiles cleanly |
 | `&&` `\|\|` `!` | same | Short-circuit semantics match |
-| `+ - * / %` | same | |
+| `+ - * / %` | same | Numeric operators require statically numeric/opaque operands, except documented string `+` and branded CEL arithmetic pairs |
 | `< <= > >=` | same | |
 | `?:` ternary | same | |
 | `in` over object | `in` | JS and CEL agree on key-presence semantics |

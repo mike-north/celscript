@@ -725,6 +725,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     case ts.SyntaxKind.AsteriskToken:
     case ts.SyntaxKind.SlashToken:
     case ts.SyntaxKind.PercentToken:
+      if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
       return wrap(
         compose(
           emit(node.left, ctx),
@@ -3550,7 +3551,22 @@ function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolea
     rightType,
     new Set(),
   );
-  if (!leftCanBeString && !rightCanBeString) return true;
+  if (!leftCanBeString && !rightCanBeString) {
+    if (
+      typeHasNumericOperatorSemanticsType(ctx.checker, leftType, new Set()) &&
+      typeHasNumericOperatorSemanticsType(ctx.checker, rightType, new Set())
+    ) {
+      return true;
+    }
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Binary `+` requires both operands to be statically numeric or both operands to be statically string in celscript. JavaScript numeric coercion is not preserved by CEL arithmetic operators.",
+        node.operatorToken,
+      ),
+    );
+    return false;
+  }
 
   if (
     typeHasKnownStringSemanticsType(ctx.checker, leftType, new Set()) &&
@@ -3563,6 +3579,47 @@ function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolea
     diag(
       DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
       "Binary `+` involving a string must have statically string operands on both sides. JavaScript coerces non-string values to strings, but CEL `+` does not.",
+      node.operatorToken,
+    ),
+  );
+  return false;
+}
+
+function validateBinaryNumericOperator(node: ts.BinaryExpression, ctx: EmitContext): boolean {
+  // JS applies ToNumber for `-`, `*`, `/`, and `%`; CEL does not. Preserve
+  // the opaque/untyped fallback, but once the checker proves a non-numeric
+  // branch exists we reject rather than emit CEL that will fail or diverge.
+  const leftType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.left));
+  const rightType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.right));
+  if (
+    node.operatorToken.kind === ts.SyntaxKind.MinusToken &&
+    isAllowedBrandedMinus(leftType, rightType)
+  ) {
+    return true;
+  }
+  if (
+    typeHasAnyBrandedCelType(ctx.checker, leftType) ||
+    typeHasAnyBrandedCelType(ctx.checker, rightType)
+  ) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Binary numeric operators with CEL branded values are only supported for documented CEL arithmetic: `Timestamp - Timestamp`, `Timestamp - Duration`, and `Duration - Duration`. Other combinations rely on JavaScript coercion that CEL cannot preserve.",
+        node.operatorToken,
+      ),
+    );
+    return false;
+  }
+  if (
+    typeHasNumericOperatorSemanticsType(ctx.checker, leftType, new Set()) &&
+    typeHasNumericOperatorSemanticsType(ctx.checker, rightType, new Set())
+  ) {
+    return true;
+  }
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Binary \`${node.operatorToken.getText()}\` requires statically numeric operands in celscript. JavaScript numeric coercion is not preserved by CEL arithmetic operators.`,
       node.operatorToken,
     ),
   );
@@ -3606,6 +3663,14 @@ function isAllowedBrandedPlus(left: ts.Type, right: ts.Type): boolean {
     (isBrandedType(left, "Timestamp") && isBrandedType(right, "Duration")) ||
     (isBrandedType(left, "Duration") && isBrandedType(right, "Duration")) ||
     (isBrandedType(left, "Bytes") && isBrandedType(right, "Bytes"))
+  );
+}
+
+function isAllowedBrandedMinus(left: ts.Type, right: ts.Type): boolean {
+  return (
+    (isBrandedType(left, "Timestamp") && isBrandedType(right, "Timestamp")) ||
+    (isBrandedType(left, "Timestamp") && isBrandedType(right, "Duration")) ||
+    (isBrandedType(left, "Duration") && isBrandedType(right, "Duration"))
   );
 }
 
