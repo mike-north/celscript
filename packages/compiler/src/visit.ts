@@ -349,7 +349,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "The bound context parameter cannot be emitted as a CEL value. Reference a field such as `ctx.user`, or destructure fields before using them.",
+          `The bound context parameter cannot be emitted as a CEL value. Reference a field such as \`${contextFieldExample(ctx, "user")}\`, or destructure fields before using them.`,
           node,
         ),
       );
@@ -373,7 +373,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as `ctx.user`, then optional-chain from that field if needed.",
+          `Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as \`${contextFieldExample(ctx, "user")}\`, then optional-chain from that field if needed.`,
           node.questionDotToken,
         ),
       );
@@ -413,7 +413,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as `ctx.items`, then optional-chain from that field if needed.",
+          `Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as \`${contextFieldExample(ctx, "items")}\`, then optional-chain from that field if needed.`,
           node.questionDotToken,
         ),
       );
@@ -430,7 +430,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "Bracket access on the bound context parameter must use a statically known CEL identifier field, such as `ctx[\"user\"]`. Dynamic root context access has no CEL root object to emit.",
+          `Bracket access on the bound context parameter must use a statically known CEL identifier field, such as \`${contextParamNameForMessage(ctx)}["user"]\`. Dynamic root context access has no CEL root object to emit.`,
           node.argumentExpression,
         ),
       );
@@ -2059,7 +2059,7 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "The bound context parameter cannot be interpolated because it has no CEL value. Interpolate a specific field such as `ctx.user.id` instead.",
+          `The bound context parameter cannot be interpolated because it has no CEL value. Interpolate a specific field such as \`${contextFieldExample(ctx, "user.id")}\` instead.`,
           span.expression,
         ),
       );
@@ -3929,6 +3929,25 @@ function isContextParamReference(expr: ts.Expression, ctx: EmitContext): boolean
   );
 }
 
+function contextParamNameForMessage(ctx: EmitContext): string {
+  return ctx.contextParamName ?? "ctx";
+}
+
+function contextFieldExample(ctx: EmitContext, field: string): string {
+  return `${contextParamNameForMessage(ctx)}.${field}`;
+}
+
+function rootContextOptionalChainDiagnostic(
+  node: ts.Node,
+  ctx: EmitContext,
+): Diagnostic {
+  return diag(
+    DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+    `Optional chaining cannot start at the bound context parameter because celscript strips that root from CEL. Reference a field directly, such as \`${contextFieldExample(ctx, "user")}\`, then optional-chain from that field if needed.`,
+    node,
+  );
+}
+
 function boolLiteralValue(expr: ts.Expression | undefined): boolean | undefined {
   if (!expr) return undefined;
   if (expr.kind === ts.SyntaxKind.TrueKeyword) return true;
@@ -4030,6 +4049,10 @@ function emitOptionalChain(
     }
     cursor = cursor.expression;
   }
+  if (isContextParamReference(cursor as ts.Expression, ctx)) {
+    ctx.diagnostics.push(rootContextOptionalChainDiagnostic(top, ctx));
+    return EMPTY_FRAGMENT;
+  }
   const receiver = emit(cursor as ts.Expression, ctx);
   return buildChain(receiver, steps, ctx);
 }
@@ -4086,6 +4109,10 @@ function emitOptionalChainWithFallback(
       });
     }
     cursor = cursor.expression;
+  }
+  if (isContextParamReference(cursor as ts.Expression, ctx)) {
+    ctx.diagnostics.push(rootContextOptionalChainDiagnostic(top, ctx));
+    return EMPTY_FRAGMENT;
   }
   const receiver = emit(cursor as ts.Expression, ctx);
   return wrap(
