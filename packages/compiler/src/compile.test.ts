@@ -302,6 +302,27 @@ describe("compile — operators", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
+  it("rejects statically zero divisors that JavaScript maps to NaN or infinity", () => {
+    for (const r of [
+      compileExpr("ctx.a / 0"),
+      compileExpr("ctx.a / -0"),
+      compileExpr("ctx.a / (0 as number)"),
+      compileExpr("ctx.a % 0"),
+    ]) {
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("zero divisor"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("keeps arithmetic with non-zero or dynamic divisors", () => {
+    expect(celOf("ctx.a / 2")).toBe("a / 2");
+    expect(celOf("ctx.a % ctx.b")).toBe("a % b");
+  });
   it("preserves comparisons", () => {
     expect(celOf("ctx.age >= 18")).toBe("age >= 18");
   });

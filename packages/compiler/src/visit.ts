@@ -721,6 +721,19 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     case ts.SyntaxKind.SlashToken:
     case ts.SyntaxKind.PercentToken:
       if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
+      if (
+        (op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken) &&
+        isStaticZeroDivisor(node.right)
+      ) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `Arithmetic \`${node.operatorToken.getText()}\` with a statically zero divisor isn't supported. JavaScript produces NaN or infinity, while CEL arithmetic errors; guard the divisor or handle the zero case explicitly.`,
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       return wrap(
         compose(
           emit(node.left, ctx),
@@ -2027,6 +2040,14 @@ function hasStaticallyReversedStringBounds(args: ts.NodeArray<ts.Expression>): b
   const start = staticNumericLiteralValue(args[0]);
   const end = staticNumericLiteralValue(args[1]);
   return start !== null && end !== null && start > end;
+}
+
+function isStaticZeroDivisor(node: ts.Expression): boolean {
+  const value = staticNumericLiteralValue(node);
+  // `-0`, `+0`, `0.0`, and parenthesized/type-only wrapped zeros all compare
+  // equal to zero here. Dynamic divisors are intentionally left to CEL runtime
+  // evaluation because the author can guard them with normal expressions.
+  return value !== null && value === 0;
 }
 
 // String-index guards must see through TS-only wrappers because emit() strips
