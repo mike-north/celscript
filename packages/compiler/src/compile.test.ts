@@ -1455,9 +1455,13 @@ describe("compile — Math namespace", () => {
     expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(double(x))");
     expect(celOfTyped("{ x: number }", "Math.floor(1)")).toBe("math.floor(double(1))");
     expect(celOfTyped("{ x: number }", "Math.floor(-0)")).toBe("math.floor(-0.0)");
+    expect(celOfTyped("{ x: number }", "Math.floor(-(0 as number))")).toBe(
+      "math.floor(-0.0)"
+    );
     expect(celOfTyped("{ x: number }", "Math.ceil((-0 as number))")).toBe(
       "math.ceil(-0.0)"
     );
+    expect(celOfTyped("{ x: number }", "Math.ceil(+(-0))")).toBe("math.ceil(-0.0)");
     expect(celOfTyped("{ x: number }", "Math.trunc(-0)")).toBe("math.trunc(-0.0)");
   });
   it("lowers Math.round with JavaScript tie and signed-zero semantics", () => {
