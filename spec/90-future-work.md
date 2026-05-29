@@ -267,12 +267,12 @@ These are smaller and don't warrant their own section.
 
 ## 90.7 String UTF-16 / Unicode semantics
 
-JavaScript treats strings as sequences of UTF-16 code units and applies Unicode algorithms (case mapping, whitespace trimming) per the ECMA-262 spec; CEL treats strings as Unicode code points and exposes only ASCII/code-point primitives. Several operations are therefore rejected today rather than lowered to subtly-divergent CEL (P1). Each rejection has a tracked unlock path:
+JavaScript treats strings as sequences of UTF-16 code units and applies Unicode algorithms (case mapping, whitespace trimming) per the ECMA-262 spec; CEL treats strings as Unicode code points and exposes only ASCII/code-point primitives. Some string operations are therefore rejected outright today, and some are accepted only in constrained forms that stay safe — in both cases rather than lowering to subtly-divergent CEL (P1). Each has a tracked unlock path:
 
-| Concern | Rejected operations | Unlock tracking |
+| Concern | Today's status | Unlock tracking |
 |---|---|---|
-| **UTF-16 indexing & position** — JS counts/indexes by UTF-16 code unit; CEL by code point | `s.length`, `s[i]`, `.substring`, `.slice`, `.charAt`, `.indexOf` / `.lastIndexOf`, `.split("")`; string relational ordering `<` / `<=` / `>` / `>=`; `for-of` / `for-in` over a string | [#89](https://github.com/mike-north/celscript/issues/89) (native UTF-16 indexing/comparison/iteration primitives, or an ASCII/BMP-restricted refined type) |
-| **Unicode transformation algorithms** — JS whitespace set / case mapping differ from CEL/Go | `s.trim()`, `s.toLowerCase()`, `s.toUpperCase()` | [#98](https://github.com/mike-north/celscript/issues/98) (native trim/case primitives with JS-matching semantics, or an ASCII-restricted refined type) |
+| **UTF-16 indexing & position** — JS counts/indexes by UTF-16 code unit; CEL by code point | Fully rejected: `s.length`, `s[i]`, string relational ordering `<` / `<=` / `>` / `>=`, and `for-of` / `for-in` over a string. Accepted only in their UTF-16-safe forms (and the unsafe forms rejected): `.substring`, `.slice`, `.charAt`, `.indexOf` / `.lastIndexOf` reject statically negative, out-of-range, or astral-boundary-crossing bounds; `.split` rejects empty-separator and non-`0` limit forms. The accepted constrained forms already lower (e.g. `s.substring(2)`); the spec for each lives in [`10-subset.md`](./10-subset.md) / [`20-lowering.md`](./20-lowering.md). | [#89](https://github.com/mike-north/celscript/issues/89) — native UTF-16 indexing/comparison/iteration primitives (or an ASCII/BMP-restricted refined type) would broaden these to cover the currently-rejected UTF-16-dependent cases. |
+| **Unicode transformation algorithms** — JS whitespace set / case mapping differ from CEL/Go | Fully rejected: `s.trim()`, `s.toLowerCase()`, `s.toUpperCase()`. | [#98](https://github.com/mike-north/celscript/issues/98) — native trim/case primitives with JS-matching semantics (or an ASCII-restricted refined type). |
 
 The ASCII/BMP-restricted refined-type idea recurs across both rows and could unlock them all in one shared design.
 
