@@ -99,7 +99,8 @@ Non-computed object-literal keys named `__proto__` MUST emit `DISALLOWED_SYNTAX`
 | `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)`; `<P>` must be statically boolean or opaque |
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
 | `ARR.includes(V)` where `ARR` is statically `string` and `V` is statically string-typed or opaque | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
-| `ARR.includes(V)` where `ARR` is statically array OR untyped | `<V> in <ARR>` |
+| `ARR.includes(V)` where `ARR` is statically array AND `V` has no object/array/tuple/map identity branch (or `ARR` is untyped) | `<V> in <ARR>` |
+| `ARR.includes(V)` where `ARR` is statically array AND `V` is statically an object, array, tuple, or map (or a union with any such branch) | **reject** with `CEL001 DISALLOWED_SYNTAX` — JavaScript `Array.prototype.includes` uses SameValueZero (reference identity for non-primitives) while CEL `<V> in <ARR>` is structural; the two diverge for any distinct reference. Compare a primitive projection (e.g. `arr.some(x => x.id === value.id)`) instead. Branded `Timestamp` / `Duration` / `Bytes` values are unaffected because their runtime representation is a string. |
 | `ARR.concat(LIST, VALUE, …)` where `ARR` and `LIST` are statically arrays/tuples and `VALUE` is statically non-spreadable scalar | `<ARR> + <LIST> + [<VALUE>] + …` |
 | `S.concat(X, Y, …)` where `S`, `X`, and `Y` are statically strings | `<S> + <X> + <Y> + …` |
 | `ARR1 + ARR2` (lists OR maps) | `<ARR1> + <ARR2>` (CEL `+` is overloaded) |

@@ -1415,6 +1415,38 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Array `.includes(value)` lowers to `value in arr`, which CEL evaluates
+      // by structural equality on each list element. JavaScript's
+      // `Array.prototype.includes` uses SameValueZero, which on object,
+      // array, tuple, or map values is reference identity. The two diverge
+      // for any distinct reference — `[[1,2]].includes([1,2])` is `false` in
+      // JS but `true` in CEL after lowering. Reject when the value has a
+      // statically possible object/array/tuple/map branch so the divergence
+      // surfaces at compile time; authors should compare primitive
+      // projections (e.g. an `id` field) or use
+      // `.some(x => x.id === value.id)`.
+      //
+      // Only fire when the receiver has *known* list semantics (typed
+      // arrays/tuples/lists, not opaque `any` / `unknown`). For opaque
+      // receivers we cannot prove the receiver is array-shaped at all, so
+      // the existing untyped fallback continues to lower unchanged — same
+      // contract as the rest of the .includes() pipeline.
+      if (
+        !objectKeysTarget &&
+        typeHasKnownListSemantics(ctx.checker, target)
+      ) {
+        const valueType = ctx.checker.getTypeAtLocation(val);
+        if (typeHasObjectIdentityBranch(ctx.checker, valueType, new Set())) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`.includes(value)` on an array where `value` is an object, array, tuple, or map compares reference identity in JavaScript but structural value in CEL. The TypeScript source and the compiled CEL would evaluate to different values whenever a structurally equal element exists at a distinct reference. Use `.some(x => x.id === value.id)` over a primitive projection, or compare specific primitive fields instead.",
+              val,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+      }
       return wrap(
         compose(emit(val, ctx), " in ", emit(target, ctx)),
         locOf(node),
