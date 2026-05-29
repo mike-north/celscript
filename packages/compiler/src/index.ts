@@ -1,5 +1,6 @@
 export {
   DIAGNOSTIC_CODES,
+  DIVERGENCE_DOCS,
   createDiagnostic,
 } from "./diagnostics.js";
 export type {

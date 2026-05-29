@@ -4,6 +4,7 @@ import {
   type DiagnosticCode,
   createDiagnostic,
   DIAGNOSTIC_CODES,
+  DIVERGENCE_DOCS,
 } from "./diagnostics.js";
 import type { CelZone } from "./extract.js";
 import { ARRAY_MACRO_MAP, isWhitelistedBuiltin } from "./builtins.js";
@@ -589,7 +590,8 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         "`typeof` is a JS-runtime operator with no CEL equivalent. Compare against the value you expect (`x === \"…\"`) instead.",
-        node
+        node,
+        DIVERGENCE_DOCS.runtimeOperators,
       )
     );
     return EMPTY_FRAGMENT;
@@ -599,7 +601,8 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         "`delete` mutates an object; CEL expressions are side-effect free.",
-        node
+        node,
+        DIVERGENCE_DOCS.runtimeOperators,
       )
     );
     return EMPTY_FRAGMENT;
@@ -609,7 +612,8 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         "`void` evaluates its operand and discards the result. CEL has no equivalent — return the value you actually want.",
-        node
+        node,
+        DIVERGENCE_DOCS.runtimeOperators,
       )
     );
     return EMPTY_FRAGMENT;
@@ -619,7 +623,8 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
         "Constructor calls (`new X(...)`) aren't supported. CEL has no object construction.",
-        node
+        node,
+        DIVERGENCE_DOCS.runtimeOperators,
       )
     );
     return EMPTY_FRAGMENT;
@@ -687,7 +692,8 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         diag(
           DIAGNOSTIC_CODES.LOOSE_EQUALITY,
           "`==` / `!=` are not supported. JS loose equality coerces operand types (e.g. `\"5\" == 5` → true), and CEL has no equivalent — the TypeScript source and the compiled CEL would evaluate to different values. Use `===` / `!==`, which compile to CEL `==` / `!=` with matching semantics.",
-          node.operatorToken
+          node.operatorToken,
+          DIVERGENCE_DOCS.looseEquality,
         )
       );
       return EMPTY_FRAGMENT;
@@ -736,7 +742,8 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
             )}\` are disjoint. JS would return \`${
               op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "false" : "true"
             }\` and CEL would error at runtime — surface the bug here.`,
-            node.operatorToken
+            node.operatorToken,
+            DIVERGENCE_DOCS.disjointEquality,
           )
         );
         return EMPTY_FRAGMENT;
@@ -765,6 +772,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
             `\`${opText}\` between object, array, tuple, or map operands compares reference identity in JavaScript but structural value in CEL. The TypeScript source and the compiled CEL would evaluate to different values whenever the references differ. Compare specific primitive fields instead (e.g. \`a.id ${opText} b.id\`), or restructure the predicate to avoid whole-value comparisons.`,
             node.operatorToken,
+            DIVERGENCE_DOCS.referenceEquality,
           ),
         );
         return EMPTY_FRAGMENT;
@@ -924,7 +932,8 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
           "`instanceof` has no CEL equivalent. CEL values don't have prototype chains; compare against the value or use the `type()` builtin if your runtime supports it.",
-          node.operatorToken
+          node.operatorToken,
+          DIVERGENCE_DOCS.runtimeOperators,
         )
       );
       return EMPTY_FRAGMENT;
@@ -981,7 +990,8 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
           diag(
             DIAGNOSTIC_CODES.IN_OVER_ARRAY,
             "JS `in` over an array checks index properties (`\"foo\" in [\"foo\"]` is false), but CEL's `in` checks value membership — the TypeScript source and the compiled CEL would evaluate differently. Use `.includes()` for array membership, or keep `in` for object/map key checks.",
-            node.operatorToken
+            node.operatorToken,
+            DIVERGENCE_DOCS.inOverArray,
           )
         );
         return EMPTY_FRAGMENT;
@@ -992,6 +1002,7 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
             DIAGNOSTIC_CODES.IN_OVER_ARRAY,
             "JS `in` over an array checks index properties (`\"0\" in arr`), but CEL's `in` checks value membership. Use `.includes()` for array membership.",
             node.operatorToken,
+            DIVERGENCE_DOCS.inOverArray,
           ),
         );
         return EMPTY_FRAGMENT;
@@ -1442,6 +1453,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
               DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
               "`.includes(value)` on an array where `value` is an object, array, tuple, or map compares reference identity in JavaScript but structural value in CEL. The TypeScript source and the compiled CEL would evaluate to different values whenever a structurally equal element exists at a distinct reference. Use `.some(x => x.id === value.id)` over a primitive projection, or compare specific primitive fields instead.",
               val,
+              DIVERGENCE_DOCS.referenceEquality,
             ),
           );
           return EMPTY_FRAGMENT;
@@ -4759,8 +4771,19 @@ function extractIfReturnBool(stmt: ts.Statement): boolean | undefined {
   return boolLiteralValue(stmt.expression);
 }
 
-function diag(code: DiagnosticCode, message: string, node: ts.Node): Diagnostic {
-  return createDiagnostic(code, message, { start: node.getStart(), end: node.getEnd() });
+function diag(
+  code: DiagnosticCode,
+  message: string,
+  node: ts.Node,
+  helpUri?: string,
+): Diagnostic {
+  return createDiagnostic(
+    code,
+    message,
+    { start: node.getStart(), end: node.getEnd() },
+    "error",
+    helpUri,
+  );
 }
 
 /**
@@ -5095,6 +5118,7 @@ function validateElementAccessIndex(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
           "Element access on a string-key map receiver requires a statically string-typed or opaque index. JavaScript coerces non-string property keys through `ToPropertyKey`, so `record[0]` looks up `record[\"0\"]`, but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key — a string literal (`record[\"0\"]`), a string-typed field, or `record[String(i)]` when `i` is statically numeric (the `String(...)` cast is only accepted for statically string/number/boolean operands).",
           node.argumentExpression,
+          DIVERGENCE_DOCS.mapKeyCoercion,
         ),
       );
       return false;

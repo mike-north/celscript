@@ -8,7 +8,7 @@
  * @see https://github.com/google/cel-spec/blob/master/doc/langdef.md
  */
 import { describe, expect, it } from "vitest";
-import { compile, DIAGNOSTIC_CODES } from "./index.js";
+import { compile, DIAGNOSTIC_CODES, DIVERGENCE_DOCS } from "./index.js";
 
 function compileExpr(expr: string) {
   const source = `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${expr});`;
@@ -6309,5 +6309,93 @@ describe("compile — branded types (#6)", () => {
       // No `timestamp("...")` CEL cast should leak.
       expect(r.zones[0]?.cel ?? "").not.toContain('timestamp("2026-01-01")');
     });
+  });
+});
+
+describe("compile — inherent-divergence diagnostics carry a doc helpUri", () => {
+  // The permanent JavaScript↔CEL divergences each attach a stable doc anchor
+  // (DIVERGENCE_DOCS.*) so editor surfaces can link authors to the rationale
+  // and the recommended pattern. Each case asserts both the diagnostic code
+  // and that its helpUri points at the matching section.
+  function firstDiag(source: string) {
+    const r = compile(source);
+    return r.diagnostics[0];
+  }
+  function exprSrc(ctxType: string, body: string): string {
+    return (
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = ${ctxType};\n` +
+      `export default expr<Ctx>((ctx) => ${body});`
+    );
+  }
+
+  it("loose equality `==` links to the loose-equality section", () => {
+    const d = firstDiag(exprSrc("{ a: number }", "ctx.a == 1"));
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.LOOSE_EQUALITY);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.looseEquality);
+  });
+
+  it("object `===` links to the reference-vs-structural-equality section", () => {
+    const d = firstDiag(
+      exprSrc("{ a: { x: number }; b: { x: number } }", "ctx.a === ctx.b"),
+    );
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.referenceEquality);
+  });
+
+  it("array `.includes(object)` links to the reference-vs-structural-equality section", () => {
+    const d = firstDiag(
+      exprSrc(
+        "{ items: { id: string }[]; needle: { id: string } }",
+        "ctx.items.includes(ctx.needle)",
+      ),
+    );
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.referenceEquality);
+  });
+
+  it("statically disjoint `===` links to the disjoint-equality section", () => {
+    const d = firstDiag(exprSrc("{ n: number }", 'ctx.n === "x"'));
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.STATIC_TYPE_MISMATCH);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.disjointEquality);
+  });
+
+  it("numeric map-key access links to the map-key-coercion section", () => {
+    const d = firstDiag(
+      exprSrc("{ obj: Record<string, number> }", "ctx.obj[0]"),
+    );
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.mapKeyCoercion);
+  });
+
+  it("`in` over an array links to the in-over-arrays section", () => {
+    const d = firstDiag(exprSrc("{ roles: string[] }", '"admin" in ctx.roles'));
+    expect(d?.code).toBe(DIAGNOSTIC_CODES.IN_OVER_ARRAY);
+    expect(d?.helpUri).toBe(DIVERGENCE_DOCS.inOverArray);
+  });
+
+  it("runtime-only operators (`typeof`, `instanceof`, `delete`, `void`, `new`) link to the runtime-operators section", () => {
+    for (const body of [
+      // Standalone `typeof` (not the supported `typeof x === "literal"` lift).
+      "typeof ctx.a",
+      "ctx.a instanceof Object",
+      "delete ctx.a.x",
+      "void ctx.a",
+      "new Date()",
+    ]) {
+      const d = firstDiag(exprSrc("{ a: { x: number } }", body));
+      expect(d?.code, body).toBe(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+      expect(d?.helpUri, body).toBe(DIVERGENCE_DOCS.runtimeOperators);
+    }
+  });
+
+  it("does not attach a helpUri to non-divergence diagnostics", () => {
+    // A plain unsupported-syntax case unrelated to the inherent divergences
+    // (e.g. a `while` loop) should carry no doc link.
+    const src =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `export default expr((ctx) => { while (ctx.a) { return true; } return false; });`;
+    const d = compile(src).diagnostics[0];
+    expect(d?.helpUri).toBeUndefined();
   });
 });

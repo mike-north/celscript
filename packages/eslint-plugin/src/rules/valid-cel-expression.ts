@@ -17,7 +17,10 @@ export const validCelExpression = createRule({
     },
     schema: [],
     messages: {
-      compileError: "{{ message }} ({{ code }})",
+      // `help` is the empty string for most diagnostics; for the inherent
+      // JavaScript↔CEL divergences the compiler attaches a `helpUri` that we
+      // append so authors can click through to the explanation.
+      compileError: "{{ message }} ({{ code }}){{ help }}",
     },
   },
   defaultOptions: [],
@@ -35,7 +38,11 @@ export const validCelExpression = createRule({
               end: context.sourceCode.getLocFromIndex(diag.range.end),
             },
             messageId: "compileError",
-            data: { message: diag.message, code: diag.code },
+            data: {
+              message: diag.message,
+              code: diag.code,
+              help: diag.helpUri ? ` See ${diag.helpUri}` : "",
+            },
           });
         }
       },
