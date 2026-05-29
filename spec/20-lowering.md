@@ -269,6 +269,7 @@ The lift only fires when the block shape matches the constraints in [`10-subset.
 | Same with `<COND>` of form `!<P>`, lift unwraps | `<ITER>.all(X, <P>)` |
 | `for (const K in <MAP>) { … }` (when `<MAP>` is not array-typed) | Same patterns; CEL macros on maps iterate keys natively |
 | `for (const K in <ARR>)` where `<ARR>` is `Array<T>` / `ReadonlyArray<T>` / tuple | **reject** with `DISALLOWED_SYNTAX` (P1 — JS gives index strings, CEL would give values) |
+| `for (const X of <STR>)` / `for (const K in <STR>)` where `<STR>` is statically string-like (including branded `Timestamp` / `Duration` / `Bytes`) | **reject** with `DISALLOWED_SYNTAX` — CEL `.exists` / `.all` macros are defined for lists and maps only; emitting `<STR>.exists(X, …)` would error at evaluation time because CEL has no string-element macro. |
 
 When leading `const` declarations precede the loop, they wrap the lifted expression: `cel.bind(NAME, INIT, <ITER>.exists(X, <COND>))`. Names declared in the block ARE visible inside `<COND>`.
 
