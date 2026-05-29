@@ -53,7 +53,7 @@ Symbols:
 | TS | CEL output | Notes |
 |---|---|---|
 | `obj.field` | `obj.field` | dot access |
-| `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access; statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail |
+| `obj["field"]`, `arr[i]` | `obj["field"]`, `arr[i]` | bracket access; statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail. 🆕 a statically *known* non-string index (numeric, boolean, etc.) on a string-key map receiver — `Record<string, T>` or `{[k: string]: T}` — is also rejected because JS coerces property keys (`record[0]` → `record["0"]`) while CEL `map[int]` against a string-keyed map errors at evaluation time; use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. Opaque (`any` / `unknown`) keys are allowed and keep the untyped lowering, so `record[anyKey]` is not rejected. |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
 | `x.length` (string or array) | `size(x)` | same value for both target kinds |
 
