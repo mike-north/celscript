@@ -7,6 +7,7 @@
  *
  * @see https://github.com/google/cel-spec/blob/master/doc/langdef.md
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, DIAGNOSTIC_CODES, DIVERGENCE_DOCS } from "./index.js";
 
@@ -6397,5 +6398,38 @@ describe("compile — inherent-divergence diagnostics carry a doc helpUri", () =
       `export default expr((ctx) => { while (ctx.a) { return true; } return false; });`;
     const d = compile(src).diagnostics[0];
     expect(d?.helpUri).toBeUndefined();
+  });
+
+  it("every DIVERGENCE_DOCS anchor resolves to a real heading in docs/js-cel-divergences.md", () => {
+    // Guards against a heading rename silently breaking the editor doc links
+    // (which the diagnostic tests above can't catch — they only check that
+    // diagnostics point at the exported constants, not that the targets
+    // exist). Parse the doc's headings into GitHub-style anchor slugs and
+    // assert each exported anchor is present.
+    const docPath = new URL(
+      "../../../docs/js-cel-divergences.md",
+      import.meta.url,
+    );
+    const md = readFileSync(docPath, "utf8");
+    const slugs = new Set(
+      md
+        .split("\n")
+        .map((line) => /^#{1,6}\s+(.*)$/.exec(line)?.[1])
+        .filter((heading): heading is string => heading !== undefined)
+        .map((heading) =>
+          // GitHub anchor slug: lowercase, drop chars that aren't word /
+          // space / hyphen (strips backticks, parens, …), spaces → hyphens.
+          heading
+            .trim()
+            .toLowerCase()
+            .replace(/[^\w\s-]/g, "")
+            .replace(/\s+/g, "-"),
+        ),
+    );
+    for (const url of Object.values(DIVERGENCE_DOCS)) {
+      const anchor = new URL(url).hash.slice(1);
+      expect(anchor, url).not.toBe("");
+      expect(slugs, `missing heading for anchor #${anchor}`).toContain(anchor);
+    }
   });
 });
