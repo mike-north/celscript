@@ -603,26 +603,74 @@ describe("compile — operators", () => {
 });
 
 describe("compile — relational comparison coercion", () => {
-  it("passes typed number and typed string comparisons through", () => {
+  it("passes typed number comparisons through", () => {
     expect(celOfTyped("{ a: number; b: number }", "ctx.a < ctx.b")).toBe(
       "a < b"
     );
-    expect(celOfTyped("{ a: string; b: string }", "ctx.a <= ctx.b")).toBe(
-      "a <= b"
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a >= ctx.b")).toBe(
+      "a >= b"
     );
   });
 
-  it("passes constrained generic number and string comparisons through", () => {
-    for (const source of [
-      `import { expr } from "@mike-north/celscript-core";\n` +
-        `export default expr(<T extends string>(ctx: { a: T; b: T }) => ctx.a < ctx.b);`,
+  it("passes constrained generic number comparisons through", () => {
+    const r = compile(
       `import { expr } from "@mike-north/celscript-core";\n` +
         `export default expr(<T extends number>(ctx: { a: T; b: T }) => ctx.a >= ctx.b);`,
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toMatch(/a >= b/);
+  });
+
+  it("rejects relational comparison between two strings (UTF-16 vs code-point ordering)", () => {
+    // JavaScript compares strings by UTF-16 code-unit order, while CEL's
+    // string comparison (Go `strings.Compare`) is byte-wise UTF-8 — i.e.
+    // Unicode code-point order. The two diverge for supplementary-plane
+    // characters: `"\u{10000}" < ""` is `true` in JS (lead surrogate
+    // 0xD800 < 0xE000) but `false` in CEL (0x10000 > 0xE000). Same root
+    // cause as the `.length` and `.trim()` rejections.
+    for (const body of [
+      "ctx.a < ctx.b",
+      "ctx.a <= ctx.b",
+      "ctx.a > ctx.b",
+      "ctx.a >= ctx.b",
     ]) {
-      const r = compile(source);
-      expect(r.diagnostics).toHaveLength(0);
-      expect(r.zones[0]?.cel).toMatch(/a (?:<|>=) b/);
+      const r = compileTyped("{ a: string; b: string }", body);
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message, body).toContain("UTF-16");
+      expect(diagnostic?.message, body).toContain("code point");
+      expect(r.zones[0]?.cel, body).toBeNull();
     }
+  });
+
+  it("rejects relational comparison between a string and a string literal", () => {
+    const r = compileTyped("{ role: string }", 'ctx.role < "admin"');
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects relational comparison on a constrained generic string parameter", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `export default expr(<T extends string>(ctx: { a: T; b: T }) => ctx.a < ctx.b);`,
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("still allows Timestamp / Duration ordering (CEL has native orderings that match)", () => {
+    const r = compile(
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { a: Timestamp; b: Timestamp };\n` +
+        `export default expr<Ctx>((ctx) => ctx.a < ctx.b);`,
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toBe("a < b");
   });
 
   it("rejects relational comparisons whose TypeScript operands rely on JavaScript coercion", () => {

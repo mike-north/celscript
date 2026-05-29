@@ -1,0 +1,5 @@
+---
+"@mike-north/celscript-compiler": patch
+---
+
+Reject relational comparison (`<`, `<=`, `>`, `>=`) between two statically string-typed operands. JavaScript orders strings by UTF-16 code unit, while CEL's string comparison (Go `strings.Compare`) is byte-wise UTF-8 — i.e. Unicode code-point order. The two diverge for supplementary-plane characters (code points > U+FFFF, e.g. emoji and rare CJK): JS sorts a character's lead surrogate (`0xD800`–`0xDBFF`) below BMP characters in `U+E000`–`U+FFFF`, while CEL sorts the whole code point above them, so `"\u{10000}" < ""` is `true` in JS but `false` in CEL. This is the same root cause as the already-shipped `.length` and `.trim()` rejections, and removes an inconsistency where those were rejected but string ordering was not. Number comparisons and the branded `Timestamp` / `Duration` / `Bytes` orderings (which have native CEL orderings) are unaffected; opaque (`any` / `unknown`) operands keep the untyped lowering. Authors who need ordering should compare normalized/ASCII-restricted data outside the CEL zone.

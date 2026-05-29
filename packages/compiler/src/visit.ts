@@ -5671,6 +5671,26 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
   ) {
     const [leftFamily] = leftFamilies.families;
     if (leftFamily !== "boolean" && rightFamilies.families.has(leftFamily)) {
+      // JavaScript orders strings by UTF-16 code unit, while CEL's string
+      // comparison (Go `strings.Compare`) is byte-wise UTF-8 — i.e. Unicode
+      // code-point order. The two diverge for supplementary-plane characters
+      // (code points > U+FFFF): JS sorts their lead surrogate (0xD800–0xDBFF)
+      // *below* BMP characters in U+E000–U+FFFF, while CEL sorts the whole
+      // code point *above* them. So `"\u{10000}" < ""` is `true` in JS
+      // but `false` in CEL. Reject statically-string relational comparison —
+      // same root cause as the `.length` and `.trim()` rejections. Branded
+      // Timestamp / Duration families have native CEL orderings and are
+      // unaffected; opaque operands keep the untyped fallback above.
+      if (leftFamily === "string") {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `Relational operator \`${node.operatorToken.getText()}\` on strings isn't supported because JavaScript orders strings by UTF-16 code unit while CEL orders by Unicode code point. The two diverge for supplementary-plane characters (e.g. emoji), so the TypeScript source and the compiled CEL would evaluate to different values. Compare normalized/ASCII-restricted data, or restructure to avoid ordering raw strings.`,
+            node.operatorToken,
+          ),
+        );
+        return false;
+      }
       return true;
     }
   }
