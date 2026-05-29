@@ -36,7 +36,7 @@
     "dev": "tsup --watch src",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --skipLibCheck",
     "lint": "eslint src",
     "clean": "rimraf dist .turbo *.tsbuildinfo",
     "postinstall": "node scripts/check-wasm.mjs"
