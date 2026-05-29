@@ -2,7 +2,7 @@
 
 Running catalog of every TypeScript form celscript accepts, with the CEL it lowers to. When a new feature lands, add it here under the right category.
 
-For the longer story (why something is or isn't supported), see [principles.md](./principles.md). For what's coming next, see [language-roadmap.md](./language-roadmap.md).
+For the longer story (why something is or isn't supported), see [principles.md](./principles.md). For what's coming next, see [language-roadmap.md](./language-roadmap.md). For the JavaScript constructs celscript **rejects** because they can't preserve value equivalence — and what to write instead — see [js-cel-divergences.md](./js-cel-divergences.md).
 
 ---
 

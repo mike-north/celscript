@@ -83,6 +83,39 @@ export const DIAGNOSTIC_CODES = {
 
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[keyof typeof DIAGNOSTIC_CODES];
 
+/**
+ * Base URL of the author-facing "JavaScript ↔ CEL divergences" guide. The
+ * inherent (no-future-unlock) divergences each get a stable anchor here so
+ * editor surfaces (ESLint plugin, TS server plugin) and CLI output can link
+ * an author straight from a diagnostic to the explanation and the
+ * recommended pattern.
+ */
+const DIVERGENCE_DOC_BASE =
+  "https://github.com/mike-north/celscript/blob/main/docs/js-cel-divergences.md";
+
+/**
+ * Stable doc anchors for the inherent JavaScript↔CEL divergences. Keep the
+ * anchor slugs in sync with the headings in `docs/js-cel-divergences.md`.
+ */
+export const DIVERGENCE_DOCS = {
+  /** `==` / `!=` loose equality coercion. */
+  looseEquality: `${DIVERGENCE_DOC_BASE}#loose-equality`,
+  /** `===` / `!==` / `.includes()` on objects, arrays, tuples, or maps —
+   *  JavaScript reference identity vs CEL structural equality. */
+  referenceEquality: `${DIVERGENCE_DOC_BASE}#reference-vs-structural-equality`,
+  /** `===` / `!==` between statically disjoint types — JS returns a boolean,
+   *  CEL errors at runtime. */
+  disjointEquality: `${DIVERGENCE_DOC_BASE}#statically-disjoint-equality`,
+  /** `record[0]` / non-string index on a string-key map — JavaScript
+   *  `ToPropertyKey` coercion has no CEL analogue. */
+  mapKeyCoercion: `${DIVERGENCE_DOC_BASE}#map-keys-are-not-coerced`,
+  /** `value in [array]` — JS index-property check vs CEL value membership. */
+  inOverArray: `${DIVERGENCE_DOC_BASE}#in-over-arrays`,
+  /** `typeof` / `instanceof` / `delete` / `void` / `new` — runtime-only
+   *  operators with no CEL equivalent. */
+  runtimeOperators: `${DIVERGENCE_DOC_BASE}#runtime-only-operators`,
+} as const;
+
 export type DiagnosticSeverity = "error" | "warning" | "info";
 
 export interface SourceRange {
@@ -97,13 +130,24 @@ export interface Diagnostic {
   readonly severity: DiagnosticSeverity;
   readonly message: string;
   readonly range: SourceRange;
+  /**
+   * Optional URL to author-facing documentation that explains this
+   * diagnostic in depth — currently set for the inherent JavaScript↔CEL
+   * divergences (see {@link DIVERGENCE_DOCS}). Editor surfaces append it to
+   * the rendered message so authors can click through to the rationale and
+   * the recommended pattern.
+   */
+  readonly helpUri?: string;
 }
 
 export function createDiagnostic(
   code: DiagnosticCode,
   message: string,
   range: SourceRange,
-  severity: DiagnosticSeverity = "error"
+  severity: DiagnosticSeverity = "error",
+  helpUri?: string
 ): Diagnostic {
-  return { code, severity, message, range };
+  return helpUri === undefined
+    ? { code, severity, message, range }
+    : { code, severity, message, range, helpUri };
 }

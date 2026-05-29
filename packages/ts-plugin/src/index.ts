@@ -79,7 +79,12 @@ function celToTsDiagnostic(
     file: sf,
     start: diag.range.start,
     length: diag.range.end - diag.range.start,
-    messageText: `[${diag.code}] ${diag.message}`,
+    // Inherent JavaScript↔CEL divergences carry a `helpUri`; append it so the
+    // editor hover/problem entry links to the explanation and recommended
+    // pattern. Most diagnostics have no `helpUri` and render unchanged.
+    messageText: diag.helpUri
+      ? `[${diag.code}] ${diag.message} See ${diag.helpUri}`
+      : `[${diag.code}] ${diag.message}`,
     source: DIAGNOSTIC_SOURCE,
   };
 }
