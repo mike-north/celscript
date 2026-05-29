@@ -32,6 +32,8 @@ ctx.role == "admin"; // ❌ CEL002 LOOSE_EQUALITY
 ctx.role === "admin"; // ✅ → role == "admin"
 ```
 
+The ESLint plugin's `celscript/no-loose-equality` rule auto-fixes `==` → `===` and `!=` → `!==` inside a zone (`eslint --fix`, or the editor quick-fix).
+
 ---
 
 ## Reference vs structural equality
