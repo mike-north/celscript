@@ -5,7 +5,7 @@
   "description": "Live demo: Monaco editor with celscript diagnostics, compiled CEL output, and React Flow decision-tree visualization",
   "type": "module",
   "scripts": {
-    "dev": "next dev -p 3000",
+    "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
