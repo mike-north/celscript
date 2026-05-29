@@ -30,6 +30,8 @@ The shipped surface diverges from the original sketch in three ways worth callin
 
 **Status: shipped (2026-05-18).** This section is preserved for historical context; the normative spec for `celFn` helpers now lives in [`10-subset.md § celFn helpers`](./10-subset.md#celfn-helpers) and [`20-lowering.md § celFn inlining`](./20-lowering.md#celfn-inlining). The diagnostic codes `CEL011`, `CEL012`, and `CEL013` are catalogued in [`30-authoring-surfaces.md`](./30-authoring-surfaces.md).
 
+**Remaining follow-ups** (the [open questions](#open-questions) below — inlined-body caching/dedupe and cross-package helper resolution) are tracked in [#101](https://github.com/mike-north/celscript/issues/101).
+
 ### Goal
 
 Authors should be able to define small named helpers in a celscript zone (or in a shared module imported by one) and use them in expressions, *as long as the function body stays within the celscript expression subset.* This avoids forcing every shared predicate to be inlined.
@@ -104,6 +106,8 @@ Minor — purely additive. Existing zones continue to work.
 
 **Status: shipped — Phase 1 (2026-05-20) and Phase 2 (2026-05-20).** The full tail-call fold — single-parameter helpers AND multi-parameter helpers with both value-typed and function-typed extra parameters — is now normative. The normative spec lives in [`10-subset.md § Tail-call recursion fold`](./10-subset.md#tail-call-recursion-fold), [`20-lowering.md § Tail-call recursion fold`](./20-lowering.md#tail-call-recursion-fold), and [`30-authoring-surfaces.md`](./30-authoring-surfaces.md). The remainder of this section is preserved for historical context.
 
+**Deferred follow-up:** the reduce/accumulator fold shape (and the indefinitely-deferred mutual-recursion case) is tracked in [#100](https://github.com/mike-north/celscript/issues/100).
+
 ### Goal
 
 A small set of recursive helpers can be transformed into CEL iteration (`.exists` / `.all` / `.filter` / `.map` / explicit `cel.bind` chain) by the compiler. This makes "recursive predicate" code natural to write in TypeScript without forcing authors into the imperative loop shapes of [§ 10.5](./10-subset.md#105-pattern-lifts).
@@ -133,7 +137,7 @@ Only the *tail-call-on-a-shrinking-list* shape is supported in v0.2:
 | Pattern recognized | Lowers to |
 |---|---|
 | `if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P(h)) return EARLY; return F(t, …);` where `EARLY` and `BASE` are opposite bool literals | `xs.exists(h, P(h))` or `xs.all(h, !P(h))` depending on which bool fires early |
-| `if (xs.length === 0) return ACC; const [h, ...t] = xs; return F(t, REDUCE(ACC, h));` | (deferred — needs CEL `reduce` semantics; no portable primitive in v0.2) |
+| `if (xs.length === 0) return ACC; const [h, ...t] = xs; return F(t, REDUCE(ACC, h));` | (deferred — needs CEL `reduce` semantics; no portable primitive in v0.2 — tracked in [#100](https://github.com/mike-north/celscript/issues/100)) |
 
 Anything else (multiple recursion calls, recursion on subtree structure, ackermann-like patterns) is rejected — TypeScript-level mutual recursion or tree recursion has no CEL form.
 
@@ -157,6 +161,8 @@ Minor.
 ---
 
 ## 90.4 Numeric `int` / `double` discipline
+
+**Tracked in [#7](https://github.com/mike-north/celscript/issues/7).** Includes the `%`-modulo-on-doubles sub-case (cel-go has no `double` modulo overload, so it is a hard runtime error rather than just a precision divergence).
 
 ### Goal
 
@@ -258,6 +264,17 @@ These are smaller and don't warrant their own section.
 | **Comma operator** | Falls through to the generic "operator not supported" message today. A targeted message saying "use `const` to sequence values" would be UX polish; no semantic change. |
 | **In-browser sourcemaps via the playground** | Once § 90.1 lands, the demo's CEL output pane should highlight the source range when hovering compiled CEL. |
 | **Native CEL `optionals` extension** | Optional emission mode: when the host enables `optionals`, the compiler could emit `a.?b` / `a.?b.orValue(d)` instead of the `cel.bind`-based lowering. Shorter output; needs a per-emit "enabled extensions" flag. Out of scope for v0.1 because the bindings-based form is the portable default. |
+
+## 90.7 String UTF-16 / Unicode semantics
+
+JavaScript treats strings as sequences of UTF-16 code units and applies Unicode algorithms (case mapping, whitespace trimming) per the ECMA-262 spec; CEL treats strings as Unicode code points and exposes only ASCII/code-point primitives. Several operations are therefore rejected today rather than lowered to subtly-divergent CEL (P1). Each rejection has a tracked unlock path:
+
+| Concern | Rejected operations | Unlock tracking |
+|---|---|---|
+| **UTF-16 indexing & position** — JS counts/indexes by UTF-16 code unit; CEL by code point | `s.length`, `s[i]`, `.substring`, `.slice`, `.charAt`, `.indexOf` / `.lastIndexOf`, `.split("")`; string relational ordering `<` / `<=` / `>` / `>=`; `for-of` / `for-in` over a string | [#89](https://github.com/mike-north/celscript/issues/89) (native UTF-16 indexing/comparison/iteration primitives, or an ASCII/BMP-restricted refined type) |
+| **Unicode transformation algorithms** — JS whitespace set / case mapping differ from CEL/Go | `s.trim()`, `s.toLowerCase()`, `s.toUpperCase()` | [#98](https://github.com/mike-north/celscript/issues/98) (native trim/case primitives with JS-matching semantics, or an ASCII-restricted refined type) |
+
+The ASCII/BMP-restricted refined-type idea recurs across both rows and could unlock them all in one shared design.
 
 ## Cross-references
 
