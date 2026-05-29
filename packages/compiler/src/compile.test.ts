@@ -312,6 +312,40 @@ describe("compile — context access", () => {
       expect(r.zones[0]?.cel, body).toBeNull();
     }
   });
+  it("rejects element access on a statically string-like receiver", () => {
+    // JavaScript indexes a string by UTF-16 code unit and returns a one-char
+    // string (or `""` out of range). CEL has no `<string>[<int>]` overload —
+    // the `_[_]` operator is defined for lists and maps only — so emitting
+    // `s[i]` would error at evaluation time, breaking value equivalence.
+    // Authors should use `.charAt(i)` (CEL strings extension) or pre-slice
+    // outside the CEL zone.
+    for (const body of [
+      "ctx.s[0]",
+      "ctx.s[1]",
+      "ctx.s[ctx.i]",
+      'ctx.s["0" as unknown as number]',
+      'ctx.name[0] === "h"',
+      'ctx.user.name[0]',
+    ]) {
+      const r = compileTyped(
+        "{ s: string; i: number; name: string; user: { name: string } }",
+        body,
+      );
+      const diagnostic = r.diagnostics.find(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      );
+      expect(diagnostic?.message, body).toContain("string");
+      expect(diagnostic?.message, body).toContain("charAt");
+      expect(r.zones[0]?.cel, body).toBeNull();
+    }
+  });
+  it("rejects optional-chain element access on a statically string-like receiver", () => {
+    const r = compileTyped("{ s?: string }", "ctx.s?.[0]");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
   it("rejects boolean indexes on a string-key map receiver", () => {
     const r = compileTyped(
       "{ obj: Record<string, number>; flag: boolean }",
@@ -365,6 +399,27 @@ describe("compile — context access", () => {
         "ctx.items[0]",
       ),
     ).toBe("items[0]");
+  });
+  it("rejects element access on a union that includes a string branch", () => {
+    // `string | string[]` — even though the array branch would lower as
+    // `xs[i]`, the string branch would error in CEL, so the indexed access
+    // is rejected as a whole.
+    const r = compileTyped("{ xs: string | string[] }", "ctx.xs[0]");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("still rejects negative or fractional indexes on string receivers (legacy behavior)", () => {
+    // Pre-existing rejection — keep the regression guard so we don't lose
+    // coverage even though the new whole-receiver rejection would also fire.
+    const r = compileTyped("{ name: string }", "ctx.name[-1]");
+    expect(
+      r.diagnostics.some(
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("still accepts string-literal element access on a string-key map receiver", () => {
     expect(
