@@ -2,6 +2,13 @@
 
 Treat `spec/` as the normative source for celscript behavior. User-facing docs in `docs/` and `README.md` must agree with the spec; if they conflict, the spec wins.
 
+When reviewing code changes that affect celscript behavior, run a dissonance check against `spec/` — look for any gap between what the spec says and what the implementation does:
+
+- Identify the spec section(s) governing the changed behavior and confirm the code conforms to them. Cite the specific section when flagging dissonance.
+- Measure dissonance against the spec, not against current implementation behavior — accept/reject decisions, JS↔CEL value-equivalence rules, and the supported TypeScript subset are all spec-governed.
+- If a change contradicts the spec, treat the dissonance as a defect unless the same PR resolves it by updating the spec with a clear rationale.
+- If a change implements behavior the spec does not define, that silent gap is itself dissonance: the spec should lead and the implementation follow, so flag it and ask whether the spec needs updating first.
+
 When reviewing code changes, check validation placement first:
 
 - Prefer authoring-time or compile-time validation whenever a CEL runtime failure can be predicted from TypeScript source, type information, or emitted CEL.
