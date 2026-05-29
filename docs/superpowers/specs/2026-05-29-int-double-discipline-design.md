@@ -1,0 +1,132 @@
+# Numeric `int` / `double` discipline — design
+
+**Date:** 2026-05-29
+**Status:** Proposed (for review)
+**Tracks:** [#7 Numeric `int` / `double` discipline at the JS↔CEL seam](https://github.com/mike-north/celscript/issues/7)
+
+## Problem
+
+TypeScript has one numeric type — `number`, an IEEE-754 binary64 double. CEL has three — `int` (int64), `uint` (uint64), and `double` (IEEE-754 binary64). There is **no decimal or bigint type in CEL** (verified against cel-go v0.28.1: the scalar numerics are exactly `IntType`, `UintType`, `DoubleType`).
+
+celscript today is permissive: integer literals emit as CEL `int` (`1` → `1`), decimal literals as CEL `double`, and `number` fields pass through with whatever runtime type the host supplies. That leaks two hazards, both verified against the cel-go overload table:
+
+1. **Mixed arithmetic is a runtime error, not a wrong number.** CEL has `add_int64`, `add_double`, `add_uint64` but **no `add_int64_double`**. So `double + int` (e.g. a `double` field plus the literal `1` emitted as CEL `int`) raises *no such overload* at evaluation time. `%` is worse: there is **no double modulo overload at all**.
+2. **Integer division truncates.** `1 / 2` emits as CEL `int` division → `0`, while JS computes `0.5`.
+
+Comparison and equality are *not* hazards: cel-go has heterogeneous overloads (`less_int64_double`, `less_double_int64`, …) and cross-numeric equality (`1 == 1.0` → `true`), and celscript evaluates via `env.Parse` (no static type-check), so mixed-numeric comparison/equality just works at runtime.
+
+## Decision: one-world, double-domain model
+
+**Every `number` is a CEL `double`.** This is both the pragmatic choice and the only coherent one — `double` is the only fractional numeric CEL has.
+
+Consequences, all decided:
+
+1. **Computation is double-domain.** All arithmetic (`+ - * /`) happens in CEL `double`. `/` is always real division, so `1 / 2` → `0.5`. The canonical `int`-division bug does not need solving — it disappears.
+2. **Double arithmetic is bit-identical JS↔CEL.** Both are IEEE-754 binary64, so `a + b`, `a * b`, `a / b` produce identical bits at every magnitude, including past 2^53 and at `Infinity`. There is **no arithmetic divergence** in this model — the float carve-out granted by the project goal is not even exercised.
+3. **`int64` is a boundary concept, never an arithmetic mode.** A value becomes an integer only through an explicit, author-visible coercion (`int(x, hint)` / `uint(x, hint)`), typically as a final step. celscript never performs integer-truncating arithmetic on the author's behalf.
+4. **Host contract:** `number` Context fields are supplied to the CEL evaluator as `double`. This lets emitted CEL stay clean (no defensive casts). A host field that is genuinely a large exact `int64` (a Snowflake/DB ID, a nanosecond timestamp) must **not** be typed `number` — see *Ranges & limitations*.
+
+We explicitly reject the alternatives: **Path B** (reject ambiguous int/double seams, force casts everywhere — heavy author burden, major migration) and a **two-world `Int64` brand** (exact int-domain arithmetic — reintroduces an overflow-divergence class and leaks CEL internals into Context types). Both are recorded as out of scope below.
+
+## Lowering rules
+
+### Literals
+
+| Position | Emission | Example |
+|---|---|---|
+| Numeric literal in an **int-required** slot (list index, bitwise operand, `int()`/`uint()` argument) where the literal is **integer-valued** | CEL `int` | `arr[0]` → `arr[0]` |
+| Every other `number` literal | CEL `double` | `18` → `18.0`, `1.5` → `1.5` |
+
+**Open choice for review (output verbosity).** The safe, uniform rule above emits *all* `number` literals as doubles so an int-literal can never flow into arithmetic and trip the no-mixed-overload rule. Cost: noisier output (`age >= 18.0`) and notable test churn. The cleaner-but-trickier alternative is to let a literal that is **directly consumed by a comparison/equality operator** stay in natural `int` form (`age >= 18`), since it is consumed in place by a heterogeneous-safe operator and never flows into arithmetic. **Recommendation:** ship the uniform rule first (provably safe, simple), add the comparison-literal optimization later if output noise matters. *Decision needed: uniform-double, or comparison-literal-stays-int from the start?*
+
+### Operators
+
+| TS | CEL | Notes |
+|---|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b` | identical, double-domain | operands are `double` (fields by contract, literals by emission). `/` is real division. |
+| `a % b` on `number` operands | **reject** (`CEL001 DISALLOWED_SYNTAX`) | CEL has no double modulo and JS `%` is float remainder. Message: "integer modulo requires `int(...)` operands — note it truncates." |
+| `a % b` where both operands are statically integer (int-valued literals or `int()`-coerced) | `<a> % <b>` (`mod_int64`) | `5 % 2` → `5 % 2` (= 1, matches JS). |
+| `a < b`, `<=`, `>`, `>=`, `===`, `!==` | identical | heterogeneous-safe at runtime; literals follow the literal rule above. |
+
+### Coercion to `int64`: `int(x, hint)` / `uint(x, hint)`
+
+`int` and `uint` (whitelisted celscript builtins) gain an **optional rounding hint** — a string-literal argument `∈ {"trunc", "floor", "ceil", "round"}`:
+
+| Call | Lowers to | Rounding |
+|---|---|---|
+| `int(x, "trunc")`, or `int(x)` where `x` is statically integer-valued | `int(<x>)` | toward zero (CEL native) |
+| `int(x, "floor")` | `int(math.floor(<x>))` | toward −∞ |
+| `int(x, "ceil")` | `int(math.ceil(<x>))` | toward +∞ |
+| `int(x, "round")` | `int(math.round(<x>))` | **half away from zero** (CEL native) |
+
+Rules:
+
+- **The hint is required when `x` is not statically integer-valued.** Bare `int(ctx.x)` on a possibly-fractional `double` is rejected (`CEL001`, "specify a rounding mode: `int(x, \"round\")` …") — this kills silent-truncation surprises. `int(5)` needs no hint.
+- **"Statically integer-valued"** means an expression the compiler can prove yields an integer without rounding: an integer-valued numeric literal, an `int()` / `uint()` result, or a result of the integer-producing `Math` family that already rounds (`Math.floor` / `Math.ceil` / `Math.round` / `Math.trunc`). Everything else (a bare `number` field, a `/` result, an arbitrary arithmetic expression) is treated as possibly-fractional and requires the hint.
+- `int(x, "round")` uses **CEL** rounding (half away from zero), which differs from JS `Math.round` (half toward +∞) on negative ties. This is documented. An author who wants JS tie semantics writes `int(Math.round(x))` — `Math.round` keeps its faithful JS lowering, so the two tools are distinct and clearly labeled.
+- `uint` behaves identically, additionally rejecting statically-negative operands (existing behavior).
+- The hint is celscript-only sugar; it never appears in emitted CEL.
+
+### List indexing
+
+`index_list` is `(list, int) -> A`, so a list index must be `int`.
+
+- **Integer-valued literal index** → emitted as CEL `int` (smart detection). `arr[0]`, `tuple[1]` compile unchanged.
+- **Dynamic / non-integer index** → **require explicit `arr[int(ctx.n, hint)]`**. `arr[ctx.n]` (n is `double`) is rejected (`CEL001`), consistent with "`int64` is always an explicit step." This is a behavior change (`arr[n]` compiles today); dynamic list indices are rare in policy code.
+
+(String indexing and numeric map keys are already rejected — PRs #92, #95 — and are unaffected.)
+
+## Ranges & limitations
+
+Double-domain arithmetic is exact JS↔CEL everywhere; the **only** cliff is the `int(...)` boundary.
+
+| Magnitude | `int64` | `double` | Behavior at the seam |
+|---|---|---|---|
+| `\|x\| ≤ 2^53` | exact | exact | Fully safe. `number` ↔ `int64` lossless. |
+| `2^53 < \|x\| < 2^63` | exact | gaps | **Documented limitation.** A `number` here is already an approximate double (JS rounds such literals on read); exact integers in this band are unsupported. |
+| `\|x\| ≥ 2^63` | overflow | finite | `int(x)` → CEL runtime **throw** (overflow). |
+
+Enforcement:
+
+- **`≥ 2^63`:** runtime throw is the backstop. **New ESLint rule** (working name `no-unsafe-int-coercion`) flags a static literal `≥ 2^63` (or `< -2^63`) handed directly to `int(...)`, surfacing the inevitable throw at lint time. (Out-of-int64-range bare integer literals are already rejected by the compiler.)
+- **`2^53 < x < 2^63`:** documented as an intentional limitation; not a hard compile error in general (a runtime `double` can be anything), though integer literals in this band are already normalized to their rounded double by existing literal handling.
+
+### Documented escape hatches (not built; tracked future-work)
+
+Both limitations have the same shape of "way out": bind a utility set into the CEL world.
+
+- **Exact large integers (`bigint`):** represent the value as a **string carrying a leading type-tag sigil** (e.g. `"#9223372036854775808"` is unambiguously a bigint, not the text `"9223372036854775808"`), with a bound function set (`bigintAdd`, `bigintCompare`, …) that parses, operates exactly, and re-tags. Keeps exact integer math inside a *bound-utilities extension* (P2-compatible) rather than a new CEL core type.
+- **Exact decimals:** the same tagged-string approach with a decimal utility set.
+
+Both are recorded alongside the limitations in `docs/js-cel-divergences.md`, with new tracking issues, and are explicitly *not* being built now.
+
+## Surface changes
+
+- **`@mike-north/celscript-core`:** `int` / `uint` type signatures gain the optional `hint` parameter (string-literal union). `Number(x)` → `double(x)` mapping is unchanged (consistent with `number = double`).
+- **Compiler (`packages/compiler`):** literal-emission rule; `/` already passes through (now always double via operand emission); `%` rejection; `int`/`uint` hint lowering + "hint required" diagnostic; dynamic-list-index rejection. Diagnostics reuse `CEL001 DISALLOWED_SYNTAX` with targeted messages and a `helpUri` into the divergences doc (consistent with recent work); no new diagnostic code is required (Path B's `CEL014` is not used).
+- **ESLint plugin:** new `no-unsafe-int-coercion` rule (literal `≥ 2^63` → `int(...)`).
+- **Docs:** `spec/10-subset.md`, `spec/20-lowering.md` (numeric section), `docs/supported-features.md`, `docs/js-cel-divergences.md` (the `> 2^53` / decimal limitations + escape hatches), `docs/ecma262-coverage.md`.
+
+## Migration & versioning
+
+Behavior changes that affect already-compiling snippets:
+
+- `1 / 2` and similar integer-literal divisions change result from `0` to `0.5` (**bug fix** — restores P1).
+- Arithmetic with integer literals re-emits with double literals (`x + 1` → `x + 1.0`); under the uniform-literal rule, comparisons too (`age >= 18` → `age >= 18.0`).
+- `%` on `number` operands and dynamic list indices now require explicit `int(...)`.
+- Bare `int(fractionalExpr)` now requires a rounding hint.
+
+This is a **minor** bump framed as correctness (the prior behavior was a P1 violation), with the changes called out in the changeset. If the literal re-emission churn is judged too disruptive, the comparison-literal-stays-int option narrows it.
+
+## Out of scope (recorded, not chosen)
+
+- **Path B** (compile-time rejection of mixed int/double seams + mandatory casts).
+- **Two-world `Int64` brand** for exact int-domain arithmetic inside zones.
+- **Building** the bigint / decimal bound-utility extensions (documented escape hatches only).
+
+## Testing strategy
+
+- Compiler conformance: per-operator lowering (`/` → real division; `%` accept/reject; literal emission; `int`/`uint` hint table; dynamic-index rejection), each assertion traced to this spec.
+- Negative tests: bare `int(fractional)` rejected; `%` on `number` rejected; dynamic list index rejected; `≥ 2^63` literal handling.
+- ESLint: `no-unsafe-int-coercion` valid/invalid cases.
+- Spec-reference comment at the top of the numeric test block linking this doc.
