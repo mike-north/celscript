@@ -4931,8 +4931,8 @@ describe("compile — celFn helpers (#4)", () => {
           `import { expr } from "@mike-north/celscript-core";\n` +
           `import { withPredicate } from "./helpers";\n` +
           `export type Ctx = { n: number };\n` +
-          // @ts-expect-error is needed because the call site passes a number
-          // where the helper expects a function.
+          // The zone source below embeds a `@ts-expect-error` because the call
+          // site passes a number where the helper expects a function.
           `// @ts-expect-error -- intentional type mismatch for the test\n` +
           `export default expr<Ctx>((ctx) => withPredicate(ctx.n));`,
         helpers: {
@@ -5960,8 +5960,8 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `    if (items.length === 0) return false;\n` +
             `    const [head, ...tail] = items;\n` +
             `    if (head > threshold) return true;\n` +
-            // Drops `threshold` from the recursive call.
-            // @ts-expect-error -- intentional arity mismatch
+            // Drops `threshold` from the recursive call — an intentional
+            // arity mismatch in the zone source that the compiler must reject.
             `    return dropArg(tail);\n` +
             `  },\n` +
             `);`,

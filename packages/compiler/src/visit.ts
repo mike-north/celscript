@@ -1884,6 +1884,9 @@ function validateStringMethodBounds(
       return false;
     }
     const [separator, limit] = node.arguments;
+    // Arity is validated above (length is 1 or 2), so `separator` is always
+    // present; the guard narrows `Expression | undefined` for the checker.
+    if (!separator) return false;
     const staticSeparator = staticStringLiteralValue(separator);
     if (staticSeparator === null || staticSeparator === "") {
       ctx.diagnostics.push(
@@ -3617,7 +3620,9 @@ function tryLiftLoop(
     return null;
   }
 
-  if (loop.awaitModifier) {
+  // `awaitModifier` (`for await … of`) exists only on `ForOfStatement`;
+  // `ForInStatement` has no async form.
+  if (ts.isForOfStatement(loop) && loop.awaitModifier) {
     ctx.diagnostics.push(
       diag(
         DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -5694,7 +5699,13 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
     rightFamilies.families.size === 1
   ) {
     const [leftFamily] = leftFamilies.families;
-    if (leftFamily !== "boolean" && rightFamilies.families.has(leftFamily)) {
+    // `families.size === 1` guarantees `leftFamily` is present; the
+    // `!== undefined` guard narrows the set-destructure type for the checker.
+    if (
+      leftFamily !== undefined &&
+      leftFamily !== "boolean" &&
+      rightFamilies.families.has(leftFamily)
+    ) {
       // JavaScript orders strings by UTF-16 code unit, while CEL's string
       // comparison (Go `strings.Compare`) is byte-wise UTF-8 — i.e. Unicode
       // code-point order. The two diverge for supplementary-plane characters
@@ -7785,7 +7796,14 @@ function emitTailCallMacro(
     predicateCel = emit(shape.predicate, ctx);
   } finally {
     ctx.boundIdentifiers.delete(shape.headName);
-    ctx.functionParamSubstitutions = prevSubs;
+    // Restore the previous substitution map. Under exactOptionalPropertyTypes
+    // an optional property can't be *assigned* `undefined`; delete it when
+    // there was no prior map so we restore "absent" rather than "= undefined".
+    if (prevSubs === undefined) {
+      delete ctx.functionParamSubstitutions;
+    } else {
+      ctx.functionParamSubstitutions = prevSubs;
+    }
   }
   const finalPredicate: Fragment = shape.negatePredicate
     ? compose("!(", predicateCel, ")")
