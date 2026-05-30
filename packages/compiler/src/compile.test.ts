@@ -50,8 +50,10 @@ function celOfTyped(ctxType: string, body: string): string {
 }
 
 describe("compile — literals", () => {
-  it("emits integer literal as CEL int", () => {
-    expect(celOf("42")).toBe("42");
+  it("emits integer literal as CEL double (option B: standalone int → double)", () => {
+    // A standalone integer literal has no parent that keeps it in int form —
+    // it flows into the zone return value which is double-domain.
+    expect(celOf("42")).toBe("42.0");
   });
   it("emits string literal as CEL double-quoted string", () => {
     expect(celOf('"hi"')).toBe('"hi"');
@@ -61,11 +63,15 @@ describe("compile — literals", () => {
     expect(celOf("false")).toBe("false");
     expect(celOf("null")).toBe("null");
   });
-  it("emits array literals", () => {
-    expect(celOf("[1, 2, 3]")).toBe("[1, 2, 3]");
+  it("emits array literals (integer elements become doubles in list position)", () => {
+    // Array element position is not a comparison/bitwise/index/int()-arg context,
+    // so integer literals emit as doubles per option B.
+    expect(celOf("[1, 2, 3]")).toBe("[1.0, 2.0, 3.0]");
   });
-  it("emits object literals with double-quoted keys", () => {
-    expect(celOf('({ a: 1, b: "x" })')).toBe('({"a": 1, "b": "x"})');
+  it("emits object literals with double-quoted keys (integer values become doubles)", () => {
+    // Map value position is not a comparison/bitwise/index/int()-arg context,
+    // so integer literal values emit as doubles per option B.
+    expect(celOf('({ a: 1, b: "x" })')).toBe('({"a": 1.0, "b": "x"})');
   });
   it("emits numeric object-literal keys as string keys", () => {
     // JS object literal property names are strings even when written as
@@ -97,43 +103,46 @@ describe("compile — literals", () => {
 });
 
 describe("compile — numeric literal forms (Tier 1 batch A)", () => {
-  it("normalizes hex literals to decimal", () => {
-    expect(celOf("0xFF")).toBe("255");
-    expect(celOf("0xff")).toBe("255");
-    expect(celOf("0x10")).toBe("16");
+  it("normalizes hex literals to decimal (option B: standalone integer → double)", () => {
+    // Standalone integer literals have no int-keeping parent, so emit as double.
+    expect(celOf("0xFF")).toBe("255.0");
+    expect(celOf("0xff")).toBe("255.0");
+    expect(celOf("0x10")).toBe("16.0");
   });
-  it("normalizes large hex literals to the JavaScript number value", () => {
+  it("normalizes large hex literals to the JavaScript number value (emitted as double)", () => {
     // Numeric literals are JavaScript numbers, so values above
     // Number.MAX_SAFE_INTEGER must preserve JS/CEL value equivalence rather
     // than invent arbitrary-precision integer semantics.
-    expect(celOf("0x20000000000001")).toBe("9007199254740992");
+    expect(celOf("0x20000000000001")).toBe("9007199254740992.0");
   });
-  it("normalizes octal literals to decimal", () => {
-    expect(celOf("0o17")).toBe("15");
-    expect(celOf("0O10")).toBe("8");
+  it("normalizes octal literals to decimal (option B: standalone integer → double)", () => {
+    expect(celOf("0o17")).toBe("15.0");
+    expect(celOf("0O10")).toBe("8.0");
   });
-  it("normalizes large octal literals to the JavaScript number value", () => {
-    expect(celOf("0o400000000000000001")).toBe("9007199254740992");
+  it("normalizes large octal literals to the JavaScript number value (emitted as double)", () => {
+    expect(celOf("0o400000000000000001")).toBe("9007199254740992.0");
   });
-  it("normalizes binary literals to decimal", () => {
-    expect(celOf("0b101")).toBe("5");
-    expect(celOf("0B11111111")).toBe("255");
+  it("normalizes binary literals to decimal (option B: standalone integer → double)", () => {
+    expect(celOf("0b101")).toBe("5.0");
+    expect(celOf("0B11111111")).toBe("255.0");
   });
-  it("normalizes large binary literals to the JavaScript number value", () => {
+  it("normalizes large binary literals to the JavaScript number value (emitted as double)", () => {
     expect(
       celOf("0b100000000000000000000000000000000000000000000000000001")
-    ).toBe("9007199254740992");
+    ).toBe("9007199254740992.0");
   });
-  it("strips numeric separators", () => {
-    expect(celOf("1_000_000")).toBe("1000000");
-    expect(celOf("0xFF_FF")).toBe("65535");
-    expect(celOf("0b1010_1010")).toBe("170");
+  it("strips numeric separators (option B: standalone integer → double)", () => {
+    expect(celOf("1_000_000")).toBe("1000000.0");
+    expect(celOf("0xFF_FF")).toBe("65535.0");
+    expect(celOf("0b1010_1010")).toBe("170.0");
   });
   it("normalizes exponent forms (TS expands `1e6` and `0.5e-2` to their decimal form)", () => {
     // TS already gives us `NumericLiteral.text` in expanded decimal form for
     // every literal — exponents, hex, octal, binary all normalize before our
     // emitter sees them. We just pass the result through.
-    expect(celOf("1e6")).toBe("1000000");
+    // 1e6 normalizes to "1000000" (pure-digit) → emits as 1000000.0 per option B.
+    expect(celOf("1e6")).toBe("1000000.0");
+    // Decimal and non-pure-digit forms are already CEL doubles; no suffix needed.
     expect(celOf("1.5")).toBe("1.5");
     expect(celOf("0.5e-2")).toBe("0.005");
   });
@@ -172,8 +181,10 @@ describe("compile — numeric literal forms (Tier 1 batch A)", () => {
   it("allows the signed int64 minimum as a unary-minus literal", () => {
     expect(celOf("-9223372036854775808")).toBe("-9223372036854775808");
   });
-  it("composes with arithmetic", () => {
-    expect(celOf("0xFF + ctx.offset")).toBe("255 + offset");
+  it("composes with arithmetic (integer literals become doubles in arithmetic position)", () => {
+    // The hex literal normalizes to "255" (pure-digit), which is an arithmetic
+    // operand (not comparison/bitwise/index/int()-arg), so it emits as 255.0.
+    expect(celOf("0xFF + ctx.offset")).toBe("255.0 + offset");
   });
   it("rejects BigInt literals", () => {
     const r = compileExpr("1n");
@@ -521,7 +532,8 @@ describe("compile — operators", () => {
     expect(celOfTyped("{ a: boolean; b: boolean }", "ctx.a && !ctx.b || false")).toBe(
       "a && !b || false"
     );
-    expect(celOfTyped("{ flag: boolean }", "ctx.flag ? 1 : 0")).toBe("flag ? 1 : 0");
+    // Ternary branch values are not comparison/bitwise/index/int()-arg → double.
+    expect(celOfTyped("{ flag: boolean }", "ctx.flag ? 1 : 0")).toBe("flag ? 1.0 : 0.0");
   });
   it("rejects typed truthiness where JavaScript would coerce non-boolean values", () => {
     for (const r of [
@@ -538,8 +550,9 @@ describe("compile — operators", () => {
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
-  it("preserves arithmetic", () => {
-    expect(celOf("ctx.a + ctx.b * 2")).toBe("a + b * 2");
+  it("preserves arithmetic (integer literal in arithmetic position emits as double)", () => {
+    // `2` is the right-hand operand of `*` (arithmetic), so it emits as 2.0.
+    expect(celOf("ctx.a + ctx.b * 2")).toBe("a + b * 2.0");
   });
   it("rejects binary numeric operators that would rely on JavaScript coercion", () => {
     for (const r of [
@@ -559,7 +572,8 @@ describe("compile — operators", () => {
   it("preserves unary numeric operators for typed numbers", () => {
     expect(celOfTyped("{ delta: number }", "-ctx.delta")).toBe("-delta");
     expect(celOfTyped("{ delta: number }", "+ctx.delta")).toBe("delta");
-    expect(celOf("+5")).toBe("5");
+    // `+5` — unary `+` is transparent, inner literal is standalone → double.
+    expect(celOf("+5")).toBe("5.0");
   });
   it("rejects unary numeric operators that would rely on JavaScript coercion", () => {
     for (const r of [
@@ -595,7 +609,8 @@ describe("compile — operators", () => {
     }
   });
   it("keeps arithmetic with non-zero or dynamic divisors", () => {
-    expect(celOf("ctx.a / 2")).toBe("a / 2");
+    // `2` is a `/` operand (arithmetic, not comparison) → emits as double.
+    expect(celOf("ctx.a / 2")).toBe("a / 2.0");
     expect(celOf("ctx.a % ctx.b")).toBe("a % b");
   });
   it("preserves comparisons", () => {
@@ -731,7 +746,8 @@ describe("compile — relational comparison coercion", () => {
 describe("compile — `in` operator", () => {
   it("accepts `key in objectLiteral` for key-presence check", () => {
     // JS and CEL both check key membership on an object/map → semantics match.
-    expect(celOf('"foo" in { foo: 1, bar: 2 }')).toBe('"foo" in {"foo": 1, "bar": 2}');
+    // Map values are not in a comparison/bitwise/index/int()-arg context → double.
+    expect(celOf('"foo" in { foo: 1, bar: 2 }')).toBe('"foo" in {"foo": 1.0, "bar": 2.0}');
   });
   it("accepts `key in ctx.someObject` for key-presence check", () => {
     expect(celOf('"foo" in ctx.config')).toBe('"foo" in config');
@@ -768,7 +784,8 @@ describe("compile — `in` operator", () => {
 
 describe("compile — conditional", () => {
   it("emits ternary in CEL syntax when the condition is boolean", () => {
-    expect(celOfTyped("{ a: boolean }", "ctx.a ? 1 : 2")).toBe("a ? 1 : 2");
+    // Ternary branch values are not comparison/bitwise/index/int()-arg → double.
+    expect(celOfTyped("{ a: boolean }", "ctx.a ? 1 : 2")).toBe("a ? 1.0 : 2.0");
   });
   it("rejects ternary conditions that rely on JavaScript truthiness", () => {
     for (const r of [
@@ -971,7 +988,8 @@ describe("compile — array .includes()", () => {
     expect(celOf('ctx.items.includes({ id: "x" })')).toBe(
       '{"id": "x"} in items',
     );
-    expect(celOf("ctx.items.includes([1, 2])")).toBe("[1, 2] in items");
+    // Array literal elements are not in a comparison/bitwise/index/int()-arg context → double.
+    expect(celOf("ctx.items.includes([1, 2])")).toBe("[1.0, 2.0] in items");
   });
 });
 
@@ -986,7 +1004,8 @@ describe("compile — array macros", () => {
     expect(celOf("ctx.nums.filter(n => n > 0)")).toBe("nums.filter(n, n > 0)");
   });
   it("compiles .map to map()", () => {
-    expect(celOf("ctx.nums.map(n => n * 2)")).toBe("nums.map(n, n * 2)");
+    // `2` is an arithmetic operand (not comparison/bitwise/index/int()-arg) → double.
+    expect(celOf("ctx.nums.map(n => n * 2)")).toBe("nums.map(n, n * 2.0)");
   });
   it("rejects array macros on typed string and object receivers", () => {
     for (const r of [
@@ -1322,7 +1341,8 @@ describe("compile — string method passthroughs", () => {
   });
   it("compiles .split(separator) and .split(separator, 0) identically", () => {
     expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
-    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0)');
+    // `0` is a `.split()` argument (not int()/uint() arg) → emits as double.
+    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0.0)');
   });
   it("rejects .split() forms whose JS defaults, coercions, or limits do not survive in CEL", () => {
     for (const expr of [
@@ -1453,9 +1473,10 @@ describe("compile — string method passthroughs", () => {
 
 describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("passes .substring(start) and .substring(start, end) through", () => {
-    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2)");
-    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1, 4)");
-    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000)");
+    // Integer arguments to .substring() are not int()/uint() args → double.
+    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2.0)");
+    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1.0, 4.0)");
+    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000.0)");
   });
   it("rejects .substring() forms whose JS defaults or clamps do not survive in CEL", () => {
     for (const expr of [
@@ -1516,8 +1537,9 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("passes .charAt(i) through (cel-go strings ext has it)", () => {
-    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
-    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170)");
+    // Integer arguments to .charAt() are not int()/uint() args → double.
+    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0.0)");
+    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170.0)");
   });
   it("rejects .charAt() forms whose JS defaults or empty-string fallback do not survive in CEL", () => {
     for (const expr of [
@@ -1575,14 +1597,16 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   });
   it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
     expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
-    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+    // Integer `from` argument is not int()/uint() arg → double.
+    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3.0)');
     expect(celOf('ctx.s.indexOf("x", 0b1010_1010)')).toBe(
-      's.indexOf("x", 170)'
+      's.indexOf("x", 170.0)'
     );
   });
   it("passes .lastIndexOf(sub) and .lastIndexOf(sub, from) through", () => {
     expect(celOf('ctx.s.lastIndexOf("x")')).toBe('s.lastIndexOf("x")');
-    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3)');
+    // Integer `from` argument is not int()/uint() arg → double.
+    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3.0)');
   });
   it("rejects .indexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
     for (const expr of [
@@ -1661,12 +1685,14 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
-    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");
-    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
+    // Integer arguments to .substring() (rewritten from .slice()) are not
+    // int()/uint() args → double per option B.
+    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2.0)");
+    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1.0, 4.0)");
     expect(celOf("ctx.s.slice(1_000, 1_001)")).toBe(
-      "s.substring(1000, 1001)"
+      "s.substring(1000.0, 1001.0)"
     );
-    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16, 32)");
+    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16.0, 32.0)");
     // Variable args pass through unchanged in shape
     expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
   });
@@ -1796,7 +1822,8 @@ describe("compile — Math namespace", () => {
     expect(celOfTyped("{ x: number }", "Math.floor(ctx.x)")).toBe("math.floor(double(x))");
     expect(celOfTyped("{ x: number }", "Math.ceil(ctx.x)")).toBe("math.ceil(double(x))");
     expect(celOfTyped("{ x: number }", "Math.trunc(ctx.x)")).toBe("math.trunc(double(x))");
-    expect(celOfTyped("{ x: number }", "Math.floor(1)")).toBe("math.floor(double(1))");
+    // `1` is a Math.floor() argument (not int()/uint() arg) → emits as double.
+    expect(celOfTyped("{ x: number }", "Math.floor(1)")).toBe("math.floor(double(1.0))");
     expect(celOfTyped("{ x: number }", "Math.floor(-0)")).toBe("math.floor(-0.0)");
     expect(celOfTyped("{ x: number }", "Math.floor(-(0 as number))")).toBe(
       "math.floor(-0.0)"
@@ -1931,9 +1958,10 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   });
 
   it("allows a later const to reference an earlier one", () => {
+    // `2` is an arithmetic operand (not comparison/bitwise/index/int()-arg) → double.
     expect(
       celOfBlock(`  const n = ctx.count;\n  const doubled = n * 2;\n  return doubled > 10;`)
-    ).toBe("cel.bind(n, count, cel.bind(doubled, n * 2, doubled > 10))");
+    ).toBe("cel.bind(n, count, cel.bind(doubled, n * 2.0, doubled > 10))");
   });
 
   it("lowers a block body that has no consts (just a return)", () => {
@@ -1945,7 +1973,8 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  return ctx.roles.some((r) => {\n    const normalized = r.substring(0, 5);\n    return normalized === "admin";\n  });`
       )
-    ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0, 5), normalized == "admin"))');
+    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
+    ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0.0, 5.0), normalized == "admin"))');
   });
 
   it("nests cel.bind inside a .map() callback", () => {
@@ -1953,7 +1982,8 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  return ctx.scores.map((s) => {\n    const norm = s * 100;\n    return norm + 1;\n  });`
       )
-    ).toBe("scores.map(s, cel.bind(norm, s * 100, norm + 1))");
+    // `100` and `1` are arithmetic operands (not comparison/bitwise/index/int()-arg) → double.
+    ).toBe("scores.map(s, cel.bind(norm, s * 100.0, norm + 1.0))");
   });
 
   it("nests multiple cel.binds inside a .filter() callback", () => {
@@ -1961,8 +1991,9 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  return ctx.items.filter((i) => {\n    const cleaned = i.name.substring(0, 5);\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
       )
+    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
     ).toBe(
-      'items.filter(i, cel.bind(cleaned, i.name.substring(0, 5), cel.bind(matches, cleaned == "ADMIN", matches)))'
+      'items.filter(i, cel.bind(cleaned, i.name.substring(0.0, 5.0), cel.bind(matches, cleaned == "ADMIN", matches)))'
     );
   });
 
@@ -1971,8 +2002,9 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  const threshold = ctx.min;\n  return ctx.values.filter((v) => {\n    const doubled = v * 2;\n    return doubled > threshold;\n  });`
       )
+    // `2` is an arithmetic operand → double.
     ).toBe(
-      "cel.bind(threshold, min, values.filter(v, cel.bind(doubled, v * 2, doubled > threshold)))"
+      "cel.bind(threshold, min, values.filter(v, cel.bind(doubled, v * 2.0, doubled > threshold)))"
     );
   });
 
@@ -2032,19 +2064,20 @@ describe("compile — template literals", () => {
 
 describe("compile — array spread (Tier 1 batch F)", () => {
   it("statically flattens a spread of an array literal", () => {
-    expect(celOf("[1, ...[2, 3], 4]")).toBe("[1, 2, 3, 4]");
+    // Array element positions are not comparison/bitwise/index/int()-arg → double.
+    expect(celOf("[1, ...[2, 3], 4]")).toBe("[1.0, 2.0, 3.0, 4.0]");
   });
   it("flattens nested literal spreads", () => {
-    expect(celOf("[1, ...[2, ...[3, 4]], 5]")).toBe("[1, 2, 3, 4, 5]");
+    expect(celOf("[1, ...[2, ...[3, 4]], 5]")).toBe("[1.0, 2.0, 3.0, 4.0, 5.0]");
   });
   it("spreads a variable inline (mixed with literals)", () => {
-    expect(celOf("[1, ...ctx.arr, 2]")).toBe("([1] + arr + [2])");
+    expect(celOf("[1, ...ctx.arr, 2]")).toBe("([1.0] + arr + [2.0])");
   });
   it("supports a leading variable spread", () => {
-    expect(celOf("[...ctx.arr, 99]")).toBe("(arr + [99])");
+    expect(celOf("[...ctx.arr, 99]")).toBe("(arr + [99.0])");
   });
   it("supports a trailing variable spread", () => {
-    expect(celOf("[1, ...ctx.arr]")).toBe("([1] + arr)");
+    expect(celOf("[1, ...ctx.arr]")).toBe("([1.0] + arr)");
   });
   it("supports a sole variable spread (no extra elements)", () => {
     expect(celOf("[...ctx.arr]")).toBe("arr");
@@ -2080,17 +2113,18 @@ describe("compile — array spread (Tier 1 batch F)", () => {
 
 describe("compile — object spread (Tier 1 batch F)", () => {
   it("statically flattens a spread of an object literal", () => {
+    // Map values are not comparison/bitwise/index/int()-arg context → double.
     expect(celOf("({ a: 1, ...{ b: 2 }, c: 3 })")).toBe(
-      '({"a": 1, "b": 2, "c": 3})'
+      '({"a": 1.0, "b": 2.0, "c": 3.0})'
     );
   });
   it("spreads a variable inline (mixed with key/value pairs)", () => {
     expect(celOf("({ a: 1, ...ctx.obj, b: 2 })")).toBe(
-      '({"a": 1} + obj + {"b": 2})'
+      '({"a": 1.0} + obj + {"b": 2.0})'
     );
   });
   it("supports a leading variable spread", () => {
-    expect(celOf("({ ...ctx.obj, foo: 1 })")).toBe('(obj + {"foo": 1})');
+    expect(celOf("({ ...ctx.obj, foo: 1 })")).toBe('(obj + {"foo": 1.0})');
   });
   it("supports a sole variable spread (the Object.assign replacement)", () => {
     expect(celOf("({ ...ctx.a, ...ctx.b })")).toBe("(a + b)");
@@ -2174,7 +2208,8 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
     ).toBe("a + pair");
   });
   it("compiles arr.concat with array-literal args", () => {
-    expect(celOfTyped("{ a: number[] }", "ctx.a.concat([1, 2])")).toBe("a + [1, 2]");
+    // Array element positions are not comparison/bitwise/index/int()-arg → double.
+    expect(celOfTyped("{ a: number[] }", "ctx.a.concat([1, 2])")).toBe("a + [1.0, 2.0]");
   });
   it("compiles typed string concat only when arguments are statically strings", () => {
     expect(celOfTyped("{ s: string; t: string }", 'ctx.s.concat(ctx.t, "!")')).toBe(
@@ -2258,8 +2293,9 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
     expect(celOfTyped("{ items: string[]; extra: string }", "ctx.items.concat(ctx.extra)")).toBe(
       "items + [extra]"
     );
+    // Integer scalars/array elements in non-comparison/bitwise/index/int()-arg positions → double.
     expect(celOfTyped("{ items: number[] }", "ctx.items.concat(1, [2, 3])")).toBe(
-      "items + [1] + [2, 3]"
+      "items + [1.0] + [2.0, 3.0]"
     );
   });
   it("rejects typed array .concat() with opaque arguments", () => {
@@ -2379,7 +2415,8 @@ describe("compile — type casts (Tier 1 batch D)", () => {
     expect(celOf("int(ctx.s)")).toBe("int(s)");
     expect(celOf("double(ctx.s)")).toBe("double(s)");
     expect(celOf("uint(ctx.n)")).toBe("uint(n)");
-    expect(celOf("double(-0)")).toBe("double(-0)");
+    // `0` inside `-0` is not in a comparison/bitwise/index/int()-arg context → double.
+    expect(celOf("double(-0)")).toBe("double(-0.0)");
   });
   it("composes a cast with a method call", () => {
     expect(celOfTyped("{ n: number }", 'String(ctx.n).startsWith("v")')).toBe(
@@ -2510,7 +2547,8 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
         "{ name: string; q: string }",
         "ctx.name.substring(0, 5).includes(ctx.q)",
       ),
-    ).toBe("name.substring(0, 5).contains(q)");
+    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
+    ).toBe("name.substring(0.0, 5.0).contains(q)");
   });
 });
 
@@ -2767,7 +2805,8 @@ describe("compile — has() lift for `k in obj` (Tier 2 batch J)", () => {
     // The lift would produce `has({…}.foo)`, which is uglier than the
     // syntactic form and doesn't match the user's intent (membership in a
     // hardcoded set, not field-presence on a value).
-    expect(celOf('"foo" in { foo: 1, bar: 2 }')).toBe('"foo" in {"foo": 1, "bar": 2}');
+    // Map values in non-comparison/bitwise/index/int()-arg context → double.
+    expect(celOf('"foo" in { foo: 1, bar: 2 }')).toBe('"foo" in {"foo": 1.0, "bar": 2.0}');
   });
   it("does not lift when the key is a variable", () => {
     // Variable key — can't statically resolve the field, so keep `in`.
@@ -2993,8 +3032,9 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
     expect(celOfTyped("{ name?: string }", 'ctx.name ?? "anon"')).toBe(
       'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
     );
+    // `0` is a ternary branch value (not comparison/bitwise/index/int()-arg) → double.
     expect(celOfTyped("{ count?: number }", "ctx.count ?? 0")).toBe(
-      "cel.bind(__t1, count, __t1 == null ? 0 : __t1)"
+      "cel.bind(__t1, count, __t1 == null ? 0.0 : __t1)"
     );
   });
   it("rejects typed nullish coalescing with an incompatible fallback result type", () => {
@@ -3258,7 +3298,8 @@ describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
   it("lifts an IIFE with a block body containing const declarations", () => {
     expect(
       celOf("((x) => { const y = x + 1; return y * 2; })(ctx.n)")
-    ).toBe("cel.bind(x, n, cel.bind(y, x + 1, y * 2))");
+    // `1` and `2` are arithmetic operands (not comparison/bitwise/index/int()-arg) → double.
+    ).toBe("cel.bind(x, n, cel.bind(y, x + 1.0, y * 2.0))");
   });
   it("lifts an IIFE wrapping a macro-lift loop", () => {
     expect(
@@ -3367,11 +3408,16 @@ describe("compile — bitwise operators (math extension)", () => {
     expect(celOf("~ctx.x")).toBe("math.bitNot(x)");
   });
   it("keeps statically safe integer literals in bitwise operators", () => {
+    // Literal operands of bitwise operators (INT_OPERAND_BINARY_OPS) keep int form.
     expect(celOf("1 & 3")).toBe("math.bitAnd(1, 3)");
     expect(celOf("1 << 30")).toBe("math.bitShiftLeft(1, 30)");
-    expect(celOf("-1 << 1")).toBe("math.bitShiftLeft(-1, 1)");
+    // `-1 << 1`: the `1` inside unary minus is NOT a direct bitwise operand —
+    // its AST parent is PrefixUnaryExpression(-), not the `<<` binary expression.
+    // So `1` → `1.0` per option B, making `-1.0`.
+    expect(celOf("-1 << 1")).toBe("math.bitShiftLeft(-1.0, 1)");
     expect(celOf("8 >> 1")).toBe("math.bitShiftRight(8, 1)");
-    expect(celOf("~-1")).toBe("math.bitNot(-1)");
+    // `~-1`: the `1` inside `-` inside `~` — same situation, `1` → `1.0`.
+    expect(celOf("~-1")).toBe("math.bitNot(-1.0)");
   });
   it("rejects static bitwise operands that would rely on JavaScript 32-bit coercion", () => {
     for (const r of [
@@ -3585,18 +3631,22 @@ describe("compile — switch lift", () => {
     ).toBe('role == "admin" ? true : role == "guest" ? false : fallback');
   });
   it("lifts a switch with number-literal cases", () => {
+    // `case 1:` literals are in CaseClause, not an equality/comparison context
+    // → emit as doubles per option B. The synthetic `tier == 1.0` is correct.
     expect(
       celOfBlock(
         `switch (ctx.tier) { case 1: return "low"; case 2: return "mid"; default: return "high"; }`
       )
-    ).toBe('tier == 1 ? "low" : tier == 2 ? "mid" : "high"');
+    ).toBe('tier == 1.0 ? "low" : tier == 2.0 ? "mid" : "high"');
   });
   it("accepts `case -1:` (unary-minus literal)", () => {
+    // `-1` case: `1` inside prefix minus has prefix minus as parent (not transparent),
+    // so `1` → `1.0`, making `-1.0`.
     expect(
       celOfBlock(
         `switch (ctx.n) { case -1: return "neg"; default: return "pos"; }`
       )
-    ).toBe('n == -1 ? "neg" : "pos"');
+    ).toBe('n == -1.0 ? "neg" : "pos"');
   });
   it("rejects out-of-range numeric switch labels", () => {
     const r = compileBlock(
@@ -3836,7 +3886,8 @@ describe("compile — switch lift, fallthrough case clauses (#2)", () => {
             `  default: return "high";\n` +
             `}`,
         ),
-      ).toBe('(tier == 1 || tier == 2) ? "low" : "high"');
+      // `case 1:` / `case 2:` literals are in CaseClause → emit as doubles.
+      ).toBe('(tier == 1.0 || tier == 2.0) ? "low" : "high"');
     });
 
     it("does NOT wrap a single-label arm in parens (backward-compat)", () => {
@@ -4170,15 +4221,18 @@ describe("compile — destructuring bindings (#8)", () => {
 
     it("lowers a default value to a null-check ternary", () => {
       // Spec § 20.5: `const { a = D } = OBJ;` → `cel.bind(a, <src> == null ? D : <src>, …)`
+      // `5` is a ternary branch value (not comparison/bitwise/index/int()-arg) → double.
+      // `1` is an arithmetic operand → double.
       expect(
         celOfBlock(`  const { a = 5 } = ctx.obj;\n  return a + 1;`)
-      ).toBe("cel.bind(a, obj.a == null ? 5 : obj.a, a + 1)");
+      ).toBe("cel.bind(a, obj.a == null ? 5.0 : obj.a, a + 1.0)");
     });
 
     it("supports renamed + defaulted destructuring", () => {
+      // `5` is a ternary branch value → double.
       expect(
         celOfBlock(`  const { a: foo = 5 } = ctx.obj;\n  return foo;`)
-      ).toBe("cel.bind(foo, obj.a == null ? 5 : obj.a, foo)");
+      ).toBe("cel.bind(foo, obj.a == null ? 5.0 : obj.a, foo)");
     });
 
     it("rejects defaulted nullable object destructuring", () => {
@@ -4216,12 +4270,13 @@ describe("compile — destructuring bindings (#8)", () => {
     });
 
     it("allows object destructuring defaults when the source cannot be null", () => {
+      // `5` is a ternary branch value → double; `1` is arithmetic → double.
       expect(
         celOfTypedBlock(
           "{ obj: { a?: number } }",
           `  const { a = 5 } = ctx.obj;\n  return a + 1;`,
         )
-      ).toBe("cel.bind(a, obj.a == null ? 5 : obj.a, a + 1)");
+      ).toBe("cel.bind(a, obj.a == null ? 5.0 : obj.a, a + 1.0)");
     });
 
     it("chains across multiple destructuring declarations", () => {
@@ -4251,8 +4306,9 @@ describe("compile — destructuring bindings (#8)", () => {
         celOfBlock(
           `  const { base } = ctx.obj;\n  const doubled = base * 2;\n  return doubled;`
         )
+      // `2` is an arithmetic operand → double per option B.
       ).toBe(
-        "cel.bind(base, obj.base, cel.bind(doubled, base * 2, doubled))"
+        "cel.bind(base, obj.base, cel.bind(doubled, base * 2.0, doubled))"
       );
     });
   });
@@ -4353,9 +4409,10 @@ export default expr<Ctx>((ctx) => {
 
     it("lowers a default value with size + null guard", () => {
       // Spec § 20.5: `const [a = D] = ARR;` → `size(ARR) > 0 && ARR[0] != null ? ARR[0] : D`
+      // `0` is a ternary branch value (not comparison/bitwise/index/int()-arg) → double.
       expect(
         celOfBlock(`  const [a = 0] = ctx.arr;\n  return a;`)
-      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, a)");
+      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0.0, a)");
     });
 
     it("rejects defaulted nullable array destructuring", () => {
@@ -4391,18 +4448,20 @@ export default expr<Ctx>((ctx) => {
     });
 
     it("allows array destructuring defaults when elements cannot be null", () => {
+      // `0` is a ternary branch value → double.
       expect(
         celOfTypedBlock("{ arr: number[] }", `  const [a = 0] = ctx.arr;\n  return a;`)
-      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, a)");
+      ).toBe("cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0.0, a)");
     });
 
     it("indexes are not renumbered around defaults", () => {
       // Index 1's bind still reads slot 1 even when slot 0 has a default —
       // destructuring is positional, not "skip if defaulted".
+      // `0` is a ternary branch value → double.
       expect(
         celOfBlock(`  const [a = 0, b] = ctx.arr;\n  return a + b;`)
       ).toBe(
-        "cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0, cel.bind(b, arr[1], a + b))"
+        "cel.bind(a, size(arr) > 0 && arr[0] != null ? arr[0] : 0.0, cel.bind(b, arr[1], a + b))"
       );
     });
   });
@@ -6431,5 +6490,61 @@ describe("compile — inherent-divergence diagnostics carry a doc helpUri", () =
       expect(anchor, url).not.toBe("");
       expect(slugs, `missing heading for anchor #${anchor}`).toContain(anchor);
     }
+  });
+});
+
+/**
+ * Numeric literal emission — option B (int/double discipline).
+ * @see docs/superpowers/specs/2026-05-29-int-double-discipline-design.md
+ */
+describe("compile — numeric literal emission (int/double)", () => {
+  function compileBlock(blockBody: string, ctxType?: string) {
+    const typeDecl = ctxType ? `type Ctx = ${ctxType};\n` : "";
+    const exprCall = ctxType ? `expr<Ctx>` : `expr`;
+    return compile(
+      `import { expr } from "@mike-north/celscript-core";\n${typeDecl}export default ${exprCall}((ctx) => {\n${blockBody}\n});`,
+    );
+  }
+  function celOfBlock(blockBody: string, ctxType?: string): string {
+    const r = compileBlock(blockBody, ctxType);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  it("integer literal in a comparison stays int", () => {
+    expect(celOfTyped("{ age: number }", "ctx.age >= 18")).toBe("age >= 18");
+  });
+  it("integer literal in an equality stays int", () => {
+    expect(celOfTyped("{ n: number }", "ctx.n === 0")).toBe("n == 0");
+  });
+  it("integer literal as an arithmetic operand becomes double", () => {
+    expect(celOfTyped("{ price: number }", "ctx.price + 1")).toBe("price + 1.0");
+  });
+  it("integer-literal division is real (double) division", () => {
+    expect(celOf("1 / 2")).toBe("1.0 / 2.0");
+  });
+  it("integer literals in a list literal become doubles", () => {
+    expect(celOf("[1, 2, 3]")).toBe("[1.0, 2.0, 3.0]");
+  });
+  it("integer literal as a list index stays int", () => {
+    expect(celOfTyped("{ items: number[] }", "ctx.items[0]")).toBe("items[0]");
+  });
+  it("mixed expression classifies each literal by its own parent", () => {
+    expect(celOfTyped("{ x: number }", "ctx.x * 2 >= 10")).toBe("x * 2.0 >= 10");
+  });
+  it("nested arithmetic inside a comparison", () => {
+    expect(celOfTyped("{ a: number }", "(ctx.a + 1) > 5")).toBe("(a + 1.0) > 5");
+  });
+  it("const-bound integer literal defaults to double (flow safety)", () => {
+    expect(
+      celOfBlock("  const n = 5;\n  return ctx.price + n;", "{ price: number }"),
+    ).toBe("cel.bind(n, 5.0, price + n)");
+  });
+  it("decimal literal is unchanged", () => {
+    expect(celOf("1.5")).toBe("1.5");
   });
 });

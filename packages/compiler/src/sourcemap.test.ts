@@ -102,10 +102,13 @@ describe("sourcemap — identity-mapped tokens", () => {
   });
 
   it("maps a numeric literal to its full TS range", () => {
+    // `42` is a standalone integer literal (not in a comparison/bitwise/index/int()-arg
+    // context) so it emits as `42.0` per option B. The CEL string is therefore
+    // "42.0"; all four characters map back to the TS `42` literal range.
     const { source, result } = compileExpr("42");
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error("compile failed");
-    expect(zone.cel).toBe("42");
+    expect(zone.cel).toBe("42.0");
 
     const lit = rangeOf(source, "42");
     const e0 = lookup(zone.sourceMap, 0);
@@ -188,9 +191,10 @@ describe("sourcemap — nullish coalescing fusion", () => {
 
     // The fallback `0` appears twice in the fused CEL (once per null check
     // in the chain). Both should map back to the `0` literal's TS range.
+    // Per option B, the standalone integer `0` emits as `0.0` in CEL.
     const fallback = rangeOf(source, " ?? 0");
     const zeroPos = fallback.start + 4; // position of `0` in TS
-    const firstFallbackInCel = zone.cel.indexOf("? 0 :");
+    const firstFallbackInCel = zone.cel.indexOf("? 0.0 :");
     expect(firstFallbackInCel).toBeGreaterThan(-1);
     const e = lookup(zone.sourceMap, firstFallbackInCel + 2);
     expect(e.ts.start).toBe(zeroPos);
@@ -316,8 +320,9 @@ describe("sourcemap — zone offset independence", () => {
     expect(result.zones).toHaveLength(1);
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error("compile failed");
-    expect(zone.cel).toBe("a + 1");
-    // CEL offset 4 = "1" maps to the `1` literal in the zone's body.
+    // `1` is an arithmetic operand (not comparison/bitwise/index/int()-arg) → 1.0.
+    expect(zone.cel).toBe("a + 1.0");
+    // CEL offset 4 = first char of "1.0" maps to the `1` literal in the zone's body.
     const e = lookup(zone.sourceMap, 4);
     expect(e.ts.start).toBe(source.indexOf("+ 1") + 2);
     expect(e.ts.end).toBe(e.ts.start + 1);

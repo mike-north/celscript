@@ -2621,6 +2621,84 @@ function staticNumericLiteralTextValue(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+const COMPARISON_EQUALITY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
+// Operands of these stay CEL `int`. `%` is included because integer modulo
+// is the only `%` CEL offers (see Task 3); its operands are validated to be
+// statically integer before emission, so keeping them int is correct.
+const INT_OPERAND_BINARY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.BarToken,
+  ts.SyntaxKind.CaretToken,
+  ts.SyntaxKind.LessThanLessThanToken,
+  ts.SyntaxKind.GreaterThanGreaterThanToken,
+  ts.SyntaxKind.PercentToken,
+]);
+
+function isTransparentNumericParent(node: ts.Node): boolean {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+function isIntOrUintCallee(call: ts.CallExpression): boolean {
+  return (
+    ts.isIdentifier(call.expression) &&
+    (call.expression.text === "int" || call.expression.text === "uint")
+  );
+}
+
+/**
+ * Option B: an integer-valued numeric literal keeps its natural CEL `int`
+ * form only where it is consumed in place by a heterogeneous-safe operator
+ * (comparison/equality) or is genuinely required to be int (bitwise operand,
+ * `~`, list index, `int()`/`uint()` argument). Everywhere it could flow into
+ * arithmetic — where CEL's missing `int + double` overload would error — it
+ * emits as a `double`. Purely local: inspect the immediate parent, skipping
+ * transparent wrappers (parens / `as` / `satisfies` / `!`).
+ */
+function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
+  let child: ts.Node = node;
+  let parent: ts.Node = node.parent;
+  while (isTransparentNumericParent(parent)) {
+    child = parent;
+    parent = parent.parent;
+  }
+  if (ts.isBinaryExpression(parent)) {
+    const kind = parent.operatorToken.kind;
+    return (
+      (COMPARISON_EQUALITY_OPS.has(kind) || INT_OPERAND_BINARY_OPS.has(kind)) &&
+      (parent.left === child || parent.right === child)
+    );
+  }
+  if (
+    ts.isPrefixUnaryExpression(parent) &&
+    parent.operator === ts.SyntaxKind.TildeToken &&
+    parent.operand === child
+  ) {
+    return true;
+  }
+  if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child) {
+    return true;
+  }
+  return (
+    ts.isCallExpression(parent) &&
+    isIntOrUintCallee(parent) &&
+    parent.arguments.includes(child as ts.Expression)
+  );
+}
+
 function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment {
   const normalized = normalizeNumericLiteral(node.text);
   if (isNonFiniteNumericLiteral(normalized)) {
@@ -2642,6 +2720,12 @@ function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment
       ),
     );
     return EMPTY_FRAGMENT;
+  }
+  // TS `number` is a double. A pure-digit (CEL-int) literal emits as a double
+  // unless its position keeps it int (option B). Exponent/decimal normalized
+  // forms are already CEL doubles, so only `/^\d+$/` needs the `.0` suffix.
+  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node)) {
+    return frag(`${normalized}.0`, locOf(node));
   }
   return frag(normalized, locOf(node));
 }
