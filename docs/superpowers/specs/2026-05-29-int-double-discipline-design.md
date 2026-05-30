@@ -23,7 +23,7 @@ Consequences, all decided:
 
 1. **Computation is double-domain.** All arithmetic (`+ - * /`) happens in CEL `double`. `/` is always real division, so `1 / 2` → `0.5`. The canonical `int`-division bug does not need solving — it disappears.
 2. **Double arithmetic is bit-identical JS↔CEL.** Both are IEEE-754 binary64, so `a + b`, `a * b`, `a / b` produce identical bits at every magnitude, including past 2^53 and at `Infinity`. There is **no arithmetic divergence** in this model — the float carve-out granted by the project goal is not even exercised.
-3. **`int64` is a boundary concept, never an arithmetic mode.** A value becomes an integer only through an explicit, author-visible coercion (`int(x, hint)` / `uint(x, hint)`), typically as a final step. celscript never performs integer-truncating arithmetic on the author's behalf.
+3. **`int64` is a boundary concept, never an arithmetic mode.** A value becomes an integer only through an explicit, author-visible coercion (`int(x)` / `uint(x)`, rounding `HALF_UP`), typically as a final step. celscript never performs integer-truncating arithmetic on the author's behalf.
 4. **Host contract:** `number` Context fields are supplied to the CEL evaluator as `double`. This lets emitted CEL stay clean (no defensive casts). A host field that is genuinely a large exact `int64` (a Snowflake/DB ID, a nanosecond timestamp) must **not** be typed `number` — see *Ranges & limitations*.
 
 We explicitly reject the alternatives: **Path B** (reject ambiguous int/double seams, force casts everywhere — heavy author burden, major migration) and a **two-world `Int64` brand** (exact int-domain arithmetic — reintroduces an overflow-divergence class and leaks CEL internals into Context types). Both are recorded as out of scope below.
@@ -48,31 +48,24 @@ We explicitly reject the alternatives: **Path B** (reject ambiguous int/double s
 | `a % b` where both operands are statically integer (int-valued literals or `int()`-coerced) | `<a> % <b>` (`mod_int64`) | `5 % 2` → `5 % 2` (= 1, matches JS). |
 | `a < b`, `<=`, `>`, `>=`, `===`, `!==` | identical | heterogeneous-safe at runtime; literals follow the literal rule above. |
 
-### Coercion to `int64`: `int(x, hint)` / `uint(x, hint)`
+### Coercion to `int64`: `int(x)` / `uint(x)`
 
-`int` and `uint` (whitelisted celscript builtins) gain an **optional rounding hint** — a string-literal argument `∈ {"trunc", "floor", "ceil", "round"}`:
-
-| Call | Lowers to | Rounding |
-|---|---|---|
-| `int(x, "trunc")`, or `int(x)` where `x` is statically integer-valued | `int(<x>)` | toward zero (CEL native) |
-| `int(x, "floor")` | `int(math.floor(<x>))` | toward −∞ |
-| `int(x, "ceil")` | `int(math.ceil(<x>))` | toward +∞ |
-| `int(x, "round")` | `int(math.round(<x>))` | **half away from zero** (CEL native) |
+`int` / `uint` (whitelisted celscript builtins) coerce a `double` to `int64` / `uint64`, **rounding `HALF_UP`** (nearest; ties away from zero) — lowered to `int(math.round(<x>))` / `uint(math.round(<x>))`. This is friendlier than CEL's native truncating `int()` and matches the lay expectation that "convert to integer" rounds.
 
 Rules:
 
-- **The hint is required when `x` is not statically integer-valued.** Bare `int(ctx.x)` on a possibly-fractional `double` is rejected (`CEL001`, "specify a rounding mode: `int(x, \"round\")` …") — this kills silent-truncation surprises. `int(5)` needs no hint.
-- **"Statically integer-valued"** means an expression the compiler can prove yields an integer without rounding: an integer-valued numeric literal, an `int()` / `uint()` result, or a result of the integer-producing `Math` family that already rounds (`Math.floor` / `Math.ceil` / `Math.round` / `Math.trunc`). Everything else (a bare `number` field, a `/` result, an arbitrary arithmetic expression) is treated as possibly-fractional and requires the hint.
-- `int(x, "round")` uses **CEL** rounding (half away from zero), which differs from JS `Math.round` (half toward +∞) on negative ties. This is documented. An author who wants JS tie semantics writes `int(Math.round(x))` — `Math.round` keeps its faithful JS lowering, so the two tools are distinct and clearly labeled.
+- **Rounding mode is `HALF_UP` only, for now.** A configurable rounding-mode argument (the Java-style `RoundingMode` vocabulary — `DOWN`/`FLOOR`/`CEILING`/`HALF_UP`/`UP`/`HALF_DOWN`/`HALF_EVEN`/`UNNECESSARY`) is **deferred** and tracked in [#106](https://github.com/mike-north/celscript/issues/106). The initial release ships `HALF_UP` with no mode parameter.
+- **CEL `math.round` is `HALF_UP`** (half away from zero), which differs from JS `Math.round` (half toward +∞) on negative ties. An author who specifically wants JS tie semantics composes `int(Math.round(x))` — `Math.round` keeps its faithful JS lowering, so the two tools stay distinct.
+- **Integer-valued operands are unaffected:** `math.round` of an integer is itself, and integer-valued *literals* in int-required slots emit directly as int via the literal rule (skipping the `math.round` wrapper) — `int(5)` → `5`.
 - `uint` behaves identically, additionally rejecting statically-negative operands (existing behavior).
-- The hint is celscript-only sugar; it never appears in emitted CEL.
+- Overflow (`|x| ≥ 2^63`) still throws at the `int(...)` cast — see *Ranges & limitations*.
 
 ### List indexing
 
 `index_list` is `(list, int) -> A`, so a list index must be `int`.
 
 - **Integer-valued literal index** → emitted as CEL `int` (smart detection). `arr[0]`, `tuple[1]` compile unchanged.
-- **Dynamic / non-integer index** → **require explicit `arr[int(ctx.n, hint)]`**. `arr[ctx.n]` (n is `double`) is rejected (`CEL001`), consistent with "`int64` is always an explicit step." This is a behavior change (`arr[n]` compiles today); dynamic list indices are rare in policy code.
+- **Dynamic / non-integer index** → **require explicit `arr[int(ctx.n)]`**. `arr[ctx.n]` (n is `double`) is rejected (`CEL001`), consistent with "`int64` is always an explicit step." This is a behavior change (`arr[n]` compiles today); dynamic list indices are rare in policy code. (Note: `int()` here rounds `HALF_UP`; an author wanting a different rounding for an index computes it explicitly until #106 lands.)
 
 (String indexing and numeric map keys are already rejected — PRs #92, #95 — and are unaffected.)
 
@@ -102,8 +95,8 @@ Both are recorded alongside the limitations in `docs/js-cel-divergences.md`, wit
 
 ## Surface changes
 
-- **`@mike-north/celscript-core`:** `int` / `uint` type signatures gain the optional `hint` parameter (string-literal union). `Number(x)` → `double(x)` mapping is unchanged (consistent with `number = double`).
-- **Compiler (`packages/compiler`):** literal-emission rule; `/` already passes through (now always double via operand emission); `%` rejection; `int`/`uint` hint lowering + "hint required" diagnostic; dynamic-list-index rejection. Diagnostics reuse `CEL001 DISALLOWED_SYNTAX` with targeted messages and a `helpUri` into the divergences doc (consistent with recent work); no new diagnostic code is required (Path B's `CEL014` is not used).
+- **`@mike-north/celscript-core`:** no `int` / `uint` signature change for the initial release (the configurable `hint` parameter is deferred to #106). `Number(x)` → `double(x)` mapping is unchanged (consistent with `number = double`).
+- **Compiler (`packages/compiler`):** literal-emission rule; `/` already passes through (now always double via operand emission); `%` rejection; `int`/`uint` HALF_UP-rounding lowering (`int(math.round(x))`); dynamic-list-index rejection. Diagnostics reuse `CEL001 DISALLOWED_SYNTAX` with targeted messages and a `helpUri` into the divergences doc (consistent with recent work); no new diagnostic code is required (Path B's `CEL014` is not used).
 - **ESLint plugin:** new `no-unsafe-int-coercion` rule (literal `≥ 2^63` → `int(...)`).
 - **Docs:** `spec/10-subset.md`, `spec/20-lowering.md` (numeric section), `docs/supported-features.md`, `docs/js-cel-divergences.md` (the `> 2^53` / decimal limitations + escape hatches), `docs/ecma262-coverage.md`.
 
@@ -114,7 +107,7 @@ Behavior changes that affect already-compiling snippets:
 - `1 / 2` and similar integer-literal divisions change result from `0` to `0.5` (**bug fix** — restores P1).
 - Arithmetic with integer literals re-emits with double literals (`x + 1` → `x + 1.0`); under the uniform-literal rule, comparisons too (`age >= 18` → `age >= 18.0`).
 - `%` on `number` operands and dynamic list indices now require explicit `int(...)`.
-- Bare `int(fractionalExpr)` now requires a rounding hint.
+- `int(x)` / `uint(x)` now **round `HALF_UP`** (lower to `int(math.round(x))`) instead of CEL's native truncation toward zero. Authors who relied on truncation must compose `int(math.floor(...))` (or wait for #106's `DOWN` mode).
 
 This is a **minor** bump framed as correctness (the prior behavior was a P1 violation), with the changes called out in the changeset. If the literal re-emission churn is judged too disruptive, the comparison-literal-stays-int option narrows it.
 
@@ -123,10 +116,12 @@ This is a **minor** bump framed as correctness (the prior behavior was a P1 viol
 - **Path B** (compile-time rejection of mixed int/double seams + mandatory casts).
 - **Two-world `Int64` brand** for exact int-domain arithmetic inside zones.
 - **Building** the bigint / decimal bound-utility extensions (documented escape hatches only).
+- **Configurable `int()`/`uint()` rounding modes** (the Java-style `RoundingMode` vocabulary) — shipping `HALF_UP` only; the rest is tracked in [#106](https://github.com/mike-north/celscript/issues/106).
 
 ## Testing strategy
 
-- Compiler conformance: per-operator lowering (`/` → real division; `%` accept/reject; literal emission; `int`/`uint` hint table; dynamic-index rejection), each assertion traced to this spec.
-- Negative tests: bare `int(fractional)` rejected; `%` on `number` rejected; dynamic list index rejected; `≥ 2^63` literal handling.
+- Compiler conformance: per-operator lowering (`/` → real division; `%` accept/reject; literal emission; `int`/`uint` HALF_UP rounding → `int(math.round(x))`; dynamic-index rejection), each assertion traced to this spec.
+- `int(x)` HALF_UP behavior: `int(2.5)` → `3`, `int(2.4)` → `2`, `int(-2.5)` → `-3` (via `int(math.round(x))`); integer literal `int(5)` → `5` (no `math.round` wrapper).
+- Negative tests: `%` on `number` rejected; dynamic list index rejected; `≥ 2^63` literal handling.
 - ESLint: `no-unsafe-int-coercion` valid/invalid cases.
 - Spec-reference comment at the top of the numeric test block linking this doc.
