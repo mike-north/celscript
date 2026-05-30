@@ -112,13 +112,23 @@ const INT_OPERAND_BINARY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.PercentToken,
 ]);
 
+// Transparent for int-vs-double classification: parens / casts / `!`, AND
+// unary +/- (negation/identity does not change whether the inner literal is
+// int or double in its enclosing position).
 function isTransparentNumericParent(node: ts.Node): boolean {
-  return (
+  if (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isTypeAssertionExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node)
+  ) {
+    return true;
+  }
+  return (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.MinusToken ||
+      node.operator === ts.SyntaxKind.PlusToken)
   );
 }
 
@@ -128,6 +138,17 @@ function isIntOrUintCallee(call: ts.CallExpression): boolean {
     (call.expression.text === "int" || call.expression.text === "uint")
   );
 }
+
+// CEL strings-extension methods whose numeric arguments are int indices /
+// offsets. (`.split` is handled separately — only its 2nd arg, the limit,
+// is an int.)
+const STRING_INT_INDEX_METHODS = new Set([
+  "substring",
+  "slice",
+  "charAt",
+  "indexOf",
+  "lastIndexOf",
+]);
 
 /**
  * Option B: an integer-valued numeric literal keeps its natural CEL `int`
@@ -163,11 +184,22 @@ function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
   if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child) {
     return true;
   }
-  return (
-    ts.isCallExpression(parent) &&
-    isIntOrUintCallee(parent) &&
-    parent.arguments.includes(child as ts.Expression)
-  );
+  if (ts.isCallExpression(parent)) {
+    // int() / uint() argument
+    if (isIntOrUintCallee(parent) && parent.arguments.includes(child as ts.Expression)) {
+      return true;
+    }
+    // strings-extension int index/offset/limit arguments
+    if (ts.isPropertyAccessExpression(parent.expression)) {
+      const method = parent.expression.name.text;
+      const argIndex = parent.arguments.indexOf(child as ts.Expression);
+      if (argIndex >= 0) {
+        if (STRING_INT_INDEX_METHODS.has(method)) return true; // any numeric arg is an index/offset
+        if (method === "split" && argIndex === 1) return true; // split(separator, limit)
+      }
+    }
+  }
+  return false;
 }
 ```
 

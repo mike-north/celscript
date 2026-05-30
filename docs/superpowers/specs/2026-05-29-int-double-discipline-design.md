@@ -37,8 +37,12 @@ A **decimal** literal (`1.5`) always emits as CEL `double`. An **integer-valued*
 | Position of the integer-valued literal `N` | Emission | Example |
 |---|---|---|
 | Direct operand of a comparison/equality operator (`<` `<=` `>` `>=` `===` `!==`) | CEL `int` | `ctx.age >= 18` → `age >= 18` |
-| Int-required slot: list index, bitwise operand, `int()` / `uint()` argument | CEL `int` | `arr[0]` → `arr[0]` |
-| Everything else — arithmetic operand, list/array element, object value, `const` initializer, ternary branch, function/macro argument, template interpolation, standalone | CEL `double` | `ctx.price + 1` → `price + 1.0`; `[1, 2, 3]` → `[1.0, 2.0, 3.0]` |
+| **Int-required slot** (CEL's overload there takes `int`) | CEL `int` | `arr[0]` → `arr[0]` |
+| Everything else — arithmetic operand, list/array element, object value, `const` initializer, ternary branch, non-int function/macro argument, template interpolation, standalone | CEL `double` | `ctx.price + 1` → `price + 1.0`; `[1, 2, 3]` → `[1.0, 2.0, 3.0]` |
+
+The **int-required slots** are, exhaustively: a list index (`arr[N]`); a bitwise operand or shift count (`& | ^ << >>` and the `~` operand); the `%` operands (Task 3); the `int()` / `uint()` argument; and the integer arguments of the CEL strings extension — `.substring`/`.slice`/`.charAt` indices, the `.indexOf`/`.lastIndexOf` offset, and the `.split` limit. CEL declares `int` overloads for all of these, so emitting a `double` there is a *no-such-overload runtime error*, not just noise.
+
+**Negation is transparent for classification.** A unary `+`/`-` wrapping a literal does not change whether the literal is `int` or `double` in its position — `arr[-1]` (rejected for other reasons) and `x << -1` classify the inner literal exactly as the bare literal would. The parent-walk skips unary `+`/`-` along with parens / `as` / `satisfies` / `!`.
 
 This is **option B** (decided): keep the natural `int` form only where the literal is *consumed in place* by a heterogeneous-safe operator (or genuinely required to be `int`); emit `double` everywhere a literal could otherwise *flow* into arithmetic.
 
