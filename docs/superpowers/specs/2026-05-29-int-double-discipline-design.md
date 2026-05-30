@@ -32,12 +32,21 @@ We explicitly reject the alternatives: **Path B** (reject ambiguous int/double s
 
 ### Literals
 
-| Position | Emission | Example |
-|---|---|---|
-| Numeric literal in an **int-required** slot (list index, bitwise operand, `int()`/`uint()` argument) where the literal is **integer-valued** | CEL `int` | `arr[0]` → `arr[0]` |
-| Every other `number` literal | CEL `double` | `18` → `18.0`, `1.5` → `1.5` |
+A **decimal** literal (`1.5`) always emits as CEL `double`. An **integer-valued** numeric literal `N` emits per position:
 
-**Open choice for review (output verbosity).** The safe, uniform rule above emits *all* `number` literals as doubles so an int-literal can never flow into arithmetic and trip the no-mixed-overload rule. Cost: noisier output (`age >= 18.0`) and notable test churn. The cleaner-but-trickier alternative is to let a literal that is **directly consumed by a comparison/equality operator** stay in natural `int` form (`age >= 18`), since it is consumed in place by a heterogeneous-safe operator and never flows into arithmetic. **Recommendation:** ship the uniform rule first (provably safe, simple), add the comparison-literal optimization later if output noise matters. *Decision needed: uniform-double, or comparison-literal-stays-int from the start?*
+| Position of the integer-valued literal `N` | Emission | Example |
+|---|---|---|
+| Direct operand of a comparison/equality operator (`<` `<=` `>` `>=` `===` `!==`) | CEL `int` | `ctx.age >= 18` → `age >= 18` |
+| Int-required slot: list index, bitwise operand, `int()` / `uint()` argument | CEL `int` | `arr[0]` → `arr[0]` |
+| Everything else — arithmetic operand, list/array element, object value, `const` initializer, ternary branch, function/macro argument, template interpolation, standalone | CEL `double` | `ctx.price + 1` → `price + 1.0`; `[1, 2, 3]` → `[1.0, 2.0, 3.0]` |
+
+This is **option B** (decided): keep the natural `int` form only where the literal is *consumed in place* by a heterogeneous-safe operator (or genuinely required to be `int`); emit `double` everywhere a literal could otherwise *flow* into arithmetic.
+
+**Why it's safe.** CEL's only numeric hazard is `int + double` (and `%`) in *arithmetic* — comparison/equality are heterogeneous-safe at runtime. A literal that is a direct comparison/equality operand produces a `bool` and never flows anywhere, so leaving it `int` cannot reach an arithmetic site. A literal in any position from which it *could* flow (bound to a `const`, an element of a list that may be indexed, an arithmetic operand) defaults to `double`, closing the hazard. The check is purely **local** — inspect the literal's immediate parent node — not a flow analysis.
+
+**Mixed expressions resolve per-literal.** In `ctx.x * 2 >= 10`, the `2` is an arithmetic operand → `double`, and the `10` is a comparison operand → `int`: `x * 2.0 >= 10` (the `double >= int` comparison is heterogeneous-safe). Each literal is classified by its own parent.
+
+This needs **excellent test coverage** — see *Testing strategy* for the required position matrix.
 
 ### Operators
 
@@ -105,11 +114,11 @@ Both are recorded alongside the limitations in `docs/js-cel-divergences.md`, wit
 Behavior changes that affect already-compiling snippets:
 
 - `1 / 2` and similar integer-literal divisions change result from `0` to `0.5` (**bug fix** — restores P1).
-- Arithmetic with integer literals re-emits with double literals (`x + 1` → `x + 1.0`); under the uniform-literal rule, comparisons too (`age >= 18` → `age >= 18.0`).
+- Arithmetic with integer literals re-emits with double literals (`x + 1` → `x + 1.0`). Under option B, comparison/equality literals keep their natural form (`age >= 18` is unchanged), so churn is contained to arithmetic/collection/binding positions.
 - `%` on `number` operands and dynamic list indices now require explicit `int(...)`.
 - `int(x)` / `uint(x)` now **round `HALF_UP`** (lower to `int(math.round(x))`) instead of CEL's native truncation toward zero. Authors who relied on truncation must compose `int(math.floor(...))` (or wait for #106's `DOWN` mode).
 
-This is a **minor** bump framed as correctness (the prior behavior was a P1 violation), with the changes called out in the changeset. If the literal re-emission churn is judged too disruptive, the comparison-literal-stays-int option narrows it.
+This is a **minor** bump framed as correctness (the prior behavior was a P1 violation), with the changes called out in the changeset.
 
 ## Out of scope (recorded, not chosen)
 
@@ -120,8 +129,21 @@ This is a **minor** bump framed as correctness (the prior behavior was a P1 viol
 
 ## Testing strategy
 
-- Compiler conformance: per-operator lowering (`/` → real division; `%` accept/reject; literal emission; `int`/`uint` HALF_UP rounding → `int(math.round(x))`; dynamic-index rejection), each assertion traced to this spec.
+Excellent coverage of literal emission (option B) is a first-class requirement, because the rule is per-position and a miss is a runtime CEL error, not just a wrong value.
+
+- **Literal-emission position matrix** — one assertion per position, both an integer-valued and (where applicable) a decimal literal:
+  - comparison operands (`>=`, `>`, `<`, `<=`) → `int`: `ctx.age >= 18` → `age >= 18`
+  - equality operands (`===`, `!==`) → `int`: `ctx.n === 0` → `n == 0`
+  - arithmetic operands (`+`, `-`, `*`, `/`) → `double`: `ctx.price + 1` → `price + 1.0`; `1 / 2` → `1.0 / 2.0`
+  - list/array element → `double`: `[1, 2, 3]` → `[1.0, 2.0, 3.0]`
+  - object value, ternary branch, function/macro argument, template interpolation, standalone return → `double`
+  - `const` initializer → `double`, **and** a flow test: `const n = 5; return ctx.price + n;` → `n` is `double`, no mixed-arithmetic error
+  - int-required slots → `int`: `arr[0]`; bitwise operand; `int(5)`
+  - **mixed expression** → per-literal: `ctx.x * 2 >= 10` → `x * 2.0 >= 10`
+  - nested arithmetic in a comparison: `(ctx.a + 1) > 5` → `(a + 1.0) > 5`
+- Per-operator lowering: `/` → real division; `%` accept (statically-int operands) / reject (`number`); `int`/`uint` HALF_UP rounding → `int(math.round(x))`; dynamic-index rejection.
 - `int(x)` HALF_UP behavior: `int(2.5)` → `3`, `int(2.4)` → `2`, `int(-2.5)` → `-3` (via `int(math.round(x))`); integer literal `int(5)` → `5` (no `math.round` wrapper).
 - Negative tests: `%` on `number` rejected; dynamic list index rejected; `≥ 2^63` literal handling.
+- **Runtime equivalence (UAT against a real CEL evaluator):** for a representative set, evaluate both the TS source and the compiled CEL and assert equal values — especially the mixed-numeric cases (`double >= int`, `double == int`) that rely on CEL's heterogeneous comparison/equality, to prove the emitted CEL doesn't error and matches JS.
 - ESLint: `no-unsafe-int-coercion` valid/invalid cases.
 - Spec-reference comment at the top of the numeric test block linking this doc.
