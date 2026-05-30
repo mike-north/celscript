@@ -1341,8 +1341,8 @@ describe("compile — string method passthroughs", () => {
   });
   it("compiles .split(separator) and .split(separator, 0) identically", () => {
     expect(celOf('ctx.csv.split(",")')).toBe('csv.split(",")');
-    // `0` is a `.split()` argument (not int()/uint() arg) → emits as double.
-    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0.0)');
+    // `0` is the `split` limit — CEL strings-ext `split(string, int)` → stays int.
+    expect(celOf('ctx.csv.split(",", 0)')).toBe('csv.split(",", 0)');
   });
   it("rejects .split() forms whose JS defaults, coercions, or limits do not survive in CEL", () => {
     for (const expr of [
@@ -1473,10 +1473,10 @@ describe("compile — string method passthroughs", () => {
 
 describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("passes .substring(start) and .substring(start, end) through", () => {
-    // Integer arguments to .substring() are not int()/uint() args → double.
-    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2.0)");
-    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1.0, 4.0)");
-    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000.0)");
+    // CEL strings-ext `substring(string, int)` / `(string, int, int)` → int args stay int.
+    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1, 4)");
+    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000)");
   });
   it("rejects .substring() forms whose JS defaults or clamps do not survive in CEL", () => {
     for (const expr of [
@@ -1537,9 +1537,9 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("passes .charAt(i) through (cel-go strings ext has it)", () => {
-    // Integer arguments to .charAt() are not int()/uint() args → double.
-    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0.0)");
-    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170.0)");
+    // CEL strings-ext `charAt(string, int)` → int arg stays int.
+    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
+    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170)");
   });
   it("rejects .charAt() forms whose JS defaults or empty-string fallback do not survive in CEL", () => {
     for (const expr of [
@@ -1597,16 +1597,16 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   });
   it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
     expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
-    // Integer `from` argument is not int()/uint() arg → double.
-    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3.0)');
+    // CEL strings-ext `indexOf(string, string, int)` → int `from` stays int.
+    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
     expect(celOf('ctx.s.indexOf("x", 0b1010_1010)')).toBe(
-      's.indexOf("x", 170.0)'
+      's.indexOf("x", 170)'
     );
   });
   it("passes .lastIndexOf(sub) and .lastIndexOf(sub, from) through", () => {
     expect(celOf('ctx.s.lastIndexOf("x")')).toBe('s.lastIndexOf("x")');
-    // Integer `from` argument is not int()/uint() arg → double.
-    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3.0)');
+    // CEL strings-ext `lastIndexOf(string, string, int)` → int `from` stays int.
+    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3)');
   });
   it("rejects .indexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
     for (const expr of [
@@ -1685,14 +1685,13 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
-    // Integer arguments to .substring() (rewritten from .slice()) are not
-    // int()/uint() args → double per option B.
-    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2.0)");
-    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1.0, 4.0)");
+    // The rewritten `substring` args are CEL strings-ext int positions → stay int.
+    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
     expect(celOf("ctx.s.slice(1_000, 1_001)")).toBe(
-      "s.substring(1000.0, 1001.0)"
+      "s.substring(1000, 1001)"
     );
-    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16.0, 32.0)");
+    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16, 32)");
     // Variable args pass through unchanged in shape
     expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
   });
@@ -1973,8 +1972,8 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  return ctx.roles.some((r) => {\n    const normalized = r.substring(0, 5);\n    return normalized === "admin";\n  });`
       )
-    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
-    ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0.0, 5.0), normalized == "admin"))');
+    // `0` and `5` are CEL strings-ext int args → stay int.
+    ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0, 5), normalized == "admin"))');
   });
 
   it("nests cel.bind inside a .map() callback", () => {
@@ -1991,9 +1990,9 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
       celOfBlock(
         `  return ctx.items.filter((i) => {\n    const cleaned = i.name.substring(0, 5);\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
       )
-    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
+    // `0` and `5` are CEL strings-ext int args → stay int.
     ).toBe(
-      'items.filter(i, cel.bind(cleaned, i.name.substring(0.0, 5.0), cel.bind(matches, cleaned == "ADMIN", matches)))'
+      'items.filter(i, cel.bind(cleaned, i.name.substring(0, 5), cel.bind(matches, cleaned == "ADMIN", matches)))'
     );
   });
 
@@ -2547,8 +2546,8 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
         "{ name: string; q: string }",
         "ctx.name.substring(0, 5).includes(ctx.q)",
       ),
-    // `0` and `5` are .substring() arguments (not int()/uint() args) → double.
-    ).toBe("name.substring(0.0, 5.0).contains(q)");
+    // `0` and `5` are CEL strings-ext int args → stay int.
+    ).toBe("name.substring(0, 5).contains(q)");
   });
 });
 
@@ -3409,15 +3408,12 @@ describe("compile — bitwise operators (math extension)", () => {
   });
   it("keeps statically safe integer literals in bitwise operators", () => {
     // Literal operands of bitwise operators (INT_OPERAND_BINARY_OPS) keep int form.
+    // Unary +/- are transparent, so `-1` in a bitwise position still stays int.
     expect(celOf("1 & 3")).toBe("math.bitAnd(1, 3)");
     expect(celOf("1 << 30")).toBe("math.bitShiftLeft(1, 30)");
-    // `-1 << 1`: the `1` inside unary minus is NOT a direct bitwise operand —
-    // its AST parent is PrefixUnaryExpression(-), not the `<<` binary expression.
-    // So `1` → `1.0` per option B, making `-1.0`.
-    expect(celOf("-1 << 1")).toBe("math.bitShiftLeft(-1.0, 1)");
+    expect(celOf("-1 << 1")).toBe("math.bitShiftLeft(-1, 1)");
     expect(celOf("8 >> 1")).toBe("math.bitShiftRight(8, 1)");
-    // `~-1`: the `1` inside `-` inside `~` — same situation, `1` → `1.0`.
-    expect(celOf("~-1")).toBe("math.bitNot(-1.0)");
+    expect(celOf("~-1")).toBe("math.bitNot(-1)");
   });
   it("rejects static bitwise operands that would rely on JavaScript 32-bit coercion", () => {
     for (const r of [
@@ -6546,5 +6542,20 @@ describe("compile — numeric literal emission (int/double)", () => {
   });
   it("decimal literal is unchanged", () => {
     expect(celOf("1.5")).toBe("1.5");
+  });
+  it("string method index args stay int", () => {
+    // CEL strings-ext overloads take int positions — double would be no-such-overload.
+    expect(celOfTyped("{ s: string }", "ctx.s.substring(2)")).toBe("s.substring(2)");
+    expect(celOfTyped("{ s: string }", "ctx.s.charAt(0)")).toBe("s.charAt(0)");
+    expect(celOfTyped("{ s: string }", 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+  it("split limit stays int", () => {
+    // CEL strings-ext `split(string, int)` → limit is int.
+    expect(celOfTyped("{ s: string }", 'ctx.s.split(",", 0)')).toBe('s.split(",", 0)');
+  });
+  it("negated literal in a bitwise position stays int", () => {
+    // Unary minus is transparent: `-1` in a `~` position keeps int form.
+    // `~-1` → the `1` walks through minus (transparent) to tilde → int.
+    expect(celOf("~-1")).toBe("math.bitNot(-1)");
   });
 });

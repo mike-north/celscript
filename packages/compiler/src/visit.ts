@@ -2642,13 +2642,34 @@ const INT_OPERAND_BINARY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.PercentToken,
 ]);
 
+// String methods whose numeric arguments CEL treats as `int` offsets/indices.
+// CEL's strings extension overloads are typed (string, int) → string/int, so
+// passing a `double` here would be a no-such-overload runtime error.
+const STRING_INT_INDEX_METHODS = new Set([
+  "substring",
+  "slice",
+  "charAt",
+  "indexOf",
+  "lastIndexOf",
+]);
+
 function isTransparentNumericParent(node: ts.Node): boolean {
-  return (
+  if (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isTypeAssertionExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node)
+  ) {
+    return true;
+  }
+  // Unary +/- are identity / negation — they do not change int-vs-double
+  // classification. A literal inside `-x` is int iff `-x` is in an int
+  // position, so treat them as transparent wrappers.
+  return (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.MinusToken ||
+      node.operator === ts.SyntaxKind.PlusToken)
   );
 }
 
@@ -2692,11 +2713,20 @@ function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
   if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child) {
     return true;
   }
-  return (
-    ts.isCallExpression(parent) &&
-    isIntOrUintCallee(parent) &&
-    parent.arguments.includes(child as ts.Expression)
-  );
+  if (ts.isCallExpression(parent)) {
+    if (isIntOrUintCallee(parent) && parent.arguments.includes(child as ts.Expression)) {
+      return true;
+    }
+    if (ts.isPropertyAccessExpression(parent.expression)) {
+      const method = parent.expression.name.text;
+      const argIndex = parent.arguments.indexOf(child as ts.Expression);
+      if (argIndex >= 0) {
+        if (STRING_INT_INDEX_METHODS.has(method)) return true; // index/offset args are int
+        if (method === "split" && argIndex === 1) return true; // split(separator, limit) — limit is int
+      }
+    }
+  }
+  return false;
 }
 
 function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment {
