@@ -1898,7 +1898,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           // Numeric (possibly fractional) → round HALF_UP via math.round.
           // Opaque/unknown → pass through (best effort; runtime type unknown).
           // Note: typeHasKnownStringCastSemantics returns true for number types
-          // (String(5) is valid in JS/CEL), so we detect "string arg" via
+          // (numbers are castable to string), so we detect "string arg" via
           // typeHasStringValueSemantics (the arg IS a string, not just castable).
           const roundsNeeded =
             !producesIntegerValue(arg) &&

@@ -7184,6 +7184,17 @@ describe("compile — G5: String(number) / template number formatting (value-equ
     expect(celOf("String(1e-7)")).toBe('"1e-7"');
   });
 
+  it("emits exact JS String() result for a negative integer literal", () => {
+    // Hand-derived: String(-5) in JS → "-5"
+    expect(celOf("String(-5)")).toBe('"-5"');
+  });
+
+  it("emits exact JS String() result at the scientific-notation boundary (1e21)", () => {
+    // Hand-derived: String(1e21) in JS → "1e+21" (JS switches to exponent at 1e21);
+    // emitting the JS string verbatim guarantees equivalence regardless of CEL formatting.
+    expect(celOf("String(1e21)")).toBe('"1e+21"');
+  });
+
   // ── Template literal: static numeric literal → fuse as string literal ──
 
   it("emits static numeric literal in template as fused CEL string literal", () => {
@@ -7220,6 +7231,22 @@ describe("compile — G5: String(number) / template number formatting (value-equ
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     // Message should mention int(x) as escape hatch
     expect(d?.message).toMatch(/int\(/);
+  });
+
+  // ── number | null union → reject (the number branch diverges; must NOT fall
+  //    into the G4 null-guard ternary, which would emit string(double) for the
+  //    non-null branch). Guards the dispatch order in emitToStringFragment. ──
+
+  it("rejects String(ctx.val) for a number|null union (number branch cannot be safely cast)", () => {
+    const r = compileTyped("{ val: number | null }", "String(ctx.val)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects template interpolation of a number|null union", () => {
+    const r = compileTyped("{ val: number | null }", "`v=${ctx.val}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
 
   // ── int()/uint()-wrapped arg → accepted (CEL string(int) is decimal, matches JS) ──
