@@ -140,6 +140,38 @@ ctx.action === "read";  // instead of inspecting runtime classes
 
 ---
 
+## Residual divergences (accepted, but watch the runtime edge cases)
+
+Everything above is **rejected** at compile time. The two cases below are **accepted** — they lower to CEL and are equivalent for almost all inputs — but they have a rare runtime edge case that the compiler *cannot detect statically* (the divergent value can only arrive at evaluation time). Rejecting the common, safe form would be disproportionate, so celscript lowers them and documents the edge here. Both involve special IEEE-754 float values (`NaN`, `-0`) that **cannot be expressed in JSON**, so they only occur when the host injects such a value directly into the evaluation context.
+
+### `NaN` membership in `Array.prototype.includes`
+
+```ts
+ctx.items.includes(ctx.n); // items: number[], n: number
+//                          → n in items
+```
+
+**The edge case.** JavaScript `Array.prototype.includes` uses *SameValueZero*, under which `NaN` is considered equal to itself — so `[NaN].includes(NaN)` is `true`. CEL's `in` uses standard equality (IEEE-754), under which `NaN != NaN` — so `NaN in [NaN]` is `false`. The two disagree **only** when a `NaN` is present on both sides.
+
+**Write instead** (if a `NaN` could appear and you need JS semantics): compare with strict equality, which agrees in both languages (`NaN === NaN` is `false` in JS and CEL alike):
+
+```ts
+ctx.items.some((x) => x === ctx.n); // agrees with CEL for every input, including NaN
+```
+
+### Signed-zero in `Math.sign` / `Math.min` / `Math.max`
+
+```ts
+Math.sign(ctx.x);          // → math.sign(x)
+Math.min(ctx.a, ctx.b);    // → math.least(a, b)
+```
+
+**The edge case.** JavaScript distinguishes `-0` from `0`: `Math.sign(-0)` is `-0`, and `Math.min(-0, 0)` is `-0`. CEL's `math.sign` / `math.least` / `math.greatest` normalize the sign of zero, returning `0`. A *static* `-0` literal in these positions is already rejected; the residual case is a `-0` that arrives as a runtime context value, which can't be detected at compile time.
+
+There is no rewrite that recovers the `-0` distinction in CEL — if your policy depends on the sign of zero, compute it at the host boundary before entering the zone.
+
+---
+
 ## Related
 
 - [`spec/00-principles.md`](../spec/00-principles.md) — the value-equivalence principle (P1) these rejections enforce.
