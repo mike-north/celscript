@@ -2410,14 +2410,13 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
 });
 
 describe("compile — type casts (Tier 1 batch D)", () => {
-  it("compiles JS-style String(x) for statically string, number, and boolean operands", () => {
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.s)")).toBe(
+  it("compiles JS-style String(x) for statically string and boolean operands", () => {
+    // number is no longer a safe operand for dynamic values — see G5 describe block.
+    // string(string) and string(bool) match CEL semantics exactly.
+    expect(celOfTyped("{ s: string; flag: boolean }", "String(ctx.s)")).toBe(
       "string(s)"
     );
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.n)")).toBe(
-      "string(n)"
-    );
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.flag)")).toBe(
+    expect(celOfTyped("{ s: string; flag: boolean }", "String(ctx.flag)")).toBe(
       "string(flag)"
     );
   });
@@ -2433,6 +2432,8 @@ describe("compile — type casts (Tier 1 batch D)", () => {
   });
   it("rejects JS-style casts that rely on JavaScript-only coercion semantics", () => {
     for (const expr of [
+      // G5: dynamic number/double arg now rejected (JS/CEL number-to-string formatting diverges)
+      "String(ctx.n)",
       "String(ctx.items)",
       "String(ctx.record)",
       "String(ctx.value)",
@@ -2461,9 +2462,11 @@ describe("compile — type casts (Tier 1 batch D)", () => {
     // `0` inside `-0` is not in a comparison/bitwise/index/int()-arg context → double.
     expect(celOf("double(-0)")).toBe("double(-0.0)");
   });
-  it("composes a cast with a method call", () => {
-    expect(celOfTyped("{ n: number }", 'String(ctx.n).startsWith("v")')).toBe(
-      'string(n).startsWith("v")'
+  it("composes a cast with a method call (string operand)", () => {
+    // String(ctx.s) for a string field still emits string(s), and method chaining works.
+    // Note: String(ctx.n) for a dynamic number is rejected (G5 — number-to-string diverges).
+    expect(celOfTyped("{ s: string }", 'String(ctx.s).startsWith("v")')).toBe(
+      'string(s).startsWith("v")'
     );
   });
   it("rejects a zero-argument cast", () => {
@@ -2884,29 +2887,32 @@ describe("compile — template literal cast pruning (Tier 2 batch K)", () => {
   it("drops `string(...)` when the operand is already typed string", () => {
     expect(celOfTyped("{ name: string }", "`hi ${ctx.name}`")).toBe('"hi " + name');
   });
-  it("keeps `string(...)` for non-string operands", () => {
-    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  it("keeps `string(...)` for boolean operands (string(bool) is safe in CEL)", () => {
+    // Note: dynamic number operands are now rejected (G5). Boolean is still safe.
+    expect(celOfTyped("{ flag: boolean }", "`flag=${ctx.flag}`")).toBe('"flag=" + string(flag)');
   });
   it("keeps `string(...)` when no Ctx type is in scope (untyped fallback)", () => {
     expect(celOf("`hi ${ctx.name}`")).toBe('"hi " + string(name)');
   });
-  it("mixes typed and untyped operands within the same template", () => {
+  it("mixes typed string and typed boolean operands within the same template", () => {
+    // Note: dynamic number operands now reject (G5). Use boolean to test the mixed path.
     expect(
       celOfTyped(
-        "{ name: string; age: number }",
-        "`${ctx.name} is ${ctx.age}`"
+        "{ name: string; active: boolean }",
+        "`${ctx.name} is ${ctx.active}`"
       )
-    ).toBe('name + " is " + string(age)');
+    ).toBe('name + " is " + string(active)');
   });
   it("recognizes string-literal unions as string-like", () => {
     expect(
       celOfTyped('{ role: "admin" | "editor" }', "`role=${ctx.role}`")
     ).toBe('"role=" + role');
   });
-  it("does not drop the cast for a string|number union", () => {
-    expect(
-      celOfTyped("{ id: string | number }", "`id=${ctx.id}`")
-    ).toBe('"id=" + string(id)');
+  it("rejects a string|number union interpolation (number branch diverges in G5)", () => {
+    // The number branch of the union cannot be safely stringified via string() — reject.
+    const r = compileTyped("{ id: string | number }", "`id=${ctx.id}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
 });
 
@@ -2930,8 +2936,15 @@ describe("compile — template interpolation type guard (Tier 2 batch L)", () =>
       r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
     ).toBe(true);
   });
-  it("accepts interpolating a primitive (number)", () => {
-    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  it("rejects interpolating a dynamic number field (G5: JS/CEL number-to-string diverges)", () => {
+    // Dynamic number/double type is now rejected. Use int(ctx.n) or a static literal instead.
+    const r = compileTyped("{ n: number }", "`n=${ctx.n}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts interpolating a boolean primitive", () => {
+    expect(celOfTyped("{ flag: boolean }", "`flag=${ctx.flag}`")).toBe('"flag=" + string(flag)');
   });
   it("rejects interpolating values that may be undefined", () => {
     for (const r of [
@@ -6860,8 +6873,10 @@ describe("compile — numeric literal emission (int/double)", () => {
   it("object literal values become doubles", () => {
     expect(celOf("({ n: 1 })")).toBe('({"n": 1.0})');
   });
-  it("template interpolation operand becomes a double", () => {
-    expect(celOf("`n=${5}`")).toBe('"n=" + string(5.0)');
+  it("template interpolation of static integer literal emits exact JS String() result", () => {
+    // G5: static numeric literals in templates emit the JS String(value) result as a
+    // CEL string literal, not string(5.0). Hand-derived: String(5) in JS → "5".
+    expect(celOf("`n=${5}`")).toBe('"n=" + "5"');
   });
 });
 
@@ -7073,4 +7088,173 @@ describe("compile — G6: empty-string indexOf/lastIndexOf with offset rejected"
     expect(d?.message).toContain("clamp");
     expect(d?.message).toContain("CEL");
   });
-})
+});
+
+/**
+ * G5 — String(number) / `${number}` formatting divergence (P1).
+ *
+ * JS Number::toString and Go's strconv.FormatFloat (which CEL's string(double)
+ * uses) diverge at certain values: 1000000→ JS "1000000" vs CEL "1e+06",
+ * 1e20→ JS "100000000000000000000" vs CEL "1e+20", -0→ JS "0" vs CEL "-0".
+ *
+ * Fix:
+ *   - Static numeric literal arg → emit the exact JS String(value) result as a
+ *     CEL string literal (ensures equivalence regardless of Go formatting).
+ *   - Dynamic double-typed arg → reject with DISALLOWED_SYNTAX.
+ *   - int()/uint()-wrapped arg → kept (CEL string(int) uses decimal, matches JS).
+ *   - bool/string-typed arg → unchanged.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ * @see spec/20-lowering.md § String(X) lowering
+ */
+describe("compile — G5: String(number) / template number formatting (value-equivalence)", () => {
+  // ── Static numeric literal → emit exact JS String(value) as CEL string literal ──
+
+  it("emits exact JS String() result for static integer literal arg", () => {
+    // JS: String(5) === "5"; CEL string(5.0) === "5" but emit literal to be safe
+    // Hand-derived: String(5) in JS → "5"
+    expect(celOf("String(5)")).toBe('"5"');
+  });
+
+  it("emits exact JS String() result for static 1000000 (diverges from CEL string(double))", () => {
+    // Hand-derived: String(1000000) in JS → "1000000"
+    // CEL string(1e+06) would give "1e+06" — so we must emit the literal
+    expect(celOf("String(1000000)")).toBe('"1000000"');
+  });
+
+  it("emits exact JS String() result for 1e20 (large integer)", () => {
+    // Hand-derived: String(1e20) in JS → "100000000000000000000"
+    // CEL string(1e20) would give "1e+20"
+    expect(celOf("String(1e20)")).toBe('"100000000000000000000"');
+  });
+
+  it("emits exact JS String() result for String(-0) (zero sign divergence)", () => {
+    // Hand-derived: String(-0) in JS → "0" (negative zero stringifies as "0")
+    // CEL string(-0.0) gives "-0" (diverges)
+    expect(celOf("String(-0)")).toBe('"0"');
+  });
+
+  it("emits exact JS String() result for small fractional (1e-7)", () => {
+    // Hand-derived: String(1e-7) in JS → "1e-7"
+    // CEL string(1e-7) gives "1e-07" (different exponent format)
+    expect(celOf("String(1e-7)")).toBe('"1e-7"');
+  });
+
+  // ── Template literal: static numeric literal → fuse as string literal ──
+
+  it("emits static numeric literal in template as fused CEL string literal", () => {
+    // Hand-derived: String(5) → "5"; template `n=${5}` → "n=" + "5"
+    expect(celOf("`n=${5}`")).toBe('"n=" + "5"');
+  });
+
+  it("emits static 1000000 in template as fused CEL string literal", () => {
+    // Hand-derived: String(1000000) → "1000000"; template `v=${1000000}` → "v=" + "1000000"
+    expect(celOf("`v=${1000000}`")).toBe('"v=" + "1000000"');
+  });
+
+  it("emits interpolation-only template with static number as a plain string literal", () => {
+    // Hand-derived: String(1000000) → "1000000"; template `${1000000}` → "1000000"
+    expect(celOf("`${1000000}`")).toBe('"1000000"');
+  });
+
+  // ── Dynamic double-typed field → reject ──
+
+  it("rejects String(ctx.n) when n is a dynamic number/double type", () => {
+    const r = compileTyped("{ n: number }", "String(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects template interpolation of a dynamic number type", () => {
+    const r = compileTyped("{ n: number }", "`n=${ctx.n}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejection message explains the JS/CEL number-to-string formatting divergence", () => {
+    const r = compileTyped("{ n: number }", "String(ctx.n)");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    // Message should mention int(x) as escape hatch
+    expect(d?.message).toMatch(/int\(/);
+  });
+
+  // ── int()/uint()-wrapped arg → accepted (CEL string(int) is decimal, matches JS) ──
+
+  it("accepts String(int(ctx.n)) — int-wrapped arg escapes the number formatting restriction", () => {
+    // int(ctx.n) rounds and produces a CEL int; string(int) uses decimal — matches JS
+    expect(celOfTyped("{ n: number }", "String(int(ctx.n))")).toBe(
+      "string(int(math.round(n)))"
+    );
+  });
+
+  it("accepts template interpolation of int(ctx.n)", () => {
+    expect(celOfTyped("{ n: number }", "`n=${int(ctx.n)}`")).toBe(
+      '"n=" + string(int(math.round(n)))'
+    );
+  });
+
+  // ── Non-number types unchanged ──
+
+  it("String(ctx.b) (boolean) still emits string(b)", () => {
+    expect(celOfTyped("{ b: boolean }", "String(ctx.b)")).toBe("string(b)");
+  });
+
+  it("String(ctx.s) (string) still emits string(s)", () => {
+    expect(celOfTyped("{ s: string }", "String(ctx.s)")).toBe("string(s)");
+  });
+
+  it("template interpolation of string field is still cast-pruned to field reference", () => {
+    expect(celOfTyped("{ s: string }", "`v=${ctx.s}`")).toBe('"v=" + s');
+  });
+});
+
+/**
+ * G4 — Template / String() interpolation of null-typed values.
+ *
+ * CEL has no string(null) overload; JS String(null) === "null". The compiler
+ * must emit the literal "null" instead of the `string(x)` wrap for null-typed
+ * expressions. For nullable unions (T | null), it must emit a null-guard
+ * ternary so the non-null branch still uses the appropriate cast.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ */
+describe("compile — G4: null interpolation and String(null) (value-equivalence)", () => {
+  it("emits String(ctx.val) (val: null) as the literal \"null\"", () => {
+    // Hand-derived: JS String(null) === "null"; CEL has no string(null) overload
+    expect(celOfTyped("{ val: null }", "String(ctx.val)")).toBe('"null"');
+  });
+
+  it("emits template `v: ${ctx.val}` (val: null) as literal concatenation", () => {
+    // Hand-derived: JS `v: ${null}` === "v: null"
+    // Emits: "v: " + "null" (or fused "v: null")
+    const result = celOfTyped("{ val: null }", "`v: ${ctx.val}`");
+    // Accept either fused or unfused form — both are semantically correct CEL
+    expect(result === '"v: null"' || result === '"v: " + "null"').toBe(true);
+  });
+
+  it("emits template `${ctx.val}` (val: null) as the literal \"null\"", () => {
+    expect(celOfTyped("{ val: null }", "`${ctx.val}`")).toBe('"null"');
+  });
+
+  it("emits String(ctx.val) for boolean|null union with null-guard ternary", () => {
+    // string(bool) is safe for the non-null branch; null branch emits "null"
+    // Expected form: (val == null ? "null" : string(val))
+    expect(celOfTyped("{ val: boolean | null }", "String(ctx.val)")).toBe(
+      '(val == null ? "null" : string(val))'
+    );
+  });
+
+  it("emits template interpolation for string|null union with null-guard ternary", () => {
+    // string branch is already string-typed (no cast); null → "null"
+    // Expected form: (val == null ? "null" : val)
+    expect(celOfTyped("{ val: string | null }", "`id=${ctx.val}`")).toBe(
+      '"id=" + (val == null ? "null" : val)'
+    );
+  });
+
+  it("emits template interpolation for boolean|null union with null-guard ternary", () => {
+    expect(celOfTyped("{ val: boolean | null }", "`b=${ctx.val}`")).toBe(
+      '"b=" + (val == null ? "null" : string(val))'
+    );
+  });
+});

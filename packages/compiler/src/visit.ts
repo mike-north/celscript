@@ -1813,6 +1813,41 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const arg = node.arguments[0];
       if (!arg) return EMPTY_FRAGMENT;
+
+      // String() needs specialised emission for G4 (null) and G5 (number
+      // formatting divergence). Route it through emitToStringFragment which
+      // applies the full rule set and emits the appropriate CEL fragment.
+      if (calleeText === "String") {
+        // int()/uint() calls are always accepted: the callee resolves to `any`
+        // in the synthetic ambient (not declared there), so the type gate below
+        // would wrongly reject it.  Check expression shape first.
+        if (isIntOrUintCallExpr(arg)) {
+          const strFrag = emitToStringFragment(arg, node, ctx);
+          if (strFrag === null) return EMPTY_FRAGMENT;
+          return wrap(strFrag, locOf(node));
+        }
+        // Static numeric literals are always accepted — we emit the JS
+        // String(value) result as a CEL string literal regardless of type.
+        if (staticNumericLiteralValue(arg) !== null) {
+          const strFrag = emitToStringFragment(arg, node, ctx);
+          if (strFrag === null) return EMPTY_FRAGMENT;
+          return wrap(strFrag, locOf(node));
+        }
+        if (!typeHasKnownStringCastSemantics(ctx.checker, arg)) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              `\`String()\` is only supported when the operand type has the same coercion semantics in JavaScript and CEL. Use an explicit CEL cast builtin if you want CEL runtime casting semantics.`,
+              node,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        const strFrag = emitToStringFragment(arg, node, ctx);
+        if (strFrag === null) return EMPTY_FRAGMENT;
+        return wrap(strFrag, locOf(node));
+      }
+
       if (!validateJsStyleCast(calleeText, arg, node, ctx)) {
         return EMPTY_FRAGMENT;
       }
@@ -2995,6 +3030,13 @@ function interleaveJoin(parts: readonly Fragment[], sep: string): Fragment {
  * Tier 2: when the TypeChecker proves the operand is already typed string,
  * the `string(...)` wrap is dropped — `+` on two strings is unambiguous in
  * CEL, and the cast adds noise. Untyped operands (`any`) keep the wrap.
+ *
+ * G4/G5: null-typed and number-typed interpolations get special treatment via
+ * `emitToStringFragment` to preserve P1 value equivalence:
+ *  - Static numeric literal → exact JS String(value) emitted as CEL string literal
+ *  - Dynamic number/double → rejected (JS/CEL formatting diverge)
+ *  - null-typed → literal "null" (CEL has no string(null) overload)
+ *  - T | null unions → null-guard ternary
  */
 function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
   const parts: Fragment[] = [];
@@ -3025,12 +3067,33 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
       );
       continue;
     }
+
+    // ── Typed path: apply G4/G5 rules via emitToStringFragment ───────────────
+    // For opaque types (any/unknown), we fall through to the legacy cast wrap
+    // below so the untyped demo path is unchanged.
+    const isOpaque = isOpaqueType(operandType);
+    if (!isOpaque) {
+      // String-typed operands: Tier 2 pruning — no cast needed.
+      if (isAssignableToString(operandType)) {
+        parts.push(emit(span.expression, ctx));
+      } else {
+        // G4/G5: null, number, bool, and nullable-union types.
+        const exprFrag = emitToStringFragment(span.expression, span.expression, ctx);
+        if (exprFrag === null) {
+          // A diagnostic was emitted; skip adding a (broken) fragment.
+          continue;
+        }
+        parts.push(exprFrag);
+      }
+      if (span.literal.text !== "") {
+        parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
+      }
+      continue;
+    }
+
+    // ── Untyped fallback (opaque / any) ────────────────────────────────────
     const inner = emit(span.expression, ctx);
-    parts.push(
-      isAssignableToString(operandType)
-        ? inner
-        : compose("string(", inner, ")"),
-    );
+    parts.push(compose("string(", inner, ")"));
     if (span.literal.text !== "") {
       parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
     }
@@ -5800,7 +5863,16 @@ function typeHasObjectKeysReceiverSemanticsType(
 }
 
 function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {
-  const safeFlags = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
+  // Null is included: JS String(null) === "null". The emitter handles null
+  // specially (emitting the literal "null") because CEL has no string(null)
+  // overload. Number is included too; dynamic number args are rejected later
+  // (G5) once we know whether the expression is a static literal or an int/uint
+  // call — the type gate alone is not enough to make that determination.
+  const safeFlags =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.Null;
   return (t.flags & safeFlags) !== 0;
 }
 
@@ -6645,6 +6717,191 @@ function isInterpolableType(t: ts.Type): boolean {
   // Object types include arrays, tuples, maps, class instances — anything
   // CEL `string()` won't accept. Primitives are what's left.
   return (t.flags & ts.TypeFlags.Object) === 0;
+}
+
+/**
+ * True iff `t` is purely the `null` type (no union branches, no opaque types).
+ * Used to detect `val: null` fields for G4 null-interpolation handling.
+ */
+function typeIsStaticallyNull(t: ts.Type): boolean {
+  return (t.flags & ts.TypeFlags.Null) !== 0 && !t.isUnion();
+}
+
+/**
+ * True iff `t` contains a `null` branch anywhere (union or pure null).
+ * Used to detect whether a null-guard ternary is needed.
+ */
+function typeHasNullBranch(t: ts.Type): boolean {
+  if (t.flags & ts.TypeFlags.Null) return true;
+  if (t.isUnion()) return t.types.some(typeHasNullBranch);
+  return false;
+}
+
+/**
+ * True iff `t` has a number/double branch that is NOT consumed by a union
+ * that only contains safe-for-string(int) cases.
+ *
+ * Used by the G5 guard to detect dynamic double args that diverge from JS
+ * when passed to CEL's `string()`.
+ */
+function typeHasDoubleBranch(t: ts.Type): boolean {
+  if (t.flags & ts.TypeFlags.NumberLike) return true;
+  if (t.isUnion()) return t.types.some(typeHasDoubleBranch);
+  return false;
+}
+
+/**
+ * True iff `expr` is an `int(...)` or `uint(...)` call (directly or wrapped in
+ * transparent TS-only expressions). These are safe to pass to CEL `string()`:
+ * CEL `string(int)` uses decimal formatting, which matches JS `String(int)`.
+ */
+function isIntOrUintCallExpr(expr: ts.Expression): boolean {
+  const e = unwrapParens(expr);
+  return ts.isCallExpression(e) && isIntOrUintCallee(e);
+}
+
+/**
+ * Compute the JS string representation of a static numeric literal value and
+ * return it as a JSON-serialised CEL string literal fragment, or null if the
+ * expression is not a static numeric literal.
+ *
+ * For the fragment position, we use the source node's location so source-map
+ * attribution lands on the original literal.
+ */
+function staticNumericToStringFragment(
+  expr: ts.Expression,
+): Fragment | null {
+  const value = staticNumericLiteralValue(expr);
+  if (value === null) return null;
+  // Use JS String() semantics — this is the authoritative JS output.
+  const jsString = String(value);
+  return frag(JSON.stringify(jsString), locOf(expr));
+}
+
+/**
+ * Emit the CEL fragment for a `String(x)` call or a template interpolation
+ * of `x`, applying the full G4+G5 rules:
+ *
+ *  - Static numeric literal → emit exact JS `String(value)` as CEL string literal (G5)
+ *  - Dynamic number/double (not int/uint wrapped) → reject with DISALLOWED_SYNTAX (G5)
+ *  - int()/uint() wrapped → emit `string(int(...))` / `string(uint(...))`
+ *  - Pure null type → emit `"null"` literal (G4)
+ *  - Union with null + safe non-null (string/bool) → emit `(x == null ? "null" : …)` (G4)
+ *  - String type → emit `x` directly (no cast needed)
+ *  - Boolean type → emit `string(x)`
+ *
+ * Returns `null` if a diagnostic was emitted and no fragment can be produced.
+ * The `nodeForDiag` param is the call node / span expression used to anchor
+ * diagnostics.
+ */
+function emitToStringFragment(
+  expr: ts.Expression,
+  nodeForDiag: ts.Node,
+  ctx: EmitContext,
+): Fragment | null {
+  const checker = ctx.checker;
+  const t = checker.getTypeAtLocation(expr);
+
+  // ── Static numeric literal (G5) ──────────────────────────────────────────
+  // Checked first, before type-based dispatch, so that `String(1e20)` emits
+  // the literal "100000000000000000000" even though `1e20` would otherwise
+  // hit the out-of-range integer literal check in emitNumericLiteral.
+  const staticStrFrag = staticNumericToStringFragment(expr);
+  if (staticStrFrag !== null) {
+    return staticStrFrag;
+  }
+
+  // ── int()/uint() wrapped (G5 escape hatch) ───────────────────────────────
+  // CEL string(int) uses decimal — no exponent — which matches JS for integers.
+  if (isIntOrUintCallExpr(expr)) {
+    const inner = emit(expr, ctx);
+    return compose("string(", inner, ")");
+  }
+
+  // ── Dynamic number/double (G5 reject) ────────────────────────────────────
+  // JS Number::toString and CEL string(double) use different scientific-notation
+  // thresholds, different -0 handling, and different Infinity spelling.  We
+  // must reject here instead of emitting a broken `string(double)` call.
+  if (typeHasDoubleBranch(t)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        "Converting a `number` to a string is not supported because JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values (e.g. `1000000` vs `\"1e+06\"`), `-0` (`\"0\"` vs `\"-0\"`), and `Infinity` (`\"Infinity\"` vs `\"+Inf\"`). " +
+          "If integer semantics are sufficient, wrap with `int(x)` first — `String(int(x))` lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
+        nodeForDiag,
+      ),
+    );
+    return null;
+  }
+
+  // ── Purely null-typed (G4) ────────────────────────────────────────────────
+  // JS String(null) === "null"; CEL has no string(null) overload.
+  if (typeIsStaticallyNull(t)) {
+    return frag('"null"', locOf(expr));
+  }
+
+  // ── Union containing null (G4) ───────────────────────────────────────────
+  // For T | null where T is safe to stringify, emit a null-guard ternary.
+  if (typeHasNullBranch(t)) {
+    // The non-null branch — we emit it via the same logic (strip null from the
+    // union, emit as if T alone). To do this we recurse on the expression but
+    // consult only the non-null branches.  The simplest approach: emit the
+    // non-null branch as if null were absent. We know the non-null part is
+    // string or boolean (number with null is rejected above since number
+    // branch → typeHasDoubleBranch would fire).
+    const nonNullFrag = emitToStringFragmentNonNull(expr, ctx, t);
+    if (nonNullFrag === null) return null;
+    const argFrag = emit(expr, ctx);
+    return compose(
+      "(",
+      argFrag,
+      ' == null ? "null" : ',
+      nonNullFrag,
+      ")",
+    );
+  }
+
+  // ── String-typed ─────────────────────────────────────────────────────────
+  // In template context the cast is already pruned via isAssignableToString,
+  // but for String(s) calls we still emit string(s) (the CEL identity cast
+  // is harmless and keeps the lowering explicit).
+  if (isAssignableToString(t)) {
+    return compose("string(", emit(expr, ctx), ")");
+  }
+
+  // ── Boolean-typed ─────────────────────────────────────────────────────────
+  return compose("string(", emit(expr, ctx), ")");
+}
+
+/**
+ * Emit the non-null portion of a `T | null` expression for the true-branch of
+ * a null-guard ternary.  We synthesise the emission based on the non-null
+ * branches of the union rather than re-running type inference on a modified
+ * AST node.
+ */
+function emitToStringFragmentNonNull(
+  expr: ts.Expression,
+  ctx: EmitContext,
+  t: ts.Type,
+): Fragment | null {
+  // Collect non-null branches.
+  const nonNullTypes = t.isUnion()
+    ? t.types.filter((branch) => (branch.flags & ts.TypeFlags.Null) === 0)
+    : [t];
+
+  // All non-null branches must be safe to stringify without a number check.
+  // (Number union with null was already rejected by typeHasDoubleBranch.)
+  const allString = nonNullTypes.every((branch) =>
+    isAssignableToString(branch),
+  );
+
+  const argFrag = emit(expr, ctx);
+  if (allString) {
+    // Non-null value is already a string — no cast needed.
+    return argFrag;
+  }
+  // Otherwise (e.g. boolean | null) — wrap in string().
+  return compose("string(", argFrag, ")");
 }
 
 /**
