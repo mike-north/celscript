@@ -29,6 +29,9 @@
   "files": [
     "dist"
   ],
+  "devDependencies": {
+    "@mike-north/celscript-compiler": "workspace:*"
+  },
   "scripts": {
     "build": "pnpm build:wasm && pnpm build:ts",
     "build:wasm": "make -C ../../tools/cel-eval-go wasm",

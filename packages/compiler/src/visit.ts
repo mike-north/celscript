@@ -818,10 +818,9 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
     case ts.SyntaxKind.SlashToken:
-    case ts.SyntaxKind.PercentToken:
       if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
       if (
-        (op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken) &&
+        op === ts.SyntaxKind.SlashToken &&
         isStaticZeroDivisor(node.right)
       ) {
         ctx.diagnostics.push(
@@ -839,6 +838,36 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
           ` ${node.operatorToken.getText()} `,
           emit(node.right, ctx),
         ),
+        locOf(node),
+      );
+    case ts.SyntaxKind.PercentToken:
+      if (
+        !isStaticallyIntegerOperand(node.left) ||
+        !isStaticallyIntegerOperand(node.right)
+      ) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`%` requires statically integer operands. CEL has no double modulo, and JavaScript `%` is float remainder, so `number % number` has no faithful CEL form. Use `int(...)` on both operands for integer modulo (note `int()` rounds the value first), or restructure.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      // Preserve the existing static-zero-divisor rejection that `%` shared
+      // with `/` before this arm was split out.
+      if (isStaticZeroDivisor(node.right)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`%` by a statically zero divisor isn't supported — CEL modulo by zero errors at evaluation time.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      return wrap(
+        compose(emit(node.left, ctx), " % ", emit(node.right, ctx)),
         locOf(node),
       );
     case ts.SyntaxKind.LessThanToken:
@@ -1796,6 +1825,42 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       ) {
         return EMPTY_FRAGMENT;
       }
+
+      // `int(x)` / `uint(x)` need special lowering: for a possibly-fractional
+      // number arg, insert `math.round` (HALF_UP); string-parse, statically-
+      // integer, and opaque args pass through unchanged. `int(<intLiteral>)`
+      // collapses to just the literal (e.g. `int(5)` → `5`).
+      if ((calleeText === "int" || calleeText === "uint") && node.arguments.length === 1) {
+        const arg = node.arguments[0];
+        if (arg) {
+          // Collapse int(<integerLiteral>) → the literal itself.
+          if (
+            ts.isNumericLiteral(unwrapParens(arg)) &&
+            isStaticallyIntegerOperand(arg) &&
+            calleeText === "int"
+          ) {
+            return emit(arg, ctx); // int(5) → 5
+          }
+          // String parse, statically-integer, or integer-producing → no rounding.
+          // Numeric (possibly fractional) → round HALF_UP via math.round.
+          // Opaque/unknown → pass through (best effort; runtime type unknown).
+          // Note: typeHasKnownStringCastSemantics returns true for number types
+          // (String(5) is valid in JS/CEL), so we detect "string arg" via
+          // typeHasStringValueSemantics (the arg IS a string, not just castable).
+          const roundsNeeded =
+            !producesIntegerValue(arg) &&
+            typeHasKnownNumberCastSemantics(ctx.checker, arg) &&
+            !typeHasStringValueSemantics(ctx.checker, arg);
+          const inner = roundsNeeded
+            ? compose("math.round(", emit(arg, ctx), ")")
+            : emit(arg, ctx);
+          return wrap(
+            compose(frag(calleeText, locOf(node.expression)), "(", inner, ")"),
+            locOf(node),
+          );
+        }
+      }
+
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(
         compose(frag(calleeText, locOf(node.expression)), "(", args, ")"),
@@ -2501,6 +2566,40 @@ function isStaticZeroDivisor(node: ts.Expression): boolean {
   return value !== null && value === 0;
 }
 
+/**
+ * True iff `expr` is statically an integer in the CEL `int` domain: a
+ * (possibly negated) integer-valued numeric literal or an `int(...)` /
+ * `uint(...)` call. Used to gate `%`, the only operator with no double form.
+ */
+function isStaticallyIntegerOperand(expr: ts.Expression): boolean {
+  const e = unwrapParens(expr);
+  const v = staticNumericLiteralValue(e);
+  if (v !== null) return Number.isInteger(v);
+  return ts.isCallExpression(e) && isIntOrUintCallee(e);
+}
+
+// Integer-producing Math functions: rounding family (always integral) + sign
+// (-1/0/1). `abs` is intentionally excluded because Math.abs(1.5) is fractional.
+const INTEGER_PRODUCING_MATH = new Set(["floor", "ceil", "round", "trunc", "sign"]);
+
+/**
+ * True iff `expr` already yields an integer-valued result, so wrapping it in
+ * `math.round` for an `int()` coercion is redundant: an integer-valued numeric
+ * literal, an `int()` / `uint()` call, or a `Math.{floor,ceil,round,trunc,sign}(…)`
+ * call.
+ */
+function producesIntegerValue(expr: ts.Expression): boolean {
+  const e = unwrapParens(expr);
+  if (isStaticallyIntegerOperand(e)) return true;
+  return (
+    ts.isCallExpression(e) &&
+    ts.isPropertyAccessExpression(e.expression) &&
+    ts.isIdentifier(e.expression.expression) &&
+    e.expression.expression.text === "Math" &&
+    INTEGER_PRODUCING_MATH.has(e.expression.name.text)
+  );
+}
+
 function isStaticSignedInt64Minimum(node: ts.Expression | undefined): boolean {
   if (!node) return false;
   const unwrapped = unwrapTransparentExpression(node);
@@ -2621,6 +2720,119 @@ function staticNumericLiteralTextValue(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+const COMPARISON_EQUALITY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
+// Operands of these stay CEL `int`. `%` is included because integer modulo
+// is the only `%` CEL offers (see Task 3); its operands are validated to be
+// statically integer before emission, so keeping them int is correct.
+const INT_OPERAND_BINARY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.BarToken,
+  ts.SyntaxKind.CaretToken,
+  ts.SyntaxKind.LessThanLessThanToken,
+  ts.SyntaxKind.GreaterThanGreaterThanToken,
+  ts.SyntaxKind.PercentToken,
+]);
+
+// String methods whose numeric arguments CEL treats as `int` offsets/indices.
+// CEL's strings extension overloads are typed (string, int) → string/int, so
+// passing a `double` here would be a no-such-overload runtime error.
+const STRING_INT_INDEX_METHODS: ReadonlySet<string> = new Set([
+  "substring",
+  "slice",
+  "charAt",
+  "indexOf",
+  "lastIndexOf",
+]);
+
+function isTransparentNumericParent(node: ts.Node): boolean {
+  if (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  ) {
+    return true;
+  }
+  // Unary +/- are identity / negation — they do not change int-vs-double
+  // classification. A literal inside `-x` is int iff `-x` is in an int
+  // position, so treat them as transparent wrappers.
+  return (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.MinusToken ||
+      node.operator === ts.SyntaxKind.PlusToken)
+  );
+}
+
+function isIntOrUintCallee(call: ts.CallExpression): boolean {
+  return (
+    ts.isIdentifier(call.expression) &&
+    (call.expression.text === "int" || call.expression.text === "uint")
+  );
+}
+
+/**
+ * Option B: an integer-valued numeric literal keeps its natural CEL `int`
+ * form only where it is consumed in place by a heterogeneous-safe operator
+ * (comparison/equality) or is genuinely required to be int (bitwise operand,
+ * `~`, list index, `int()`/`uint()` argument). Everywhere it could flow into
+ * arithmetic — where CEL's missing `int + double` overload would error — it
+ * emits as a `double`. Purely local: inspect the immediate parent, skipping
+ * transparent wrappers (parens / `as` / `satisfies` / `!`).
+ */
+function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
+  let child: ts.Node = node;
+  // `ts.Node.parent` is typed non-optional, but synthetic/unlinked nodes can
+  // have an undefined parent at runtime. The guards below are defensive.
+  let parent: ts.Node | undefined = node.parent;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  while (parent && isTransparentNumericParent(parent)) {
+    child = parent;
+    parent = parent.parent;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (!parent) return false;
+  if (ts.isBinaryExpression(parent)) {
+    const kind = parent.operatorToken.kind;
+    return (
+      (COMPARISON_EQUALITY_OPS.has(kind) || INT_OPERAND_BINARY_OPS.has(kind)) &&
+      (parent.left === child || parent.right === child)
+    );
+  }
+  if (
+    ts.isPrefixUnaryExpression(parent) &&
+    parent.operator === ts.SyntaxKind.TildeToken &&
+    parent.operand === child
+  ) {
+    return true;
+  }
+  if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child) {
+    return true;
+  }
+  if (ts.isCallExpression(parent)) {
+    if (isIntOrUintCallee(parent) && parent.arguments.includes(child as ts.Expression)) {
+      return true;
+    }
+    if (ts.isPropertyAccessExpression(parent.expression)) {
+      const method = parent.expression.name.text;
+      const argIndex = parent.arguments.indexOf(child as ts.Expression);
+      if (argIndex >= 0) {
+        if (STRING_INT_INDEX_METHODS.has(method)) return true; // index/offset args are int
+        if (method === "split" && argIndex === 1) return true; // split(separator, limit) — limit is int
+      }
+    }
+  }
+  return false;
+}
+
 function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment {
   const normalized = normalizeNumericLiteral(node.text);
   if (isNonFiniteNumericLiteral(normalized)) {
@@ -2642,6 +2854,12 @@ function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment
       ),
     );
     return EMPTY_FRAGMENT;
+  }
+  // TS `number` is a double. A pure-digit (CEL-int) literal emits as a double
+  // unless its position keeps it int (option B). Exponent/decimal normalized
+  // forms are already CEL doubles, so only `/^\d+$/` needs the `.0` suffix.
+  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node)) {
+    return frag(`${normalized}.0`, locOf(node));
   }
   return frag(normalized, locOf(node));
 }
@@ -5168,6 +5386,30 @@ function validateElementAccessIndex(
       ),
     );
     return false;
+  }
+
+  // A CEL list index must be `int` (`index_list` is `(list, int)`). An
+  // integer-valued literal index is fine (emitted as int); a dynamic numeric
+  // index would be a `double` at runtime and error. Require explicit int().
+  // Use typeHasKnownListSemantics (not typeHasListMethodSemantics) so opaque
+  // receivers (`any`/`unknown`) fall through to runtime instead of being
+  // wrongly rejected.
+  if (typeHasKnownListSemantics(ctx.checker, node.expression)) {
+    const index = unwrapParens(node.argumentExpression);
+    const literal = staticNumericLiteralValue(index);
+    const isIntLiteral = literal !== null && Number.isInteger(literal);
+    const isIntCall = ts.isCallExpression(index) && isIntOrUintCallee(index);
+    const isOpaque = !typeHasKnownNumberCastSemantics(ctx.checker, index);
+    if (!isIntLiteral && !isIntCall && !isOpaque) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "A dynamic list index must be an integer. `number` is a CEL `double`, and CEL list indexing requires `int`. Wrap the index in `int(...)` (note it rounds), e.g. `arr[int(ctx.i)]`.",
+          node.argumentExpression,
+        ),
+      );
+      return false;
+    }
   }
 
   if (literalIndex === null) return true;
