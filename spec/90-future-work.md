@@ -178,7 +178,7 @@ Dynamic list index must use explicit `int(...)` — `arr[ctx.n]` (where `n` is `
 |---|---|
 | `\|x\| ≤ 2^53` | Fully safe. `number` ↔ `int64` round-trip is lossless. |
 | `2^53 < \|x\| < 2^63` | **Documented limitation.** A `number` in this band is already an approximate double (JS rounds such literals on read); exact integers are unsupported. |
-| `\|x\| ≥ 2^63` | `int(x)` → CEL runtime **throw** (overflow). The new ESLint rule `no-unsafe-int-coercion` flags a static literal `≥ 2^63` (or `< -2^63`) handed directly to `int(...)`, surfacing the inevitable throw at lint time. |
+| `\|x\| ≥ 2^63` | `int(x)` → CEL runtime **throw** (overflow). The new ESLint rule `no-unsafe-int-coercion` flags a static literal handed directly to `int(...)` or `uint(...)` that lies outside the target type's range — for `int(...)`, `≥ 2^63` or `< -2^63`; for `uint(...)`, negative or `≥ 2^64` — surfacing the inevitable throw at lint time. |
 
 ### Configurable rounding modes (deferred — [#106](https://github.com/mike-north/celscript/issues/106))
 
