@@ -2597,14 +2597,35 @@ function validateStringIndexArgument(
 
   // G2: CEL string functions require `int` for index/offset positions, but a TS
   // `number` lowers to CEL `double`. A dynamic `number` argument (not a static
-  // integer literal and not an `int()`/`uint()` call) would cause a runtime
+  // integer literal and not an `int()`-wrapped call) would cause a runtime
   // "no such overload" error. Opaque (`any`/`unknown`) arguments are passed through
-  // to runtime. This mirrors the list-index guard (see `index_list`).
+  // to runtime.
+  //
+  // NOTE: unlike list indexing (where `index_list` accepts both `int` and `uint`),
+  // CEL string extension functions (charAt, indexOf, lastIndexOf, substring) have
+  // ONLY `int` overloads — there is NO `uint` overload. A `uint(...)`-wrapped arg
+  // is therefore rejected here; use `int(...)` instead.
   const unwrapped = unwrapParens(node);
   const staticVal = staticNumericLiteralValue(unwrapped);
   const isIntLiteral = staticVal !== null && Number.isInteger(staticVal);
-  const isIntCall = ts.isCallExpression(unwrapped) && isIntOrUintCallee(unwrapped);
+  const isIntCall = ts.isCallExpression(unwrapped) && isIntCallee(unwrapped);
+  const isUintCall = ts.isCallExpression(unwrapped) && isUintCallee(unwrapped);
   const isOpaque = !typeHasKnownNumberCastSemantics(ctx.checker, node);
+
+  // Explicitly reject uint()-wrapped args: CEL string functions have no uint overload.
+  if (isUintCall) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        parameterKind === "offset"
+          ? `\`.${method}()\` fromIndex position requires \`int\`, but \`uint(...)\` was used. CEL string extension functions accept only \`int\` for this parameter — \`uint\` has no matching overload and would cause a CEL runtime error. Use \`int(...)\` instead.`
+          : `\`.${method}()\` index position requires \`int\`, but \`uint(...)\` was used. CEL string extension functions accept only \`int\` for this parameter — \`uint\` has no matching overload and would cause a CEL runtime error. Use \`int(...)\` instead.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
   if (!isIntLiteral && !isIntCall && !isOpaque) {
     ctx.diagnostics.push(
       diag(
@@ -2869,6 +2890,16 @@ function isIntOrUintCallee(call: ts.CallExpression): boolean {
     ts.isIdentifier(call.expression) &&
     (call.expression.text === "int" || call.expression.text === "uint")
   );
+}
+
+/** True iff the call target is the `int` builtin (not `uint`). */
+function isIntCallee(call: ts.CallExpression): boolean {
+  return ts.isIdentifier(call.expression) && call.expression.text === "int";
+}
+
+/** True iff the call target is the `uint` builtin (not `int`). */
+function isUintCallee(call: ts.CallExpression): boolean {
+  return ts.isIdentifier(call.expression) && call.expression.text === "uint";
 }
 
 /**

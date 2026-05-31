@@ -7034,6 +7034,50 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
     expect(d?.message).toContain("double");
     expect(d?.message).toContain("int");
   });
+
+  // G2a: uint()-wrapped arg in a string-method int position must be rejected.
+  // CEL string extension functions (charAt, indexOf, lastIndexOf, substring) have
+  // ONLY int overloads — there is no uint overload.  Passing uint(n) compiles
+  // successfully but fails at CEL runtime with "no such overload", which is a
+  // value-equivalence violation (JS produces a value; CEL errors).
+  it("rejects ctx.s.charAt(uint(ctx.n)) — CEL charAt has no uint overload", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.indexOf('x', uint(ctx.n)) — CEL indexOf has no uint overload", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", uint(ctx.n))');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.substring(uint(ctx.n)) — CEL substring has no uint overload", () => {
+    const r = compileTyped(CTX, "ctx.s.substring(uint(ctx.n))");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("uint() rejection message suggests int() as the fix", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("uint");
+    expect(d?.message).toContain("int(");
+  });
+
+  // Regression: int()-wrapped arg in a string position must STILL be accepted.
+  it("regression: ctx.s.charAt(int(ctx.n)) still accepted — emits charAt(int(math.round(n)))", () => {
+    expect(celOfTyped(CTX, "ctx.s.charAt(int(ctx.n))")).toBe("s.charAt(int(math.round(n)))");
+  });
+});
+
+// G2b: list-index guard — uint() is still accepted (CEL index_list has both int and uint overloads).
+describe("compile — G2b: uint() in list-index position still accepted (not a string method)", () => {
+  it("regression: ctx.arr[uint(ctx.n)] still accepted — list index_list has uint overload", () => {
+    expect(celOfTyped("{ arr: string[]; n: number }", "ctx.arr[uint(ctx.n)]")).toBe(
+      "arr[uint(math.round(n))]",
+    );
+  });
 });
 
 // G6: indexOf("", n) / lastIndexOf("", n) with static empty-string search and an offset.
