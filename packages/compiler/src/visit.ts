@@ -2645,7 +2645,7 @@ const INT_OPERAND_BINARY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
 // String methods whose numeric arguments CEL treats as `int` offsets/indices.
 // CEL's strings extension overloads are typed (string, int) → string/int, so
 // passing a `double` here would be a no-such-overload runtime error.
-const STRING_INT_INDEX_METHODS = new Set([
+const STRING_INT_INDEX_METHODS: ReadonlySet<string> = new Set([
   "substring",
   "slice",
   "charAt",
@@ -2691,11 +2691,16 @@ function isIntOrUintCallee(call: ts.CallExpression): boolean {
  */
 function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
   let child: ts.Node = node;
-  let parent: ts.Node = node.parent;
-  while (isTransparentNumericParent(parent)) {
+  // `ts.Node.parent` is typed non-optional, but synthetic/unlinked nodes can
+  // have an undefined parent at runtime. The guards below are defensive.
+  let parent: ts.Node | undefined = node.parent;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  while (parent && isTransparentNumericParent(parent)) {
     child = parent;
     parent = parent.parent;
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (!parent) return false;
   if (ts.isBinaryExpression(parent)) {
     const kind = parent.operatorToken.kind;
     return (

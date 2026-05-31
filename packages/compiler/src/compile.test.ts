@@ -6558,4 +6558,13 @@ describe("compile — numeric literal emission (int/double)", () => {
     // `~-1` → the `1` walks through minus (transparent) to tilde → int.
     expect(celOf("~-1")).toBe("math.bitNot(-1)");
   });
+  it("ternary branches become doubles", () => {
+    expect(celOfTyped("{ flag: boolean }", "ctx.flag ? 1 : 2")).toBe("flag ? 1.0 : 2.0");
+  });
+  it("object literal values become doubles", () => {
+    expect(celOf("({ n: 1 })")).toBe('({"n": 1.0})');
+  });
+  it("template interpolation operand becomes a double", () => {
+    expect(celOf("`n=${5}`")).toBe('"n=" + string(5.0)');
+  });
 });
