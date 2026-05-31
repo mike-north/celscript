@@ -6941,3 +6941,136 @@ describe("compile — int()/uint() round HALF_UP", () => {
     );
   });
 });
+
+// G2: dynamic `number` argument to a string method that lowers to a CEL int-typed parameter.
+// CEL string functions (charAt, indexOf, lastIndexOf, substring, slice→substring) require int
+// positions. A dynamic TS `number` lowers to CEL `double`, causing a runtime "no such overload"
+// error. Static integer literals are fine (they keep int form); int()/uint()-wrapped args are fine;
+// opaque args pass through to runtime.
+describe("compile — G2: dynamic number rejected as string-method int-position argument", () => {
+  const CTX = "{ s: string; n: number }";
+
+  it("rejects ctx.s.indexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("x", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.substring(ctx.n) — dynamic number start would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.substring(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.charAt(ctx.n) — dynamic number index would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.slice(ctx.n) — dynamic number start would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.slice(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.split(',', ctx.n) — dynamic number limit would be CEL double", () => {
+    // Note: split limit is already rejected for non-zero-literal by an existing guard.
+    // This test confirms the DISALLOWED_SYNTAX code fires, regardless of which guard fires.
+    const r = compileTyped(CTX, 'ctx.s.split(",", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts ctx.s.indexOf('x', int(ctx.n)) — int()-wrapped dynamic number is fine", () => {
+    // int() wraps the dynamic number → emits int(math.round(n)) at runtime, which is CEL int.
+    const cel = celOfTyped(CTX, 'ctx.s.indexOf("x", int(ctx.n))');
+    expect(cel).toBe('s.indexOf("x", int(math.round(n)))');
+  });
+
+  it("accepts ctx.s.substring(2) — static integer literal is fine (stays int form)", () => {
+    expect(celOfTyped(CTX, "ctx.s.substring(2)")).toBe("s.substring(2)");
+  });
+
+  it("accepts ctx.s.charAt(0) — static integer literal is fine", () => {
+    expect(celOfTyped(CTX, "ctx.s.charAt(0)")).toBe("s.charAt(0)");
+  });
+
+  it("accepts ctx.s.indexOf('x', 3) — static integer offset is fine", () => {
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+
+  it("accepts opaque ctx.n in string-method position (passes to runtime)", () => {
+    // With no type annotation, ctx.n has opaque `any` type — passes through.
+    // compileExpr has no explicit Ctx type, so ctx.n resolves to `any`.
+    expect(celOf('ctx.s.charAt(ctx.n)')).toBe("s.charAt(n)");
+  });
+
+  it("diagnostic message mentions int() wrapping and double/int distinction", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("int(");
+    expect(d?.message).toContain("double");
+    expect(d?.message).toContain("int");
+  });
+});
+
+// G6: indexOf("", n) / lastIndexOf("", n) with static empty-string search and an offset.
+// JS: "hello".indexOf("", 10) → 5 (clamps to string length).
+// CEL (cel-go): "hello".indexOf("", 10) → 10 (unclamped, returns the offset directly).
+// The two behaviors diverge when offset > string length, so this form must be rejected.
+// indexOf("") with NO offset: JS → 0, CEL → 0 (agree; accepted).
+describe("compile — G6: empty-string indexOf/lastIndexOf with offset rejected", () => {
+  const CTX = "{ s: string; n: number }";
+
+  it("rejects ctx.s.indexOf('', ctx.n) — JS clamps empty-search offset, CEL does not", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.indexOf('', 3) — static offset with empty search is still broken", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('', ctx.n) — same clamp divergence", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('', 3) — static offset with empty search", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", 3)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts ctx.s.indexOf('x', 3) — non-empty search with offset is fine", () => {
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+
+  it("accepts ctx.s.indexOf('') — empty search with NO offset: JS→0, CEL→0 (agree)", () => {
+    // Both JS and cel-go return 0 for "haystack".indexOf("") with no offset.
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("")')).toBe('s.indexOf("")');
+  });
+
+  it("accepts ctx.s.lastIndexOf('') — empty search with NO offset: JS→length-1? Actually JS→str.length, CEL→str.length (agree for no-offset form)", () => {
+    // Both JS and cel-go return string.length for s.lastIndexOf("") (no offset).
+    expect(celOfTyped(CTX, 'ctx.s.lastIndexOf("")')).toBe('s.lastIndexOf("")');
+  });
+
+  it("diagnostic message mentions JS clamping and CEL not clamping", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("clamp");
+    expect(d?.message).toContain("CEL");
+  });
+})

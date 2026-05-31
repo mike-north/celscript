@@ -2096,6 +2096,21 @@ function validateStringMethodBounds(
       return false;
     }
     const [, offset] = node.arguments;
+    // G6: when the search string is a static empty-string literal AND an offset is
+    // present, the JS and CEL behaviors diverge: JavaScript clamps the offset to the
+    // string length (`"hello".indexOf("", 10)` → `5`), while CEL (cel-go) returns the
+    // offset unchanged (`10`). Reject this form to preserve value equivalence.
+    // The no-offset form (`s.indexOf("")`) is fine — both return 0 / string length.
+    if (search && offset && staticStringLiteralValue(search) === "") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}("", offset)\` isn't supported. JavaScript clamps the offset to the string length when searching for an empty string, but CEL returns the offset unchanged. Use a non-empty search string or drop the offset.`,
+          node,
+        ),
+      );
+      return false;
+    }
     // These methods take a JS fromIndex-style offset, not a string element index,
     // so keep the diagnostic aligned with the author-facing parameter.
     if (offset && !validateStringIndexArgument(method, offset, ctx, "offset")) {
@@ -2544,6 +2559,30 @@ function validateStringIndexArgument(
     );
     return false;
   }
+
+  // G2: CEL string functions require `int` for index/offset positions, but a TS
+  // `number` lowers to CEL `double`. A dynamic `number` argument (not a static
+  // integer literal and not an `int()`/`uint()` call) would cause a runtime
+  // "no such overload" error. Opaque (`any`/`unknown`) arguments are passed through
+  // to runtime. This mirrors the list-index guard (see `index_list`).
+  const unwrapped = unwrapParens(node);
+  const staticVal = staticNumericLiteralValue(unwrapped);
+  const isIntLiteral = staticVal !== null && Number.isInteger(staticVal);
+  const isIntCall = ts.isCallExpression(unwrapped) && isIntOrUintCallee(unwrapped);
+  const isOpaque = !typeHasKnownNumberCastSemantics(ctx.checker, node);
+  if (!isIntLiteral && !isIntCall && !isOpaque) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        parameterKind === "offset"
+          ? `\`.${method}()\` fromIndex position requires an integer. \`number\` is a CEL \`double\`, and CEL string functions require \`int\` for this parameter. Wrap in \`int(...)\` (note it rounds), e.g. \`s.${method}("x", int(ctx.n))\`.`
+          : `\`.${method}()\` index position requires an integer. \`number\` is a CEL \`double\`, and CEL string functions require \`int\` for this parameter. Wrap in \`int(...)\` (note it rounds), e.g. \`s.${method}(int(ctx.n))\`.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
   return !rejectUnsafeStaticStringIndex(method, node, ctx, parameterKind);
 }
 
