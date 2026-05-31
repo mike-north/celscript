@@ -2578,12 +2578,14 @@ function isStaticallyIntegerOperand(expr: ts.Expression): boolean {
   return ts.isCallExpression(e) && isIntOrUintCallee(e);
 }
 
-const INTEGER_PRODUCING_MATH = new Set(["floor", "ceil", "round", "trunc"]);
+// Integer-producing Math functions: rounding family (always integral) + sign
+// (-1/0/1). `abs` is intentionally excluded because Math.abs(1.5) is fractional.
+const INTEGER_PRODUCING_MATH = new Set(["floor", "ceil", "round", "trunc", "sign"]);
 
 /**
  * True iff `expr` already yields an integer-valued result, so wrapping it in
  * `math.round` for an `int()` coercion is redundant: an integer-valued numeric
- * literal, an `int()` / `uint()` call, or a `Math.{floor,ceil,round,trunc}(…)`
+ * literal, an `int()` / `uint()` call, or a `Math.{floor,ceil,round,trunc,sign}(…)`
  * call.
  */
 function producesIntegerValue(expr: ts.Expression): boolean {

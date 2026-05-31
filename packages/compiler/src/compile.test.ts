@@ -6637,6 +6637,9 @@ describe("compile — int()/uint() round HALF_UP", () => {
   it("integer literal argument stays a bare int", () => {
     expect(celOf("int(5)")).toBe("5");
   });
+  it("uint() of an integer literal is not redundantly rounded", () => {
+    expect(celOf("uint(5)")).toBe("uint(5)");
+  });
   it("string argument parses (no rounding)", () => {
     expect(celOfTyped("{ s: string }", "int(ctx.s)")).toBe("int(s)");
   });
