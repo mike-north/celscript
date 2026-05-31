@@ -133,7 +133,11 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
-  packages/cel-eval-wasm: {}
+  packages/cel-eval-wasm:
+    devDependencies:
+      '@mike-north/celscript-compiler':
+        specifier: workspace:*
+        version: link:../compiler
 
   packages/chip-ast:
     dependencies:
