@@ -817,12 +817,18 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       );
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
+      if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
+      return wrap(
+        compose(
+          emit(node.left, ctx),
+          ` ${node.operatorToken.getText()} `,
+          emit(node.right, ctx),
+        ),
+        locOf(node),
+      );
     case ts.SyntaxKind.SlashToken:
       if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
-      if (
-        op === ts.SyntaxKind.SlashToken &&
-        isStaticZeroDivisor(node.right)
-      ) {
+      if (isStaticZeroDivisor(node.right)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -832,11 +838,16 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Real division: JS `/` always produces a double (real division). CEL `/`
+      // on two `int` operands performs integer (truncating) division, which
+      // diverges from JavaScript. CEL also has no `divide_int64_double` overload.
+      // Fix: wrap any `int()`/`uint()` call operand in `double(...)` so both
+      // operands are double-typed and CEL uses the `divide_double` overload.
       return wrap(
         compose(
-          emit(node.left, ctx),
-          ` ${node.operatorToken.getText()} `,
-          emit(node.right, ctx),
+          emitRealDivisionOperand(node.left, ctx),
+          " / ",
+          emitRealDivisionOperand(node.right, ctx),
         ),
         locOf(node),
       );
@@ -2418,6 +2429,27 @@ function emitDoubleMathOperand(arg: ts.Expression, ctx: EmitContext): Fragment {
   return compose("double(", emit(arg, ctx), ")");
 }
 
+/**
+ * Emit a `/` operand for real (double-domain) division.
+ *
+ * JavaScript `/` is always real division (IEEE 754 double). CEL `/` on two
+ * `int` operands is integer (truncating) division, and there is no
+ * `divide_int64_double` overload. To preserve P1 (value equivalence), any
+ * operand whose `numericDomain` is `"int"` — including nested int-domain
+ * subexpressions such as `(int(x)*2)` — must be wrapped in `double(…)` so
+ * both sides of the CEL `/` are double-typed and CEL selects `divide_double`.
+ *
+ * Non-int-typed operands (plain `number` fields, double literals, flexible
+ * integer literals) are emitted unchanged — they are already or will be
+ * emitted in the double domain.
+ */
+function emitRealDivisionOperand(operand: ts.Expression, ctx: EmitContext): Fragment {
+  if (numericDomain(operand, ctx) === "int") {
+    return compose("double(", emit(operand, ctx), ")");
+  }
+  return emit(operand, ctx);
+}
+
 function isStaticNegativeZero(node: ts.Expression): boolean {
   let unwrapped = node;
   for (;;) {
@@ -2902,16 +2934,119 @@ function isUintCallee(call: ts.CallExpression): boolean {
   return ts.isIdentifier(call.expression) && call.expression.text === "uint";
 }
 
+// Arithmetic operators that require matching int/double domains in CEL.
+// `+`, `-`, `*` have no mixed `int op double` overload; both operands must be
+// in the same numeric family. When one operand is statically int-typed, the
+// other must be as well — a numeric literal sibling must stay in int form.
+const ADDITIVE_MULTIPLICATIVE_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+]);
+
+/**
+ * The CEL numeric domain of an expression:
+ * - `"int"`      — statically int-typed: `int()`/`uint()` call, or an
+ *                  arithmetic subexpression that only mixes int operands.
+ * - `"double"`   — definitively double-typed: a `number`-typed field, a
+ *                  non-integer literal, or an arithmetic subexpression that
+ *                  only mixes double operands. Real `/` always yields double.
+ * - `"flexible"` — an integer-valued numeric literal that can adopt either
+ *                  domain depending on its context. When unresolved it emits
+ *                  as double (option B); only promoted to int when its sibling
+ *                  in a `+`/`-`/`*` is `"int"`.
+ * - `"opaque"`   — `any`/`unknown`-typed; callers pass it through unchanged.
+ * - `"mixed"`    — a `+`/`-`/`*` expression that combines `"int"` and
+ *                  `"double"` operands. CEL has no such overload; callers must
+ *                  reject this expression.
+ */
+type NumericDomain = "int" | "double" | "flexible" | "opaque" | "mixed";
+
+/**
+ * Combine two operand domains for a `+`/`-`/`*` binary expression.
+ *
+ * Rules (symmetric):
+ * - opaque + anything      → opaque   (best-effort pass-through)
+ * - flexible + flexible    → flexible (no int() anchor; literal context decides)
+ * - int + flexible         → int      (literal adopts int domain)
+ * - double + flexible      → double   (literal adopts double domain)
+ * - int + int              → int
+ * - double + double        → double
+ * - int + double           → mixed    (no CEL overload; must reject)
+ * - mixed + anything       → mixed    (propagate)
+ */
+function combineArithmeticDomains(a: NumericDomain, b: NumericDomain): NumericDomain {
+  if (a === "mixed" || b === "mixed") return "mixed";
+  if (a === "opaque" || b === "opaque") return "opaque";
+  if (a === "flexible" && b === "flexible") return "flexible";
+  if (a === "flexible") return b; // adopt the concrete domain
+  if (b === "flexible") return a;
+  if (a === b) return a; // int+int → int, double+double → double
+  return "mixed"; // int+double or double+int
+}
+
+/**
+ * Determine the CEL numeric domain of `expr` recursively.
+ *
+ * The checker is used only to classify non-literal, non-arithmetic expressions
+ * (fields, function return values, etc.) as double or opaque.
+ */
+function numericDomain(expr: ts.Expression, ctx: EmitContext): NumericDomain {
+  // Strip TS-only wrappers (parens, `as`, `satisfies`, non-null `!`).
+  let e = expr;
+  while (
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isTypeAssertionExpression(e) ||
+    ts.isSatisfiesExpression(e) ||
+    ts.isNonNullExpression(e)
+  ) {
+    e = e.expression;
+  }
+
+  // int(…) / uint(…) call → int domain.
+  if (ts.isCallExpression(e) && isIntOrUintCallee(e)) return "int";
+
+  // Integer-valued numeric literal → flexible.
+  const litVal = staticNumericLiteralValue(e);
+  if (litVal !== null) return Number.isInteger(litVal) ? "flexible" : "double";
+
+  // Arithmetic binary expression: recurse and combine.
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (ADDITIVE_MULTIPLICATIVE_OPS.has(op)) {
+      return combineArithmeticDomains(numericDomain(e.left, ctx), numericDomain(e.right, ctx));
+    }
+    // `/` is real division — always yields double regardless of operand domains.
+    if (op === ts.SyntaxKind.SlashToken) return "double";
+    // Other binary expressions (comparisons, bitwise, etc.) — treat as opaque
+    // to avoid false positives from the mixed-domain reject.
+    return "opaque";
+  }
+
+  // Opaque type (`any`/`unknown`): pass through.
+  const t = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(e));
+  if (isOpaqueType(t)) return "opaque";
+
+  // Everything else that the type checker proves is numeric is double (number fields,
+  // Math.* calls, etc.). Non-numeric expressions are also treated as opaque so
+  // the existing string/branded-type validators handle them without interference.
+  if (typeHasKnownNumericOperatorSemanticsType(ctx.checker, t, new Set())) return "double";
+  return "opaque";
+}
+
 /**
  * Option B: an integer-valued numeric literal keeps its natural CEL `int`
  * form only where it is consumed in place by a heterogeneous-safe operator
  * (comparison/equality) or is genuinely required to be int (bitwise operand,
- * `~`, list index, `int()`/`uint()` argument). Everywhere it could flow into
- * arithmetic — where CEL's missing `int + double` overload would error — it
- * emits as a `double`. Purely local: inspect the immediate parent, skipping
- * transparent wrappers (parens / `as` / `satisfies` / `!`).
+ * `~`, list index, `int()`/`uint()` argument, or arithmetic beside an
+ * int-domain operand). Everywhere it could flow into double arithmetic — where
+ * CEL's missing `int + double` overload would error — it emits as a `double`.
+ *
+ * Uses `numericDomain` on the sibling for `+`/`-`/`*`, which recurses into
+ * nested subexpressions so that `(int(x)+1)+2` correctly keeps `2` as int.
  */
-function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
+function numericLiteralKeepsIntForm(node: ts.NumericLiteral, ctx: EmitContext): boolean {
   let child: ts.Node = node;
   // `ts.Node.parent` is typed non-optional, but synthetic/unlinked nodes can
   // have an undefined parent at runtime. The guards below are defensive.
@@ -2925,10 +3060,22 @@ function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
   if (!parent) return false;
   if (ts.isBinaryExpression(parent)) {
     const kind = parent.operatorToken.kind;
-    return (
+    if (
       (COMPARISON_EQUALITY_OPS.has(kind) || INT_OPERAND_BINARY_OPS.has(kind)) &&
       (parent.left === child || parent.right === child)
-    );
+    ) {
+      return true;
+    }
+    // G3: for `+`, `-`, `*`, keep int form iff the SIBLING operand resolves to
+    // the `"int"` domain (transitively — handles nested subexpressions such as
+    // `(int(x)+1)+2`). Sibling domain `"flexible"` keeps the literal as double
+    // (preserving `3 * 4 → 3.0 * 4.0`). Sibling `"double"` or `"opaque"` also
+    // leaves the literal as double; the mixed-domain validator handles rejections.
+    if (ADDITIVE_MULTIPLICATIVE_OPS.has(kind) && (parent.left === child || parent.right === child)) {
+      const sibling = parent.left === child ? parent.right : parent.left;
+      if (numericDomain(sibling, ctx) === "int") return true;
+    }
+    return false;
   }
   if (
     ts.isPrefixUnaryExpression(parent) &&
@@ -2981,7 +3128,7 @@ function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment
   // TS `number` is a double. A pure-digit (CEL-int) literal emits as a double
   // unless its position keeps it int (option B). Exponent/decimal normalized
   // forms are already CEL doubles, so only `/^\d+$/` needs the `.0` suffix.
-  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node)) {
+  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node, ctx)) {
     return frag(`${normalized}.0`, locOf(node));
   }
   return frag(normalized, locOf(node));
@@ -4607,12 +4754,58 @@ function validateObjectKeysReceiver(
   return false;
 }
 
+/**
+ * G3: Reject a binary `+`, `-`, or `*` where one operand is statically
+ * int-typed (`int(…)` / `uint(…)` call) and the other is a known non-integer
+ * double (a `number`-typed expression that is NOT statically integer-valued).
+ *
+ * CEL has no `add_int64_double` / `sub_int64_double` / `mul_int64_double`
+ * overloads — mixing CEL int and double in arithmetic produces a runtime
+ * "no such overload" error, violating P1 (value equivalence).
+ *
+ * Opaque operands (`any`/`unknown`) are left as best-effort pass-through,
+ * consistent with the broader pattern in this file.
+ *
+ * Returns `true` (diagnostic was emitted; caller should reject) when a mixed
+ * pair is detected, `false` otherwise.
+ */
+function rejectMixedIntDoubleBinaryOp(
+  node: ts.BinaryExpression,
+  opText: string,
+  ctx: EmitContext,
+): boolean {
+  // Use the recursive domain model to detect mixed int/double combinations.
+  // This handles nested subexpressions: `(int(x)+1) + ctx.y` has left-domain
+  // "int" and right-domain "double", so combineArithmeticDomains → "mixed".
+  const leftDomain = numericDomain(node.left, ctx);
+  const rightDomain = numericDomain(node.right, ctx);
+  const combined = combineArithmeticDomains(leftDomain, rightDomain);
+
+  if (combined !== "mixed") return false;
+
+  const opName = opText === "+" ? "add" : opText === "-" ? "sub" : "mul";
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`${opText}\` mixes a CEL \`int\`-typed operand (\`int()\`/\`uint()\`) with a \`double\`-typed operand. CEL has no \`${opName}_int64_double\` overload — this would produce a runtime "no such overload" error. To keep int domain: wrap the other operand in \`int(…)\`. To stay in double domain: remove the \`int()\`/\`uint()\` wrapper.`,
+      node.operatorToken,
+    ),
+  );
+  return true;
+}
+
 function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolean {
   // Generic operands must be judged by their constraints, because CEL brand
   // safety is about every possible runtime value of the type parameter.
   const leftType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.left));
   const rightType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.right));
   if (isAllowedBrandedPlus(leftType, rightType)) return true;
+
+  // G3: reject mixed int-typed + non-integer-double arithmetic. CEL has no
+  // `add_int64_double` overload, so emitting int(…) + double_field would
+  // produce a CEL runtime "no such overload" error, violating P1.
+  // Opaque (`any`/`unknown`) operands pass through as best-effort.
+  if (rejectMixedIntDoubleBinaryOp(node, "+", ctx)) return false;
 
   if (
     typeHasAnyBrandedCelType(ctx.checker, leftType) ||
@@ -4695,6 +4888,16 @@ function validateBinaryNumericOperator(node: ts.BinaryExpression, ctx: EmitConte
         node.operatorToken,
       ),
     );
+    return false;
+  }
+
+  // G3: reject mixed int-typed + non-integer-double for `-` and `*`.
+  // `/` is real division (stays double-domain regardless of operands) so it
+  // is intentionally excluded. Opaque (`any`/`unknown`) operands pass through.
+  if (
+    node.operatorToken.kind !== ts.SyntaxKind.SlashToken &&
+    rejectMixedIntDoubleBinaryOp(node, node.operatorToken.getText(), ctx)
+  ) {
     return false;
   }
   if (

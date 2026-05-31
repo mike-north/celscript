@@ -7329,3 +7329,207 @@ describe("compile — G4: null interpolation and String(null) (value-equivalence
     );
   });
 });
+
+/**
+ * G3 — Mixed int/double arithmetic (value-equivalence).
+ *
+ * CEL has no `add_int64_double` (or subtract/multiply equivalents). When one
+ * operand is statically int-typed (`int(…)` / `uint(…)`) and the other is an
+ * integer literal, the literal must stay in int form so both operands share the
+ * same CEL numeric domain. When the other operand is a non-integer double
+ * (a `number`-typed field or a non-integer expression) the compiler must reject
+ * the expression because there is no faithful CEL lowering.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ * @see spec/10-subset.md § Arithmetic
+ * @see spec/20-lowering.md § int / uint
+ */
+describe("compile — G3: int-typed operand fixes integer-literal sibling domain", () => {
+  // --- Part 1: integer literal beside int()-typed operand stays int ---
+
+  it("int(ctx.x) + 1 → int(math.round(x)) + 1 (literal stays int beside int operand)", () => {
+    // Hand-derived: JS int(x)+1 = round_half_away(x)+1; CEL needs add_int64 overload.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1")).toBe("int(math.round(x)) + 1");
+  });
+
+  it("1 + int(ctx.x) → 1 + int(math.round(x)) (literal on left stays int)", () => {
+    // Commutative: literal on the left side must also stay int.
+    expect(celOfTyped("{ x: number }", "1 + int(ctx.x)")).toBe("1 + int(math.round(x))");
+  });
+
+  it("int(ctx.x) * 2 → int(math.round(x)) * 2 (literal stays int beside int operand for *)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) * 2")).toBe("int(math.round(x)) * 2");
+  });
+
+  it("int(ctx.x) - 3 → int(math.round(x)) - 3 (literal stays int beside int operand for -)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) - 3")).toBe("int(math.round(x)) - 3");
+  });
+
+  it("uint(ctx.x) + 1 → uint(math.round(x)) + 1 (uint operand also keeps sibling literal int)", () => {
+    expect(celOfTyped("{ x: number }", "uint(ctx.x) + 1")).toBe("uint(math.round(x)) + 1");
+  });
+
+  // --- Regression: int()+int() still works ---
+
+  it("int(ctx.x) + int(ctx.y) → int(math.round(x)) + int(math.round(y)) (int+int unchanged)", () => {
+    // Both operands are int-typed; must still compile without regression.
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) + int(ctx.y)")).toBe(
+      "int(math.round(x)) + int(math.round(y))",
+    );
+  });
+
+  // --- Regression: pure double arithmetic unchanged (literal still → double) ---
+
+  it("ctx.a + 1 (a: number, no int()) → a + 1.0 (pure double, literal stays double)", () => {
+    // The sibling is a plain number/double field — NOT int-typed — so the literal
+    // must still emit as 1.0 (double domain).
+    expect(celOfTyped("{ a: number }", "ctx.a + 1")).toBe("a + 1.0");
+  });
+
+  it("ctx.a - 3 (a: number, no int()) → a - 3.0 (pure double unchanged)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a - 3")).toBe("a - 3.0");
+  });
+
+  it("ctx.a * 2 (a: number, no int()) → a * 2.0 (pure double unchanged)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a * 2")).toBe("a * 2.0");
+  });
+
+  // --- Part 2: mixed int-typed + non-integer double → REJECT ---
+
+  it("int(ctx.x) + ctx.y (y: number) → DISALLOWED_SYNTAX (no add_int64_double in CEL)", () => {
+    // CEL has no mixed int/double arithmetic overload; reject to preserve P1.
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) + ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("int(ctx.x) * ctx.y (y: number) → DISALLOWED_SYNTAX (no mul_int64_double in CEL)", () => {
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) * ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("int(ctx.x) - ctx.y (y: number) → DISALLOWED_SYNTAX (no sub_int64_double in CEL)", () => {
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) - ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("ctx.y + int(ctx.x) (y: number) → DISALLOWED_SYNTAX (commutative rejection)", () => {
+    // Mixed int/double rejects regardless of operand order.
+    const r = compileTyped("{ x: number; y: number }", "ctx.y + int(ctx.x)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // --- Division: int-typed operands are double-coerced for real division ---
+  // CEL `/` on two `int` operands is integer (truncating) division, which
+  // diverges from JavaScript's real division. CEL has no `divide_int64_double`
+  // overload either. The fix: wrap any `int()`/`uint()` call operand in
+  // `double(...)` so the division is always double/double (real division),
+  // matching JavaScript semantics. Hand-derived from JS real-division behavior.
+
+  it("int(ctx.x) / 2 → double(int(math.round(x))) / 2.0 (int operand coerced to double for real division)", () => {
+    // JS: int(x)/2 = roundHalfAway(x)/2, real division → double.
+    // CEL: double(int(math.round(x))) / 2.0 uses divide_double overload → same value.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) / 2")).toBe(
+      "double(int(math.round(x))) / 2.0",
+    );
+  });
+
+  it("int(ctx.x) / int(ctx.y) → double(int(math.round(x))) / double(int(math.round(y))) (both coerced)", () => {
+    // JS: int(x)/int(y) is real division; CEL int/int is truncating. Both operands
+    // must be coerced to double so CEL uses divide_double (real division).
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) / int(ctx.y)")).toBe(
+      "double(int(math.round(x))) / double(int(math.round(y)))",
+    );
+  });
+
+  it("2 / int(ctx.x) → 2.0 / double(int(math.round(x))) (literal on left, int operand on right)", () => {
+    // int operand on the right is also double-coerced; literal stays double.
+    expect(celOfTyped("{ x: number }", "2 / int(ctx.x)")).toBe(
+      "2.0 / double(int(math.round(x)))",
+    );
+  });
+
+  // --- Regression: pure double division is unchanged ---
+
+  it("ctx.a / ctx.b (both number) → a / b (pure double division unchanged)", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a / ctx.b")).toBe("a / b");
+  });
+
+  it("ctx.a / 2 (a: number) → a / 2.0 (pure double, integer literal stays double)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a / 2")).toBe("a / 2.0");
+  });
+
+  // --- Nested / compound arithmetic: recursive domain propagation ---
+  // All expected values hand-derived from CEL operator rules:
+  // - int+int, int-int, int*int are valid; no mixed int/double for +,-,*
+  // - flexible integer literals adopt the domain of the int-typed sibling
+  // - a subexpression `int(x)+1` resolves to domain "int", so its sibling
+  //   literals in a wider expression also stay int
+
+  it("int(ctx.x) + 1 + 2 → int(math.round(x)) + 1 + 2 (chained int-domain literals)", () => {
+    // `+` is left-associative: ((int(x)+1)+2). Outer `2`'s sibling is (int(x)+1)
+    // whose domain is "int", so `2` also stays int. Same for inner `1`.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1 + 2")).toBe(
+      "int(math.round(x)) + 1 + 2",
+    );
+  });
+
+  it("int(ctx.x) * 2 * 3 → int(math.round(x)) * 2 * 3 (chained int-domain literals for *)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) * 2 * 3")).toBe(
+      "int(math.round(x)) * 2 * 3",
+    );
+  });
+
+  it("int(ctx.x) + int(ctx.y) + 1 → int(math.round(x)) + int(math.round(y)) + 1", () => {
+    // Outer `1`'s sibling is (int(x)+int(y)) with domain "int"; stays int.
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) + int(ctx.y) + 1")).toBe(
+      "int(math.round(x)) + int(math.round(y)) + 1",
+    );
+  });
+
+  it("int(ctx.x) + 1 - 2 → int(math.round(x)) + 1 - 2 (mixed + and - chain stays int)", () => {
+    // Left-associative: ((int(x)+1)-2). Both literals' siblings resolve to int domain.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1 - 2")).toBe(
+      "int(math.round(x)) + 1 - 2",
+    );
+  });
+
+  it("(int(ctx.x) + 1) + ctx.y → DISALLOWED_SYNTAX (nested int-domain expr + double field)", () => {
+    // (int(x)+1) has domain "int"; ctx.y has domain "double"; mixed → reject.
+    const r = compileTyped("{ x: number; y: number }", "(int(ctx.x) + 1) + ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("(int(ctx.x) * 2) / 3 → double((int(math.round(x)) * 2)) / 3.0 (int subexpr coerced for division)", () => {
+    // (int(x)*2) has domain "int"; division wraps it in double(...). `3` is flexible
+    // beside a double-domain left operand → emits as 3.0.
+    // The source parentheses around (int(ctx.x)*2) are preserved in the CEL output
+    // inside the double(...) wrapper — semantically identical.
+    expect(celOfTyped("{ x: number }", "(int(ctx.x) * 2) / 3")).toBe(
+      "double((int(math.round(x)) * 2)) / 3.0",
+    );
+  });
+
+  it("int(ctx.x) / 2 / 2 → double(int(math.round(x))) / 2.0 / 2.0 (chained division stays double-domain)", () => {
+    // Left-associative: (int(x)/2)/2. After first division result is double; second
+    // division is double/double → no wrapping needed on the double result.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) / 2 / 2")).toBe(
+      "double(int(math.round(x))) / 2.0 / 2.0",
+    );
+  });
+
+  // --- Regressions: existing behaviours must not change ---
+
+  it("regression: ctx.a + 1 + 2 (pure double) → a + 1.0 + 2.0 (all literals stay double)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a + 1 + 2")).toBe("a + 1.0 + 2.0");
+  });
+
+  it("regression: 3 * 4 → 3.0 * 4.0 (bare integer literals without int() stay double)", () => {
+    // Flexible+flexible → flexible, which emits as double (no int() anchor).
+    expect(celOf("3 * 4")).toBe("3.0 * 4.0");
+  });
+});
