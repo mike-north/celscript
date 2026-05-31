@@ -463,6 +463,22 @@ describe("compile — context access", () => {
   });
 });
 
+describe("compile — dynamic list index requires int()", () => {
+  it("rejects a number-typed dynamic list index", () => {
+    const r = compileTyped("{ items: string[]; i: number }", "ctx.items[ctx.i]");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("accepts an int()-coerced dynamic index", () => {
+    expect(celOfTyped("{ items: string[]; i: number }", "ctx.items[int(ctx.i)]")).toBe(
+      "items[int(math.round(i))]",
+    );
+  });
+  it("accepts an integer-literal index", () => {
+    expect(celOfTyped("{ items: string[] }", "ctx.items[0]")).toBe("items[0]");
+  });
+});
+
 describe("compile — operators", () => {
   it("rewrites strict equality to CEL ==", () => {
     expect(celOf('ctx.role === "admin"')).toBe('role == "admin"');

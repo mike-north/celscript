@@ -5388,6 +5388,27 @@ function validateElementAccessIndex(
     return false;
   }
 
+  // A CEL list index must be `int` (`index_list` is `(list, int)`). An
+  // integer-valued literal index is fine (emitted as int); a dynamic numeric
+  // index would be a `double` at runtime and error. Require explicit int().
+  if (typeHasListMethodSemantics(ctx.checker, node.expression)) {
+    const index = unwrapParens(node.argumentExpression);
+    const literal = staticNumericLiteralValue(index);
+    const isIntLiteral = literal !== null && Number.isInteger(literal);
+    const isIntCall = ts.isCallExpression(index) && isIntOrUintCallee(index);
+    const isOpaque = !typeHasKnownNumberCastSemantics(ctx.checker, index);
+    if (!isIntLiteral && !isIntCall && !isOpaque) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "A dynamic list index must be an integer. `number` is a CEL `double`, and CEL list indexing requires `int`. Wrap the index in `int(...)` (note it rounds), e.g. `arr[int(ctx.i)]`.",
+          node.argumentExpression,
+        ),
+      );
+      return false;
+    }
+  }
+
   if (literalIndex === null) return true;
 
   if (Number.isInteger(literalIndex) && literalIndex >= 0) {
