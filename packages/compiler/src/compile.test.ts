@@ -6568,3 +6568,21 @@ describe("compile — numeric literal emission (int/double)", () => {
     expect(celOf("`n=${5}`")).toBe('"n=" + string(5.0)');
   });
 });
+
+/**
+ * Division and arithmetic equivalence — double-domain regression guards.
+ * @see docs/superpowers/specs/2026-05-29-int-double-discipline-design.md
+ */
+describe("compile — arithmetic is double-domain", () => {
+  it("field/field division is unchanged (both already double)", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a / ctx.b")).toBe("a / b");
+  });
+  it("field op integer literal forces a double literal", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a - 3")).toBe("a - 3.0");
+    expect(celOfTyped("{ a: number }", "ctx.a * 2")).toBe("a * 2.0");
+  });
+  it("integer-literal division and multiplication are double", () => {
+    expect(celOf("7 / 2")).toBe("7.0 / 2.0");
+    expect(celOf("3 * 4")).toBe("3.0 * 4.0");
+  });
+});
