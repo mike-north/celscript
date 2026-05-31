@@ -457,7 +457,7 @@ function producesIntegerValue(expr: ts.Expression): boolean {
           const roundsNeeded =
             !producesIntegerValue(arg) &&
             typeHasKnownNumberCastSemantics(ctx.checker, arg) &&
-            !typeHasKnownStringCastSemantics(ctx.checker, arg);
+            !typeHasStringValueSemantics(ctx.checker, arg);
           const inner = roundsNeeded
             ? compose("math.round(", emit(arg, ctx), ")")
             : emit(arg, ctx);
@@ -469,7 +469,7 @@ function producesIntegerValue(expr: ts.Expression): boolean {
       }
 ```
 
-`typeHasKnownNumberCastSemantics` and `typeHasKnownStringCastSemantics` already exist in `visit.ts` (used by `validateJsStyleCast`). Note: the integer-literal case (`int(5)`) is handled by Task 1 — the literal `5` is in an `int()` argument position, so `numericLiteralKeepsIntForm` returns `true`, the arg emits as `5`, `producesIntegerValue` is `true`, and the result is `int(5)`. To match the spec's `int(5)` → `5`, additionally collapse a redundant `int(<intLiteral>)`:
+`typeHasKnownNumberCastSemantics` and `typeHasStringValueSemantics` already exist in `visit.ts`. **Important:** use `typeHasStringValueSemantics` (the type *is* a string), NOT `typeHasKnownStringCastSemantics` — the latter returns `true` for `number` too (since `String(5)` is valid), which would make `roundsNeeded` always `false` and skip rounding for number args. `typeHasStringValueSemantics` returns `false` for `number` (so rounding fires) and `true` for `string` (so the string-parse passthrough is preserved). Note: the integer-literal case (`int(5)`) is handled by Task 1 — the literal `5` is in an `int()` argument position, so `numericLiteralKeepsIntForm` returns `true`, the arg emits as `5`, `producesIntegerValue` is `true`, and the result is `int(5)`. To match the spec's `int(5)` → `5`, additionally collapse a redundant `int(<intLiteral>)`:
 
 ```ts
           if (
