@@ -1036,6 +1036,24 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // P1 guard: `in` over a union type that includes an array branch.
+      // `typeHasKnownListSemantics` uses `.every()` for union branches, so a
+      // union like `string[] | Record<string, T>` returns `false` and slips
+      // through. JS `"0" in arr` checks index-property presence (true for
+      // a non-empty array), while CEL `"0" in arr` checks value membership
+      // (false unless the string "0" is an element). `typeHasArrayBranchType`
+      // uses `.some()` so the mixed union is caught here.
+      if (typeHasArrayBranchType(ctx.checker, ctx.checker.getTypeAtLocation(node.right))) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.IN_OVER_ARRAY,
+            "JS `in` over a type that may be an array checks index-property presence (e.g. `\"0\" in arr` is `true` for any non-empty array), but CEL `in` checks value membership — the TypeScript source and the compiled CEL would evaluate differently. Use `.includes()` for array membership, or narrow the type to a plain `Record<string, …>` before using `in`.",
+            node.operatorToken,
+            DIVERGENCE_DOCS.inOverArray,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       if (!typeHasStringValueSemantics(ctx.checker, node.left)) {
         ctx.diagnostics.push(
           diag(
@@ -3809,6 +3827,41 @@ function tryLiftLoop(
       );
       return null;
     }
+    // P1 guard: `for-in` over a union type that includes an array branch.
+    // The pure-array guard above uses `checker.isArrayType` / `isTupleType`
+    // which returns false for unions, so a union like
+    // `string[] | Record<string, T>` would slip through and emit
+    // `<expr>.exists(k, …)` — which iterates list *values* in CEL, while
+    // JS `for-in` over the array branch would yield index strings ("0",
+    // "1", …). `typeHasArrayBranchType` recurses into union branches so the
+    // mixed case is caught here. Plain non-array types are not matched.
+    if (typeHasArrayBranchType(ctx.checker, iterableType)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over a type that may be an array iterates index strings (\"0\", \"1\", …) in JS, but CEL `.exists` / `.all` on a list iterates values — the TypeScript source and the compiled CEL would evaluate differently. Use `for (const x of …)` to iterate values, `Object.keys(arr)` to iterate index strings, or narrow the type to a plain `Record<string, …>` before the loop.",
+          loop.expression,
+        ),
+      );
+      return null;
+    }
+    // P1 guard: `for-in` over a nullable/undefinable receiver.
+    // JS `for-in` over `null` or `undefined` is a well-defined no-op —
+    // zero iterations, no error. CEL `.exists` / `.all` on `null` throws
+    // a runtime error. The two behaviours diverge even though neither
+    // produces a non-error value in JS; the CEL side raises an error while
+    // JS silently succeeds. Reject and suggest guarding the receiver (e.g.
+    // `ctx.m ?? {}`) before the loop.
+    if (typeIncludesNullOrUndefined(iterableType)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over a receiver that may be `null` or `undefined` is a no-op in JS but CEL `.exists` / `.all` on `null` throws a runtime error — the TypeScript source and the compiled CEL would diverge. Guard the receiver before the loop (e.g. `const safe = ctx.m ?? {}; for (const k in safe) { … }`).",
+          loop.expression,
+        ),
+      );
+      return null;
+    }
     // P1 guard: `for-in` over a JS string enumerates the index strings
     // ("0", "1", …) of each UTF-16 code unit. CEL has no string-key macro,
     // and `s.exists(k, …)` on a CEL string would error at evaluation time.
@@ -6114,6 +6167,72 @@ function typeHasListMethodSemantics(checker: ts.TypeChecker, expr: ts.Expression
 
 function typeHasKnownListSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeHasKnownListSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
+}
+
+/**
+ * True iff the type, or ANY union/intersection branch of the type
+ * (recursively), is an array-like type (mutable or readonly array, tuple).
+ *
+ * Motivation (P1): JS `for-in` over an array yields index strings ("0",
+ * "1", …) while CEL `.exists` on a list iterates *values*. Similarly, JS
+ * `in` over an array checks index-property presence while CEL `in` checks
+ * value membership. Both diverge if any reachable runtime type is an array.
+ * `typeHasKnownListSemanticsType` uses `.every()` for unions, so a union
+ * like `string[] | Record<string, T>` returns `false` and slips through.
+ * This helper uses `.some()` so the mixed union case is caught.
+ *
+ * Uses `isArrayLikeReceiverType` at the leaf (which covers mutable arrays,
+ * readonly arrays, and tuples via `isArrayType` / `isArrayLikeType` /
+ * `isTupleType`) with an explicit string-exclusion guard matching the
+ * pattern in `typeHasKnownListSemanticsType` — strings have numeric index
+ * signatures so `isArrayLikeType` would otherwise match them.
+ *
+ * The intersection arm mirrors `typeHasKnownListSemanticsType`: if any
+ * constituent of an intersection is array-like, the whole intersection is
+ * treated as array-like for the purposes of this P1 guard.
+ */
+function typeHasArrayBranchType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen = new Set<ts.Type>(),
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (t.isUnion()) {
+    return t.types.some((part) => typeHasArrayBranchType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasArrayBranchType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasArrayBranchType(checker, constraint, new Set(seen));
+  }
+  // Strings have numeric index signatures and would satisfy isArrayLikeType;
+  // exclude them explicitly so `for-in` over a string receiver continues to
+  // be caught by its own dedicated guard rather than the array guard.
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
+  return isArrayLikeReceiverType(checker, t);
+}
+
+/**
+ * True iff the type includes `null` or `undefined` as a union branch.
+ *
+ * Motivation (P1): JS `for-in` over `null`/`undefined` is a well-defined
+ * no-op (zero iterations). CEL `.exists` on `null` throws a runtime error.
+ * The two behaviours diverge, so we must reject when the receiver type
+ * admits a null/undefined value.
+ *
+ * Reuses the `isNullishType` leaf predicate defined elsewhere in this file.
+ */
+function typeIncludesNullOrUndefined(t: ts.Type, seen = new Set<ts.Type>()): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isNullishType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.some((part) => typeIncludesNullOrUndefined(part, new Set(seen)));
+  }
+  return false;
 }
 
 function typeHasKnownConcatArraySemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {

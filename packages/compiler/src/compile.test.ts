@@ -3324,6 +3324,258 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
   });
 });
 
+// ---------------------------------------------------------------------------
+// P1 value-equivalence guards: union-array-branch and nullable receivers
+// Bug class: forms that compile without error but produce divergent CEL.
+//   1. `for-in` over a union with an array branch — CEL .exists iterates
+//      list *values*, JS for-in yields index strings ("0", "1", …).
+//   2. `for-in` over a nullable receiver — CEL .exists on null errors at
+//      runtime while JS for-in over null/undefined is a no-op.
+//   3. `in` over a union with an array branch — CEL `in` checks value
+//      membership, JS `in` checks index-property presence.
+// ---------------------------------------------------------------------------
+describe(
+  "compile — P1 guards: union-array-branch and nullable-receiver (value-equiv-sweep)",
+  () => {
+    // Reuse the same block-compile helper pattern as the for-in/for-of suite
+    // so test structure is consistent with the rest of this file.
+    function compileTypedBlock(ctxType: string, blockBody: string) {
+      return compile(
+        `import { expr } from "@mike-north/celscript-core";\n` +
+          `type Ctx = ${ctxType};\n` +
+          `export default expr<Ctx>((ctx) => {\n${blockBody}\n});`,
+      );
+    }
+    function celOfTypedBlock(ctxType: string, blockBody: string): string {
+      const r = compileTypedBlock(ctxType, blockBody);
+      if (r.zones[0]?.cel == null) {
+        throw new Error(
+          `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+        );
+      }
+      return r.zones[0].cel;
+    }
+
+    // -----------------------------------------------------------------------
+    // Bug 1 — for-in over a union type with an array branch
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a union with an array branch (P1: index strings vs values)", () => {
+      // data: string[] | Record<string, boolean>
+      // JS for-in over string[] yields "0", "1", …
+      // CEL .exists on string[] iterates values — divergent.
+      const r = compileTypedBlock(
+        "{ data: string[] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still rejects `for-in` over a pure array (regression guard)", () => {
+      // The existing guard must still fire for the non-union case.
+      const r = compileTypedBlock(
+        "{ roles: string[] }",
+        `for (const k in ctx.roles) { if (k === "admin") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("iterates index strings"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-in` over a pure non-nullable Record (regression guard)", () => {
+      // Record<string, T> with no null/undefined branch must still compile.
+      expect(
+        celOfTypedBlock(
+          "{ labels: Record<string, string> }",
+          `for (const k in ctx.labels) { if (k === "env") return true; }\nreturn false;`,
+        ),
+      ).toBe('labels.exists(k, k == "env")');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug 2 — for-in over a nullable receiver
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a nullable receiver (P1: JS no-op vs CEL .exists error)", () => {
+      // m: Record<string, boolean> | null
+      // JS for-in over null → zero iterations (no-op).
+      // CEL .exists on null → runtime error.
+      const r = compileTypedBlock(
+        "{ m: Record<string, boolean> | null }",
+        `for (const k in ctx.m) { if (k === "active") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("null"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over an optional (undefined-branch) receiver", () => {
+      // m?: Record<string, boolean> makes the type Record<string,boolean>|undefined
+      const r = compileTypedBlock(
+        "{ m?: Record<string, boolean> }",
+        `for (const k in ctx.m) { if (k === "active") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            (d.message.includes("null") || d.message.includes("undefined")),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-of` over a typed array (regression guard)", () => {
+      // for-of over an array must continue to work.
+      expect(
+        celOfTypedBlock(
+          "{ roles: string[] }",
+          `for (const r of ctx.roles) { if (r === "admin") return true; }\nreturn false;`,
+        ),
+      ).toBe('roles.exists(r, r == "admin")');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug 3 — `in` over a union type with an array branch
+    // -----------------------------------------------------------------------
+    it("rejects `in` over a union with an array branch (P1: index-property vs value membership)", () => {
+      // data: string[] | Record<string, boolean>
+      // JS `"0" in arr` → true (index property present)
+      // CEL `"0" in arr` → false (value "0" not in ["a", "b"])
+      const r = compileTyped(
+        "{ data: string[] | Record<string, boolean> }",
+        '"0" in ctx.data',
+      );
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still rejects `in` over a pure typed array (regression guard)", () => {
+      // The pre-existing guard for pure arrays must remain intact.
+      const r = compileTyped("{ roles: string[] }", '"admin" in ctx.roles');
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still accepts `in` over a pure string-keyed map (regression guard)", () => {
+      // A non-array map must keep working — the new guard must not over-fire.
+      expect(
+        celOfTyped("{ env: Record<string, string> }", '"HOME" in ctx.env'),
+      ).toBe('"HOME" in env');
+    });
+
+    it("still accepts `.includes()` on a typed array (regression guard)", () => {
+      // Array.prototype.includes must still lower to CEL `v in arr`.
+      expect(
+        celOfTyped("{ roles: string[] }", 'ctx.roles.includes("admin")'),
+      ).toBe('"admin" in roles');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug class extension — readonly arrays slip through isArrayType check
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a pure readonly array (P1: same index-string hazard)", () => {
+      // `readonly string[]` (aka ReadonlyArray<string>) is NOT matched by
+      // checker.isArrayType() — it slips through the existing guard.
+      // JS for-in over a readonly array still yields index strings.
+      const r = compileTypedBlock(
+        "{ roles: readonly string[] }",
+        `for (const k in ctx.roles) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over a union with a readonly-array branch", () => {
+      // `readonly string[] | Record<string, boolean>` — the readonly branch
+      // must be caught even though it's part of a union.
+      const r = compileTypedBlock(
+        "{ data: readonly string[] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `in` over a union with a non-readonly array branch of a different element type", () => {
+      // number[] | Record<string, string> — confirms the guard fires for
+      // non-string element types too, not just string[].
+      const r = compileTyped(
+        "{ data: number[] | Record<string, string> }",
+        '"0" in ctx.data',
+      );
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over a union with a tuple branch", () => {
+      // [string, number] | Record<string, boolean> — tuple branch is an
+      // array-like, JS for-in yields index strings from it.
+      const r = compileTypedBlock(
+        "{ data: [string, number] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-in` over a pure non-nullable Record (regression after readonly fix)", () => {
+      // Ensure the new isArrayLikeType check does not swallow plain Records.
+      expect(
+        celOfTypedBlock(
+          "{ flags: Record<string, boolean> }",
+          `for (const k in ctx.flags) { if (k === "debug") return true; }\nreturn false;`,
+        ),
+      ).toBe('flags.exists(k, k == "debug")');
+    });
+
+    it("still accepts `in` over a pure string-keyed map after readonly fix (regression guard)", () => {
+      expect(
+        celOfTyped("{ config: Record<string, string> }", '"DEBUG" in ctx.config'),
+      ).toBe('"DEBUG" in config');
+    });
+  },
+);
+
 describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
   it("lifts a single-param IIFE with an expression body", () => {
     expect(celOf('((x) => x === "admin")(ctx.user.role)')).toBe(
