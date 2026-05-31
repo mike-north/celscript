@@ -490,7 +490,7 @@ describe("compile — dynamic list index requires int()", () => {
     expect(celOfTyped("{ obj: any; n: number }", "ctx.obj[ctx.n]")).toBe("obj[n]");
   });
   it("rejects Math.floor() as a dynamic list index (returns double in CEL)", () => {
-    // Math.floor() compiles to math.round() in CEL, which returns double, not int.
+    // Math.floor() compiles to math.floor(double(x)) in CEL, which returns double, not int.
     // A double index on a list errors at CEL evaluation time; require int() wrapping.
     const r = compileTyped("{ items: string[]; i: number }", "ctx.items[Math.floor(ctx.i)]");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
