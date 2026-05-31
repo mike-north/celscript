@@ -560,7 +560,6 @@ describe("compile — operators", () => {
       compileTyped("{ s: string; n: number }", "ctx.s - ctx.n"),
       compileTyped("{ flag: boolean; n: number }", "ctx.flag * ctx.n"),
       compileTyped("{ value: number | string; n: number }", "ctx.value / ctx.n"),
-      compileTyped("{ box: { n: number }; n: number }", "ctx.box % ctx.n"),
     ]) {
       const diagnostic = r.diagnostics.find(
         (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -568,6 +567,13 @@ describe("compile — operators", () => {
       expect(diagnostic?.message).toContain("numeric coercion");
       expect(r.zones[0]?.cel).toBeNull();
     }
+  });
+  it("rejects % on a non-numeric operand (object lhs, number rhs)", () => {
+    // `%` is gated by the integer-operand check before the numeric-coercion check;
+    // a non-numeric/non-integer lhs is still correctly rejected.
+    const r = compileTyped("{ box: { n: number }; n: number }", "ctx.box % ctx.n");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("preserves unary numeric operators for typed numbers", () => {
     expect(celOfTyped("{ delta: number }", "-ctx.delta")).toBe("-delta");
@@ -596,7 +602,9 @@ describe("compile — operators", () => {
       compileExpr("ctx.a / 0"),
       compileExpr("ctx.a / -0"),
       compileExpr("ctx.a / (0 as number)"),
-      compileExpr("ctx.a % 0"),
+      // `5 % 0`: both operands are static integers (passes integer check), but
+      // the zero divisor is still rejected before emission.
+      compileExpr("5 % 0"),
     ]) {
       expect(
         r.diagnostics.some(
@@ -611,7 +619,9 @@ describe("compile — operators", () => {
   it("keeps arithmetic with non-zero or dynamic divisors", () => {
     // `2` is a `/` operand (arithmetic, not comparison) → emits as double.
     expect(celOf("ctx.a / 2")).toBe("a / 2.0");
-    expect(celOf("ctx.a % ctx.b")).toBe("a % b");
+    // `%` on opaque/number operands is now rejected (see modulo discipline tests).
+    // `5 % 3`: both operands are static integers, non-zero divisor — compiles.
+    expect(celOf("5 % 3")).toBe("5 % 3");
   });
   it("preserves comparisons", () => {
     expect(celOf("ctx.age >= 18")).toBe("age >= 18");
@@ -6584,5 +6594,28 @@ describe("compile — arithmetic is double-domain", () => {
   it("integer-literal division and multiplication are double", () => {
     expect(celOf("7 / 2")).toBe("7.0 / 2.0");
     expect(celOf("3 * 4")).toBe("3.0 * 4.0");
+  });
+});
+
+/**
+ * Modulo integer-operand discipline.
+ * @see docs/superpowers/specs/2026-05-29-int-double-discipline-design.md
+ */
+describe("compile — modulo requires integer operands", () => {
+  it("rejects % on number operands", () => {
+    const r = compileTyped("{ a: number; b: number }", "ctx.a % ctx.b");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("rejects % with a field and an integer literal", () => {
+    const r = compileTyped("{ a: number }", "ctx.a % 2");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+  it("accepts % between integer literals", () => {
+    expect(celOf("5 % 2")).toBe("5 % 2");
+  });
+  // unskip after Task 4: int(ctx.a) lowering to int(math.round(a)) is not yet implemented
+  it.skip("accepts % with explicit int() operands", () => {
+    expect(celOfTyped("{ a: number }", "int(ctx.a) % 2")).toBe("int(math.round(a)) % 2");
   });
 });

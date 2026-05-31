@@ -818,10 +818,9 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
     case ts.SyntaxKind.SlashToken:
-    case ts.SyntaxKind.PercentToken:
       if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
       if (
-        (op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken) &&
+        op === ts.SyntaxKind.SlashToken &&
         isStaticZeroDivisor(node.right)
       ) {
         ctx.diagnostics.push(
@@ -839,6 +838,36 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
           ` ${node.operatorToken.getText()} `,
           emit(node.right, ctx),
         ),
+        locOf(node),
+      );
+    case ts.SyntaxKind.PercentToken:
+      if (
+        !isStaticallyIntegerOperand(node.left) ||
+        !isStaticallyIntegerOperand(node.right)
+      ) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`%` requires statically integer operands. CEL has no double modulo, and JavaScript `%` is float remainder, so `number % number` has no faithful CEL form. Use `int(...)` on both operands for integer modulo (note `int()` rounds the value first), or restructure.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      // Preserve the existing static-zero-divisor rejection that `%` shared
+      // with `/` before this arm was split out.
+      if (isStaticZeroDivisor(node.right)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`%` by a statically zero divisor isn't supported — CEL modulo by zero errors at evaluation time.",
+            node.operatorToken,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      return wrap(
+        compose(emit(node.left, ctx), " % ", emit(node.right, ctx)),
         locOf(node),
       );
     case ts.SyntaxKind.LessThanToken:
@@ -2499,6 +2528,20 @@ function isStaticZeroDivisor(node: ts.Expression): boolean {
   // equal to zero here. Dynamic divisors are intentionally left to CEL runtime
   // evaluation because the author can guard them with normal expressions.
   return value !== null && value === 0;
+}
+
+/**
+ * True iff `expr` is statically an integer in the CEL `int` domain: an
+ * integer-valued numeric literal or an `int(...)` / `uint(...)` call. Used to
+ * gate `%`, the only operator with no double form in CEL.
+ */
+function isStaticallyIntegerOperand(expr: ts.Expression): boolean {
+  const e = unwrapParens(expr);
+  if (ts.isNumericLiteral(e)) {
+    const v = staticNumericLiteralValue(e);
+    return v !== null && Number.isInteger(v);
+  }
+  return ts.isCallExpression(e) && isIntOrUintCallee(e);
 }
 
 function isStaticSignedInt64Minimum(node: ts.Expression | undefined): boolean {
