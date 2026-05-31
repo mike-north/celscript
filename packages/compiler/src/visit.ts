@@ -2531,16 +2531,14 @@ function isStaticZeroDivisor(node: ts.Expression): boolean {
 }
 
 /**
- * True iff `expr` is statically an integer in the CEL `int` domain: an
- * integer-valued numeric literal or an `int(...)` / `uint(...)` call. Used to
- * gate `%`, the only operator with no double form in CEL.
+ * True iff `expr` is statically an integer in the CEL `int` domain: a
+ * (possibly negated) integer-valued numeric literal or an `int(...)` /
+ * `uint(...)` call. Used to gate `%`, the only operator with no double form.
  */
 function isStaticallyIntegerOperand(expr: ts.Expression): boolean {
   const e = unwrapParens(expr);
-  if (ts.isNumericLiteral(e)) {
-    const v = staticNumericLiteralValue(e);
-    return v !== null && Number.isInteger(v);
-  }
+  const v = staticNumericLiteralValue(e);
+  if (v !== null) return Number.isInteger(v);
   return ts.isCallExpression(e) && isIntOrUintCallee(e);
 }
 

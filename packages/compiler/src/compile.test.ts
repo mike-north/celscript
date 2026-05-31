@@ -6610,9 +6610,15 @@ describe("compile — modulo requires integer operands", () => {
   it("rejects % with a field and an integer literal", () => {
     const r = compileTyped("{ a: number }", "ctx.a % 2");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
   it("accepts % between integer literals", () => {
     expect(celOf("5 % 2")).toBe("5 % 2");
+  });
+  it("accepts % with negative integer literal operands", () => {
+    expect(celOf("-2 % 5")).toBe("-2 % 5");
+    // Outer parens are preserved by the emitter; the operand is an integer (no .0).
+    expect(celOf("(-5) % 3")).toBe("(-5) % 3");
   });
   // unskip after Task 4: int(ctx.a) lowering to int(math.round(a)) is not yet implemented
   it.skip("accepts % with explicit int() operands", () => {
