@@ -162,35 +162,40 @@ Minor.
 
 ## 90.4 Numeric `int` / `double` discipline
 
-**Tracked in [#7](https://github.com/mike-north/celscript/issues/7).** Includes the `%`-modulo-on-doubles sub-case (cel-go has no `double` modulo overload, so it is a hard runtime error rather than just a precision divergence).
+**Status: shipped** (tracked in [#7](https://github.com/mike-north/celscript/issues/7)). The normative spec lives in [`10-subset.md § 10.2 Operators`](./10-subset.md#102-operators), [`10-subset.md § 10.3 Member access`](./10-subset.md#103-member-access-and-structures), and [`20-lowering.md §§ 20.1–20.3`](./20-lowering.md). The remainder of this section documents the shipped model, its known limitations, and tracked escape hatches.
 
-### Goal
+### Shipped model — one-world, double-domain
 
-CEL distinguishes `int` and `double`; TypeScript doesn't. Today the compiler is permissive (uses `double` everywhere by default and accepts JS-numeric operations without inserting casts at the seam). This is correct for value equivalence in the common cases but can hide P1-divergent edge cases — `1 / 2` is `0.5` in TS and `int(1) / int(2)` is `0` in CEL.
+Every TypeScript `number` is a CEL `double`. Arithmetic is double-domain and bit-identical to JavaScript (both are IEEE-754 binary64). `/` is real division — `1 / 2` → `0.5`. Integer literals emit as `double` in all positions except *int-required slots* (comparison/equality operand, list index, bitwise operand/shift count, `%` operand, `int()`/`uint()` argument, string-method integer arguments). `%` requires both operands to be statically integer-valued; `%` on `number` operands rejects with `CEL001`.
 
-### Two paths forward
+`int(x)` / `uint(x)` coerce a `double` to `int64` / `uint64` rounding **HALF_UP** (nearest, ties away from zero), lowered to `int(math.round(x))` / `uint(math.round(x))` — except string-parse arguments and integer-producing arguments (`Math.floor`/`ceil`/`round`/`trunc`/`sign`, integer-valued literals in int-required slots) which pass through without a redundant `math.round` wrapper.
 
-| Path | Pros | Cons |
-|---|---|---|
-| **Default to `double` everywhere.** Insert `double(x)` at the seam where an operand is statically `int`-typed. | Matches TS's "all numbers are floats" mental model. Authors writing typical policy code don't think about int. | Loses CEL's integer arithmetic mode entirely; subtle precision differences on large integers. |
-| **Require explicit `int(x)` / `double(x)` at seams.** Emit `CEL014 NUMERIC_TYPE_AMBIGUOUS` when an operator has one `int`-typed and one `double`-typed operand. | Matches CEL's actual semantics. Catches the `1 / 2` class of bugs at compile time. | Heavier syntactic load on authors; many JS-feeling expressions become harder to write. |
+Dynamic list index must use explicit `int(...)` — `arr[ctx.n]` (where `n` is `double`) rejects; `Math.floor(x)` does not qualify (it returns `double`).
 
-The current implementation is the first path implicitly (no int/double distinction at the emitter). The design question is whether to lock that in or move to the explicit path.
+### Ranges & limitations
 
-### Spec impact (whichever path is chosen)
+| Magnitude | Behavior |
+|---|---|
+| `\|x\| ≤ 2^53` | Fully safe. `number` ↔ `int64` round-trip is lossless. |
+| `2^53 < \|x\| < 2^63` | **Documented limitation.** A `number` in this band is already an approximate double (JS rounds such literals on read); exact integers are unsupported. |
+| `\|x\| ≥ 2^63` | `int(x)` → CEL runtime **throw** (overflow). The new ESLint rule `no-unsafe-int-coercion` flags a static literal `≥ 2^63` (or `< -2^63`) handed directly to `int(...)`, surfacing the inevitable throw at lint time. |
 
-- New section in [`20-lowering.md`](./20-lowering.md) documenting how each arithmetic operator handles mixed-type operands.
-- Possibly new diagnostic `CEL014`.
-- Potentially affects `Number(x)` → `double(x)` mapping; the explicit-path would route a numeric-string `Number(x)` to `int(x)` when context narrows it.
+### Configurable rounding modes (deferred — [#106](https://github.com/mike-north/celscript/issues/106))
 
-### Open questions
+The initial release ships `HALF_UP` only. A configurable rounding-mode argument (the Java-style `RoundingMode` vocabulary — `DOWN`/`FLOOR`/`CEILING`/`HALF_UP`/`UP`/`HALF_DOWN`/`HALF_EVEN`/`UNNECESSARY`) is deferred to [#106](https://github.com/mike-north/celscript/issues/106). Authors who need a different rounding today can compose `int(Math.floor(x))`, `int(Math.ceil(x))`, etc.
 
-- Should the choice be per-zone (via a comment directive)? Per-project (via a config file)? Spec-wide?
-- How do we handle `BigInt` literals? Currently rejected; the explicit path could lift them to `int(N)` for `N ∈ [-2^63, 2^63)`.
+### Escape hatches for large integers and exact decimals (not built — future work)
+
+Both the `> 2^53` exact-integer limitation and the absence of exact decimal arithmetic have the same shape of "way out": bind a utility set into the CEL world.
+
+- **Exact large integers (`bigint`):** represent the value as a **string carrying a leading type-tag sigil** (e.g. `"#9223372036854775808"`), with a bound function set (`bigintAdd`, `bigintCompare`, …) that parses, operates exactly, and re-tags. Keeps exact integer math inside a *bound-utilities extension* without requiring a new CEL core type.
+- **Exact decimals:** the same tagged-string approach with a decimal utility set.
+
+Both are documented in [`docs/js-cel-divergences.md`](../docs/js-cel-divergences.md) with tracking issues. Neither is being built now.
 
 ### Version impact
 
-If the implementation matches the "default to double" path, minor (spec documents existing behavior). If we move to the explicit path, major (existing snippets may need int casts inserted).
+Minor (behavior changes are correctness fixes for P1 violations; called out in the changeset).
 
 ---
 

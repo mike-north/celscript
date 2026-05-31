@@ -173,8 +173,10 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 
 | Operator | celscript | Notes |
 |---|---|---|
-| `*`, `/`, `%` | ✅ | T1 baseline. Tier 2 doesn't yet enforce `int`/`double` discipline at the seam — open follow-up |
-| `+`, `-` | ✅ | T1 baseline + Tier 1/E. CEL `+` is overloaded: numeric add, string concat, list concat, map merge — same as JS for the first three; map merge is a celscript-specific affordance via spread/concat |
+| `*` | ✅ | T1 baseline. Double-domain — operands are `double` (fields by contract, literals by emission rule). |
+| `/` | ✅ | T1 baseline. **Real division** — both operands emit as `double`, so `1 / 2` → `1.0 / 2.0` → `0.5`. Integer-division truncation bug (#7) is eliminated by the double-domain model. |
+| `%` | 🟡 | T1 baseline + #7. `%` where both operands are statically integer-valued (integer-valued literals or `int()`/`uint()`-coerced) lowers to CEL `mod_int64`. `%` where either operand is a plain `number` / `double` rejects with `CEL001` — CEL has no `double` modulo overload. |
+| `+`, `-` | ✅ | T1 baseline + Tier 1/E. CEL `+` is overloaded: numeric add (double-domain), string concat, list concat, map merge — same as JS for the first three; map merge is a celscript-specific affordance via spread/concat |
 
 ### 13.9 Bitwise shift `<<`, `>>`, `>>>`
 
@@ -450,8 +452,9 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `Number(x)` cast | `double(x)`; static `Number(-0)` emits `-0.0` | T1/D | statically number operands only; explicit `double(x)` remains available |
-| `int(x)`, `double(x)`, `uint(x)` (explicit CEL casts) | identical | T1/D | whitelisted builtins |
+| `Number(x)` cast | `double(x)`; static `Number(-0)` emits `-0.0` | T1/D | statically number operands only; consistent with the `number = double` model. Explicit `double(x)` remains available. |
+| `int(x)`, `uint(x)` (explicit CEL casts, whitelisted) | `int(math.round(x))`, `uint(math.round(x))` — HALF_UP rounding | T1/D + #7 | coerce `double` → `int64`/`uint64`. Exceptions that pass through without `math.round`: integer-valued literal args, string-parse args, and integer-producing args (`Math.floor/ceil/round/trunc/sign`). Overflow (`\|x\| ≥ 2^63`) throws at CEL runtime; ESLint rule `no-unsafe-int-coercion` flags static literals. Configurable rounding tracked in [#106](https://github.com/mike-north/celscript/issues/106). |
+| `double(x)` (explicit CEL cast, whitelisted) | identical | T1/D | explicit `double` cast |
 | `Number.parseInt`, `Number.parseFloat` | ❌ | — | not in core |
 | `Number.isNaN`, `isFinite`, etc. | ❌ | — | CEL has no `NaN` |
 
@@ -596,6 +599,6 @@ Forms where shipping is plausible but currently deferred:
 | ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ Order-insensitive `Object.keys(m)` idioms shipped (`.length`, `.some`, `.every`, `.includes`); list-valued `.filter` / `.map`, `.values`, and `.entries` remain out of scope (no faithful CEL primitive). |
 | `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
 | Reject `for-in` over a typed array | Tier 3/O currently lifts `for (const i in arr)` unconditionally, producing `.exists(i, …)` which iterates list *values* — but JS `for-in` over an array gives *index strings*. With Tier 2's type checker we can detect array receivers and reject with a redirect to `for-of`. Today's behavior is a latent P1 violation for that specific pattern |
-| Numeric `int` / `double` discipline | Tier 2 has the type info; the open question is whether to require explicit `int(x)` / `double(x)` at the seam where the operand types differ. Needs a scoping doc |
+| ~~Numeric `int` / `double` discipline~~ | ✅ Shipped (#7) — one-world double-domain model. Every `number` is `double`; `/` is real division; integer literals emit as `double` except in int-required slots; `%` requires statically integer operands; `int()`/`uint()` round HALF_UP. See `spec/10-subset.md` and `spec/20-lowering.md`. |
 
 None of these are blocking — every shipped batch closes off the previously-blocking unknowns. The remaining surface is *optional polish*, and the principles in `principles.md` are the rubric for deciding whether to add each one.
