@@ -474,8 +474,26 @@ describe("compile — dynamic list index requires int()", () => {
       "items[int(math.round(i))]",
     );
   });
+  it("accepts a uint()-coerced dynamic index", () => {
+    // uint is integer-typed in CEL so index_list accepts it
+    expect(celOfTyped("{ items: string[]; i: number }", "ctx.items[uint(ctx.i)]")).toBe(
+      "items[uint(math.round(i))]",
+    );
+  });
   it("accepts an integer-literal index", () => {
     expect(celOfTyped("{ items: string[] }", "ctx.items[0]")).toBe("items[0]");
+  });
+  it("accepts an any-typed receiver with a number-typed index (opaque fallback)", () => {
+    // Regression: typeHasListMethodSemantics returns true for opaque types, so
+    // the guard was incorrectly rejecting any-typed receivers with number indexes.
+    // typeHasKnownListSemantics returns false for opaque types, so they pass through.
+    expect(celOfTyped("{ obj: any; n: number }", "ctx.obj[ctx.n]")).toBe("obj[n]");
+  });
+  it("rejects Math.floor() as a dynamic list index (returns double in CEL)", () => {
+    // Math.floor() compiles to math.round() in CEL, which returns double, not int.
+    // A double index on a list errors at CEL evaluation time; require int() wrapping.
+    const r = compileTyped("{ items: string[]; i: number }", "ctx.items[Math.floor(ctx.i)]");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
   });
 });
 

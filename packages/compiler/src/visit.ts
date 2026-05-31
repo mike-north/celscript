@@ -5391,7 +5391,10 @@ function validateElementAccessIndex(
   // A CEL list index must be `int` (`index_list` is `(list, int)`). An
   // integer-valued literal index is fine (emitted as int); a dynamic numeric
   // index would be a `double` at runtime and error. Require explicit int().
-  if (typeHasListMethodSemantics(ctx.checker, node.expression)) {
+  // Use typeHasKnownListSemantics (not typeHasListMethodSemantics) so opaque
+  // receivers (`any`/`unknown`) fall through to runtime instead of being
+  // wrongly rejected.
+  if (typeHasKnownListSemantics(ctx.checker, node.expression)) {
     const index = unwrapParens(node.argumentExpression);
     const literal = staticNumericLiteralValue(index);
     const isIntLiteral = literal !== null && Number.isInteger(literal);
