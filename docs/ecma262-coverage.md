@@ -191,7 +191,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Operator | celscript | Notes |
 |---|---|---|
 | `<`, `<=`, `>`, `>=` | 🟡 | T1 baseline — number and branded `Timestamp` / `Duration` / `Bytes` orderings pass through; mixed-family comparisons reject. **String** operands reject because JavaScript orders by UTF-16 code unit while CEL orders by Unicode code point (diverges on supplementary-plane characters, same root cause as `.length` / `.trim()`). Opaque operands keep the untyped lowering. |
-| `in` | 🟡 | T1 + T2/J — over object/map values with statically string/opaque keys: passes through; over a string-literal key with a typed receiver: lifts to `has(obj.field)`; over statically non-string object keys: rejected because JS property-key coercion is not CEL map membership; over an array literal: `CEL009 IN_OVER_ARRAY` because JS checks index properties and CEL checks value membership (P1 divergence) |
+| `in` | 🟡 | T1 + T2/J + 2026-05-31 — over object/map values with statically string/opaque keys: passes through; over a string-literal key with a typed receiver: lifts to `has(obj.field)`; over statically non-string object keys: rejected because JS property-key coercion is not CEL map membership; over an array literal or a receiver whose type has any array/tuple branch (union-with-array): `CEL009 IN_OVER_ARRAY` because JS checks index properties and CEL checks value membership (P1 divergence) |
 | `instanceof` | ❌ | prototype-chain lookup has no CEL analogue (P4) |
 
 ### 13.11 Equality
@@ -292,7 +292,7 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 | `while (…)` | ❌ | — | same |
 | `for (…; …; …)` | ❌ | — | same |
 | `for (… of …)` | 🟡 | T3/O | lifted to `.exists` / `.all` when the body shape matches; otherwise rejected with a redirect to `.some()`/`.every()` |
-| `for (… in …)` | 🟡 | T3/O | same lift; semantics match CEL `.exists/.all` over a map's keys (don't use over arrays — JS for-in gives index strings, CEL doesn't) |
+| `for (… in …)` | 🟡 | T3/O + 2026-05-31 | same lift; semantics match CEL `.exists/.all` over a map's keys. Rejected over array receivers, unions-with-array-branch, and nullable/undefinable receivers — see gap sweep. |
 | `for await (… of …)` | ❌ | — | no asynchrony |
 
 ### 14.8–14.10 `break`, `continue`, `return`
@@ -434,7 +434,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
-| `String(x)` cast | `string(x)` | T1/D | statically string/number/boolean operands only |
+| `String(x)` cast | `string(x)` | T1/D + 2026-05-31 | statically string, boolean, or integer-valued operands only. Dynamic `number`/`double` rejected — JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge for large/small/scientific/`-0`/`Infinity` values. |
 | `.length` | `size(s)` | T1 baseline | shared with Array |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | ❌ | — | JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085); the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at boundary code points, so the lowering would not preserve value equivalence — pre-trim before entering the CEL zone |
@@ -598,7 +598,7 @@ Forms where shipping is plausible but currently deferred:
 | Bare `return;` (no expression) | Currently rejected by `INVALID_ZONE_SHAPE`. Could be rejected at the parse stage with a more targeted message |
 | ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ Order-insensitive `Object.keys(m)` idioms shipped (`.length`, `.some`, `.every`, `.includes`); list-valued `.filter` / `.map`, `.values`, and `.entries` remain out of scope (no faithful CEL primitive). |
 | `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
-| Reject `for-in` over a typed array | Tier 3/O currently lifts `for (const i in arr)` unconditionally, producing `.exists(i, …)` which iterates list *values* — but JS `for-in` over an array gives *index strings*. With Tier 2's type checker we can detect array receivers and reject with a redirect to `for-of`. Today's behavior is a latent P1 violation for that specific pattern |
+| ~~Reject `for-in` over a typed array~~ | ✅ Shipped (2026-05-31 gap sweep) — `for-in` over an array receiver, or over a union whose **any** branch is an array/tuple, is now rejected with `DISALLOWED_SYNTAX` and redirected to `for-of`. `for-in` over a nullable/undefinable receiver is also rejected (JS no-op vs CEL runtime error). `in` over a union-with-array-branch receiver is rejected as `CEL009 IN_OVER_ARRAY`. The latent P1 violation is resolved. |
 | ~~Numeric `int` / `double` discipline~~ | ✅ Shipped (#7) — one-world double-domain model. Every `number` is `double`; `/` is real division; integer literals emit as `double` except in int-required slots; `%` requires statically integer operands; `int()`/`uint()` round HALF_UP. See `spec/10-subset.md` and `spec/20-lowering.md`. |
 
 None of these are blocking — every shipped batch closes off the previously-blocking unknowns. The remaining surface is *optional polish*, and the principles in `principles.md` are the rubric for deciding whether to add each one.
