@@ -1825,6 +1825,42 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       ) {
         return EMPTY_FRAGMENT;
       }
+
+      // `int(x)` / `uint(x)` need special lowering: for a possibly-fractional
+      // number arg, insert `math.round` (HALF_UP); string-parse, statically-
+      // integer, and opaque args pass through unchanged. `int(<intLiteral>)`
+      // collapses to just the literal (e.g. `int(5)` → `5`).
+      if ((calleeText === "int" || calleeText === "uint") && node.arguments.length === 1) {
+        const arg = node.arguments[0];
+        if (arg) {
+          // Collapse int(<integerLiteral>) → the literal itself.
+          if (
+            ts.isNumericLiteral(unwrapParens(arg)) &&
+            isStaticallyIntegerOperand(arg) &&
+            calleeText === "int"
+          ) {
+            return emit(arg, ctx); // int(5) → 5
+          }
+          // String parse, statically-integer, or integer-producing → no rounding.
+          // Numeric (possibly fractional) → round HALF_UP via math.round.
+          // Opaque/unknown → pass through (best effort; runtime type unknown).
+          // Note: typeHasKnownStringCastSemantics returns true for number types
+          // (String(5) is valid in JS/CEL), so we detect "string arg" via
+          // typeHasStringValueSemantics (the arg IS a string, not just castable).
+          const roundsNeeded =
+            !producesIntegerValue(arg) &&
+            typeHasKnownNumberCastSemantics(ctx.checker, arg) &&
+            !typeHasStringValueSemantics(ctx.checker, arg);
+          const inner = roundsNeeded
+            ? compose("math.round(", emit(arg, ctx), ")")
+            : emit(arg, ctx);
+          return wrap(
+            compose(frag(calleeText, locOf(node.expression)), "(", inner, ")"),
+            locOf(node),
+          );
+        }
+      }
+
       const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
       return wrap(
         compose(frag(calleeText, locOf(node.expression)), "(", args, ")"),
@@ -2540,6 +2576,26 @@ function isStaticallyIntegerOperand(expr: ts.Expression): boolean {
   const v = staticNumericLiteralValue(e);
   if (v !== null) return Number.isInteger(v);
   return ts.isCallExpression(e) && isIntOrUintCallee(e);
+}
+
+const INTEGER_PRODUCING_MATH = new Set(["floor", "ceil", "round", "trunc"]);
+
+/**
+ * True iff `expr` already yields an integer-valued result, so wrapping it in
+ * `math.round` for an `int()` coercion is redundant: an integer-valued numeric
+ * literal, an `int()` / `uint()` call, or a `Math.{floor,ceil,round,trunc}(…)`
+ * call.
+ */
+function producesIntegerValue(expr: ts.Expression): boolean {
+  const e = unwrapParens(expr);
+  if (isStaticallyIntegerOperand(e)) return true;
+  return (
+    ts.isCallExpression(e) &&
+    ts.isPropertyAccessExpression(e.expression) &&
+    ts.isIdentifier(e.expression.expression) &&
+    e.expression.expression.text === "Math" &&
+    INTEGER_PRODUCING_MATH.has(e.expression.name.text)
+  );
 }
 
 function isStaticSignedInt64Minimum(node: ts.Expression | undefined): boolean {

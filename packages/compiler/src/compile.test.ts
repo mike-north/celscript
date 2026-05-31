@@ -6620,8 +6620,35 @@ describe("compile — modulo requires integer operands", () => {
     // Outer parens are preserved by the emitter; the operand is an integer (no .0).
     expect(celOf("(-5) % 3")).toBe("(-5) % 3");
   });
-  // unskip after Task 4: int(ctx.a) lowering to int(math.round(a)) is not yet implemented
-  it.skip("accepts % with explicit int() operands", () => {
+  it("accepts % with explicit int() operands", () => {
     expect(celOfTyped("{ a: number }", "int(ctx.a) % 2")).toBe("int(math.round(a)) % 2");
+  });
+});
+
+/**
+ * int()/uint() HALF_UP rounding.
+ * @see docs/superpowers/specs/2026-05-29-int-double-discipline-design.md
+ */
+describe("compile — int()/uint() round HALF_UP", () => {
+  it("rounds a fractional number field HALF_UP", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x)")).toBe("int(math.round(x))");
+    expect(celOfTyped("{ x: number }", "uint(ctx.x)")).toBe("uint(math.round(x))");
+  });
+  it("integer literal argument stays a bare int", () => {
+    expect(celOf("int(5)")).toBe("5");
+  });
+  it("string argument parses (no rounding)", () => {
+    expect(celOfTyped("{ s: string }", "int(ctx.s)")).toBe("int(s)");
+  });
+  it("opaque argument passes through unchanged", () => {
+    expect(celOf("int(ctx.x)")).toBe("int(x)");
+  });
+  it("already-integer-producing Math result is not re-rounded", () => {
+    // The inner Math.floor emits double(x) for its operand (CEL floor/ceil/trunc
+    // accept only double; the double() cast handles both number fields and int
+    // inputs). The key assertion is that int() does NOT add an extra math.round.
+    expect(celOfTyped("{ x: number }", "int(Math.floor(ctx.x))")).toBe(
+      "int(math.floor(double(x)))",
+    );
   });
 });
