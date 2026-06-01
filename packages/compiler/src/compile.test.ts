@@ -2410,14 +2410,13 @@ describe("compile — array/map concat + Array.isArray (Tier 1 batch E)", () => 
 });
 
 describe("compile — type casts (Tier 1 batch D)", () => {
-  it("compiles JS-style String(x) for statically string, number, and boolean operands", () => {
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.s)")).toBe(
+  it("compiles JS-style String(x) for statically string and boolean operands", () => {
+    // number is no longer a safe operand for dynamic values — see G5 describe block.
+    // string(string) and string(bool) match CEL semantics exactly.
+    expect(celOfTyped("{ s: string; flag: boolean }", "String(ctx.s)")).toBe(
       "string(s)"
     );
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.n)")).toBe(
-      "string(n)"
-    );
-    expect(celOfTyped("{ s: string; n: number; flag: boolean }", "String(ctx.flag)")).toBe(
+    expect(celOfTyped("{ s: string; flag: boolean }", "String(ctx.flag)")).toBe(
       "string(flag)"
     );
   });
@@ -2433,6 +2432,8 @@ describe("compile — type casts (Tier 1 batch D)", () => {
   });
   it("rejects JS-style casts that rely on JavaScript-only coercion semantics", () => {
     for (const expr of [
+      // G5: dynamic number/double arg now rejected (JS/CEL number-to-string formatting diverges)
+      "String(ctx.n)",
       "String(ctx.items)",
       "String(ctx.record)",
       "String(ctx.value)",
@@ -2461,9 +2462,11 @@ describe("compile — type casts (Tier 1 batch D)", () => {
     // `0` inside `-0` is not in a comparison/bitwise/index/int()-arg context → double.
     expect(celOf("double(-0)")).toBe("double(-0.0)");
   });
-  it("composes a cast with a method call", () => {
-    expect(celOfTyped("{ n: number }", 'String(ctx.n).startsWith("v")')).toBe(
-      'string(n).startsWith("v")'
+  it("composes a cast with a method call (string operand)", () => {
+    // String(ctx.s) for a string field still emits string(s), and method chaining works.
+    // Note: String(ctx.n) for a dynamic number is rejected (G5 — number-to-string diverges).
+    expect(celOfTyped("{ s: string }", 'String(ctx.s).startsWith("v")')).toBe(
+      'string(s).startsWith("v")'
     );
   });
   it("rejects a zero-argument cast", () => {
@@ -2884,29 +2887,33 @@ describe("compile — template literal cast pruning (Tier 2 batch K)", () => {
   it("drops `string(...)` when the operand is already typed string", () => {
     expect(celOfTyped("{ name: string }", "`hi ${ctx.name}`")).toBe('"hi " + name');
   });
-  it("keeps `string(...)` for non-string operands", () => {
-    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  it("keeps `string(...)` for boolean operands (string(bool) is safe in CEL)", () => {
+    // Note: dynamic number operands are now rejected (G5). Boolean is still safe.
+    expect(celOfTyped("{ flag: boolean }", "`flag=${ctx.flag}`")).toBe('"flag=" + string(flag)');
   });
   it("keeps `string(...)` when no Ctx type is in scope (untyped fallback)", () => {
     expect(celOf("`hi ${ctx.name}`")).toBe('"hi " + string(name)');
   });
-  it("mixes typed and untyped operands within the same template", () => {
+  it("mixes typed string and typed boolean operands within the same template", () => {
+    // Note: dynamic number operands now reject (G5). Use boolean to test the mixed path.
     expect(
       celOfTyped(
-        "{ name: string; age: number }",
-        "`${ctx.name} is ${ctx.age}`"
+        "{ name: string; active: boolean }",
+        "`${ctx.name} is ${ctx.active}`"
       )
-    ).toBe('name + " is " + string(age)');
+    ).toBe('name + " is " + string(active)');
   });
   it("recognizes string-literal unions as string-like", () => {
     expect(
       celOfTyped('{ role: "admin" | "editor" }', "`role=${ctx.role}`")
     ).toBe('"role=" + role');
   });
-  it("does not drop the cast for a string|number union", () => {
-    expect(
-      celOfTyped("{ id: string | number }", "`id=${ctx.id}`")
-    ).toBe('"id=" + string(id)');
+  it("rejects a string|number union interpolation (number branch diverges in G5)", () => {
+    // The number branch of the union in a template → CEL005 TEMPLATE_INTERPOLATION.
+    // spec §10.1: dynamic number in template interpolation must emit TEMPLATE_INTERPOLATION.
+    const r = compileTyped("{ id: string | number }", "`id=${ctx.id}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
 });
 
@@ -2930,8 +2937,16 @@ describe("compile — template interpolation type guard (Tier 2 batch L)", () =>
       r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)
     ).toBe(true);
   });
-  it("accepts interpolating a primitive (number)", () => {
-    expect(celOfTyped("{ n: number }", "`n=${ctx.n}`")).toBe('"n=" + string(n)');
+  it("rejects interpolating a dynamic number field (G5: JS/CEL number-to-string diverges)", () => {
+    // Dynamic number/double type in a template → CEL005 TEMPLATE_INTERPOLATION (not CEL001).
+    // spec §10.1: template interpolation of dynamic number emits TEMPLATE_INTERPOLATION.
+    const r = compileTyped("{ n: number }", "`n=${ctx.n}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts interpolating a boolean primitive", () => {
+    expect(celOfTyped("{ flag: boolean }", "`flag=${ctx.flag}`")).toBe('"flag=" + string(flag)');
   });
   it("rejects interpolating values that may be undefined", () => {
     for (const r of [
@@ -3323,6 +3338,258 @@ describe("compile — for-of/for-in lift to .exists / .all (Tier 3 batch O)", ()
     expect(r.zones[0]?.cel).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// P1 value-equivalence guards: union-array-branch and nullable receivers
+// Bug class: forms that compile without error but produce divergent CEL.
+//   1. `for-in` over a union with an array branch — CEL .exists iterates
+//      list *values*, JS for-in yields index strings ("0", "1", …).
+//   2. `for-in` over a nullable receiver — CEL .exists on null errors at
+//      runtime while JS for-in over null/undefined is a no-op.
+//   3. `in` over a union with an array branch — CEL `in` checks value
+//      membership, JS `in` checks index-property presence.
+// ---------------------------------------------------------------------------
+describe(
+  "compile — P1 guards: union-array-branch and nullable-receiver (value-equiv-sweep)",
+  () => {
+    // Reuse the same block-compile helper pattern as the for-in/for-of suite
+    // so test structure is consistent with the rest of this file.
+    function compileTypedBlock(ctxType: string, blockBody: string) {
+      return compile(
+        `import { expr } from "@mike-north/celscript-core";\n` +
+          `type Ctx = ${ctxType};\n` +
+          `export default expr<Ctx>((ctx) => {\n${blockBody}\n});`,
+      );
+    }
+    function celOfTypedBlock(ctxType: string, blockBody: string): string {
+      const r = compileTypedBlock(ctxType, blockBody);
+      if (r.zones[0]?.cel == null) {
+        throw new Error(
+          `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+        );
+      }
+      return r.zones[0].cel;
+    }
+
+    // -----------------------------------------------------------------------
+    // Bug 1 — for-in over a union type with an array branch
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a union with an array branch (P1: index strings vs values)", () => {
+      // data: string[] | Record<string, boolean>
+      // JS for-in over string[] yields "0", "1", …
+      // CEL .exists on string[] iterates values — divergent.
+      const r = compileTypedBlock(
+        "{ data: string[] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still rejects `for-in` over a pure array (regression guard)", () => {
+      // The existing guard must still fire for the non-union case.
+      const r = compileTypedBlock(
+        "{ roles: string[] }",
+        `for (const k in ctx.roles) { if (k === "admin") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("iterates index strings"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-in` over a pure non-nullable Record (regression guard)", () => {
+      // Record<string, T> with no null/undefined branch must still compile.
+      expect(
+        celOfTypedBlock(
+          "{ labels: Record<string, string> }",
+          `for (const k in ctx.labels) { if (k === "env") return true; }\nreturn false;`,
+        ),
+      ).toBe('labels.exists(k, k == "env")');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug 2 — for-in over a nullable receiver
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a nullable receiver (P1: JS no-op vs CEL .exists error)", () => {
+      // m: Record<string, boolean> | null
+      // JS for-in over null → zero iterations (no-op).
+      // CEL .exists on null → runtime error.
+      const r = compileTypedBlock(
+        "{ m: Record<string, boolean> | null }",
+        `for (const k in ctx.m) { if (k === "active") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("null"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over an optional (undefined-branch) receiver", () => {
+      // m?: Record<string, boolean> makes the type Record<string,boolean>|undefined
+      const r = compileTypedBlock(
+        "{ m?: Record<string, boolean> }",
+        `for (const k in ctx.m) { if (k === "active") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            (d.message.includes("null") || d.message.includes("undefined")),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-of` over a typed array (regression guard)", () => {
+      // for-of over an array must continue to work.
+      expect(
+        celOfTypedBlock(
+          "{ roles: string[] }",
+          `for (const r of ctx.roles) { if (r === "admin") return true; }\nreturn false;`,
+        ),
+      ).toBe('roles.exists(r, r == "admin")');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug 3 — `in` over a union type with an array branch
+    // -----------------------------------------------------------------------
+    it("rejects `in` over a union with an array branch (P1: index-property vs value membership)", () => {
+      // data: string[] | Record<string, boolean>
+      // JS `"0" in arr` → true (index property present)
+      // CEL `"0" in arr` → false (value "0" not in ["a", "b"])
+      const r = compileTyped(
+        "{ data: string[] | Record<string, boolean> }",
+        '"0" in ctx.data',
+      );
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still rejects `in` over a pure typed array (regression guard)", () => {
+      // The pre-existing guard for pure arrays must remain intact.
+      const r = compileTyped("{ roles: string[] }", '"admin" in ctx.roles');
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still accepts `in` over a pure string-keyed map (regression guard)", () => {
+      // A non-array map must keep working — the new guard must not over-fire.
+      expect(
+        celOfTyped("{ env: Record<string, string> }", '"HOME" in ctx.env'),
+      ).toBe('"HOME" in env');
+    });
+
+    it("still accepts `.includes()` on a typed array (regression guard)", () => {
+      // Array.prototype.includes must still lower to CEL `v in arr`.
+      expect(
+        celOfTyped("{ roles: string[] }", 'ctx.roles.includes("admin")'),
+      ).toBe('"admin" in roles');
+    });
+
+    // -----------------------------------------------------------------------
+    // Bug class extension — readonly arrays slip through isArrayType check
+    // -----------------------------------------------------------------------
+    it("rejects `for-in` over a pure readonly array (P1: same index-string hazard)", () => {
+      // `readonly string[]` (aka ReadonlyArray<string>) is NOT matched by
+      // checker.isArrayType() — it slips through the existing guard.
+      // JS for-in over a readonly array still yields index strings.
+      const r = compileTypedBlock(
+        "{ roles: readonly string[] }",
+        `for (const k in ctx.roles) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over a union with a readonly-array branch", () => {
+      // `readonly string[] | Record<string, boolean>` — the readonly branch
+      // must be caught even though it's part of a union.
+      const r = compileTypedBlock(
+        "{ data: readonly string[] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `in` over a union with a non-readonly array branch of a different element type", () => {
+      // number[] | Record<string, string> — confirms the guard fires for
+      // non-string element types too, not just string[].
+      const r = compileTyped(
+        "{ data: number[] | Record<string, string> }",
+        '"0" in ctx.data',
+      );
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.IN_OVER_ARRAY),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("rejects `for-in` over a union with a tuple branch", () => {
+      // [string, number] | Record<string, boolean> — tuple branch is an
+      // array-like, JS for-in yields index strings from it.
+      const r = compileTypedBlock(
+        "{ data: [string, number] | Record<string, boolean> }",
+        `for (const k in ctx.data) { if (k === "0") return true; }\nreturn false;`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("index"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    });
+
+    it("still lifts `for-in` over a pure non-nullable Record (regression after readonly fix)", () => {
+      // Ensure the new isArrayLikeType check does not swallow plain Records.
+      expect(
+        celOfTypedBlock(
+          "{ flags: Record<string, boolean> }",
+          `for (const k in ctx.flags) { if (k === "debug") return true; }\nreturn false;`,
+        ),
+      ).toBe('flags.exists(k, k == "debug")');
+    });
+
+    it("still accepts `in` over a pure string-keyed map after readonly fix (regression guard)", () => {
+      expect(
+        celOfTyped("{ config: Record<string, string> }", '"DEBUG" in ctx.config'),
+      ).toBe('"DEBUG" in config');
+    });
+  },
+);
 
 describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
   it("lifts a single-param IIFE with an expression body", () => {
@@ -6608,8 +6875,10 @@ describe("compile — numeric literal emission (int/double)", () => {
   it("object literal values become doubles", () => {
     expect(celOf("({ n: 1 })")).toBe('({"n": 1.0})');
   });
-  it("template interpolation operand becomes a double", () => {
-    expect(celOf("`n=${5}`")).toBe('"n=" + string(5.0)');
+  it("template interpolation of static integer literal emits exact JS String() result", () => {
+    // G5: static numeric literals in templates emit the JS String(value) result as a
+    // CEL string literal, not string(5.0). Hand-derived: String(5) in JS → "5".
+    expect(celOf("`n=${5}`")).toBe('"n=" + "5"');
   });
 });
 
@@ -6689,3 +6958,683 @@ describe("compile — int()/uint() round HALF_UP", () => {
     );
   });
 });
+
+// G2: dynamic `number` argument to a string method that lowers to a CEL int-typed parameter.
+// CEL string functions (charAt, indexOf, lastIndexOf, substring, slice→substring) require int
+// positions. A dynamic TS `number` lowers to CEL `double`, causing a runtime "no such overload"
+// error. Static integer literals are fine (they keep int form); int()/uint()-wrapped args are fine;
+// opaque args pass through to runtime.
+describe("compile — G2: dynamic number rejected as string-method int-position argument", () => {
+  const CTX = "{ s: string; n: number }";
+
+  it("rejects ctx.s.indexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("x", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.substring(ctx.n) — dynamic number start would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.substring(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.charAt(ctx.n) — dynamic number index would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.slice(ctx.n) — dynamic number start would be CEL double", () => {
+    const r = compileTyped(CTX, "ctx.s.slice(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.split(',', ctx.n) — dynamic number limit would be CEL double", () => {
+    // Note: split limit is already rejected for non-zero-literal by an existing guard.
+    // This test confirms the DISALLOWED_SYNTAX code fires, regardless of which guard fires.
+    const r = compileTyped(CTX, 'ctx.s.split(",", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts ctx.s.indexOf('x', int(ctx.n)) — int()-wrapped dynamic number is fine", () => {
+    // int() wraps the dynamic number → emits int(math.round(n)) at runtime, which is CEL int.
+    const cel = celOfTyped(CTX, 'ctx.s.indexOf("x", int(ctx.n))');
+    expect(cel).toBe('s.indexOf("x", int(math.round(n)))');
+  });
+
+  it("accepts ctx.s.substring(2) — static integer literal is fine (stays int form)", () => {
+    expect(celOfTyped(CTX, "ctx.s.substring(2)")).toBe("s.substring(2)");
+  });
+
+  it("accepts ctx.s.charAt(0) — static integer literal is fine", () => {
+    expect(celOfTyped(CTX, "ctx.s.charAt(0)")).toBe("s.charAt(0)");
+  });
+
+  it("accepts ctx.s.indexOf('x', 3) — static integer offset is fine", () => {
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+
+  it("accepts opaque ctx.n in string-method position (passes to runtime)", () => {
+    // With no type annotation, ctx.n has opaque `any` type — passes through.
+    // compileExpr has no explicit Ctx type, so ctx.n resolves to `any`.
+    expect(celOf('ctx.s.charAt(ctx.n)')).toBe("s.charAt(n)");
+  });
+
+  it("diagnostic message mentions int() wrapping and double/int distinction", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("int(");
+    expect(d?.message).toContain("double");
+    expect(d?.message).toContain("int");
+  });
+
+  // G2a: uint()-wrapped arg in a string-method int position must be rejected.
+  // CEL string extension functions (charAt, indexOf, lastIndexOf, substring) have
+  // ONLY int overloads — there is no uint overload.  Passing uint(n) compiles
+  // successfully but fails at CEL runtime with "no such overload", which is a
+  // value-equivalence violation (JS produces a value; CEL errors).
+  it("rejects ctx.s.charAt(uint(ctx.n)) — CEL charAt has no uint overload", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.indexOf('x', uint(ctx.n)) — CEL indexOf has no uint overload", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", uint(ctx.n))');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.substring(uint(ctx.n)) — CEL substring has no uint overload", () => {
+    const r = compileTyped(CTX, "ctx.s.substring(uint(ctx.n))");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("uint() rejection message suggests int() as the fix", () => {
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("uint");
+    expect(d?.message).toContain("int(");
+  });
+
+  // Regression: int()-wrapped arg in a string position must STILL be accepted.
+  it("regression: ctx.s.charAt(int(ctx.n)) still accepted — emits charAt(int(math.round(n)))", () => {
+    expect(celOfTyped(CTX, "ctx.s.charAt(int(ctx.n))")).toBe("s.charAt(int(math.round(n)))");
+  });
+});
+
+// G2b: list-index guard — uint() is still accepted (CEL index_list has both int and uint overloads).
+describe("compile — G2b: uint() in list-index position still accepted (not a string method)", () => {
+  it("regression: ctx.arr[uint(ctx.n)] still accepted — list index_list has uint overload", () => {
+    expect(celOfTyped("{ arr: string[]; n: number }", "ctx.arr[uint(ctx.n)]")).toBe(
+      "arr[uint(math.round(n))]",
+    );
+  });
+});
+
+// G6: indexOf("", n) / lastIndexOf("", n) with static empty-string search and an offset.
+// JS: "hello".indexOf("", 10) → 5 (clamps to string length).
+// CEL (cel-go): "hello".indexOf("", 10) → 10 (unclamped, returns the offset directly).
+// The two behaviors diverge when offset > string length, so this form must be rejected.
+// indexOf("") with NO offset: JS → 0, CEL → 0 (agree; accepted).
+describe("compile — G6: empty-string indexOf/lastIndexOf with offset rejected", () => {
+  const CTX = "{ s: string; n: number }";
+
+  it("rejects ctx.s.indexOf('', ctx.n) — JS clamps empty-search offset, CEL does not", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.indexOf('', 3) — static offset with empty search is still broken", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('', ctx.n) — same clamp divergence", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", ctx.n)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects ctx.s.lastIndexOf('', 3) — static offset with empty search", () => {
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", 3)');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("accepts ctx.s.indexOf('x', 3) — non-empty search with offset is fine", () => {
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+  });
+
+  it("accepts ctx.s.indexOf('') — empty search with NO offset: JS→0, CEL→0 (agree)", () => {
+    // Both JS and cel-go return 0 for "haystack".indexOf("") with no offset.
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("")')).toBe('s.indexOf("")');
+  });
+
+  it("accepts ctx.s.lastIndexOf('') — empty search with NO offset: JS→length-1? Actually JS→str.length, CEL→str.length (agree for no-offset form)", () => {
+    // Both JS and cel-go return string.length for s.lastIndexOf("") (no offset).
+    expect(celOfTyped(CTX, 'ctx.s.lastIndexOf("")')).toBe('s.lastIndexOf("")');
+  });
+
+  it("diagnostic message mentions JS clamping and CEL not clamping", () => {
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toContain("clamp");
+    expect(d?.message).toContain("CEL");
+  });
+});
+
+/**
+ * G5 — String(number) / `${number}` formatting divergence (P1).
+ *
+ * JS Number::toString and Go's strconv.FormatFloat (which CEL's string(double)
+ * uses) diverge at certain values: 1000000→ JS "1000000" vs CEL "1e+06",
+ * 1e20→ JS "100000000000000000000" vs CEL "1e+20", -0→ JS "0" vs CEL "-0".
+ *
+ * Fix:
+ *   - Static numeric literal arg → emit the exact JS String(value) result as a
+ *     CEL string literal (ensures equivalence regardless of Go formatting).
+ *   - Dynamic double-typed arg → reject with DISALLOWED_SYNTAX.
+ *   - int()/uint()-wrapped arg → kept (CEL string(int) uses decimal, matches JS).
+ *   - bool/string-typed arg → unchanged.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ * @see spec/20-lowering.md § String(X) lowering
+ */
+describe("compile — G5: String(number) / template number formatting (value-equivalence)", () => {
+  // ── Static numeric literal → emit exact JS String(value) as CEL string literal ──
+
+  it("emits exact JS String() result for static integer literal arg", () => {
+    // JS: String(5) === "5"; CEL string(5.0) === "5" but emit literal to be safe
+    // Hand-derived: String(5) in JS → "5"
+    expect(celOf("String(5)")).toBe('"5"');
+  });
+
+  it("emits exact JS String() result for static 1000000 (diverges from CEL string(double))", () => {
+    // Hand-derived: String(1000000) in JS → "1000000"
+    // CEL string(1e+06) would give "1e+06" — so we must emit the literal
+    expect(celOf("String(1000000)")).toBe('"1000000"');
+  });
+
+  it("emits exact JS String() result for 1e20 (large integer)", () => {
+    // Hand-derived: String(1e20) in JS → "100000000000000000000"
+    // CEL string(1e20) would give "1e+20"
+    expect(celOf("String(1e20)")).toBe('"100000000000000000000"');
+  });
+
+  it("emits exact JS String() result for String(-0) (zero sign divergence)", () => {
+    // Hand-derived: String(-0) in JS → "0" (negative zero stringifies as "0")
+    // CEL string(-0.0) gives "-0" (diverges)
+    expect(celOf("String(-0)")).toBe('"0"');
+  });
+
+  it("emits exact JS String() result for small fractional (1e-7)", () => {
+    // Hand-derived: String(1e-7) in JS → "1e-7"
+    // CEL string(1e-7) gives "1e-07" (different exponent format)
+    expect(celOf("String(1e-7)")).toBe('"1e-7"');
+  });
+
+  it("emits exact JS String() result for a negative integer literal", () => {
+    // Hand-derived: String(-5) in JS → "-5"
+    expect(celOf("String(-5)")).toBe('"-5"');
+  });
+
+  it("emits exact JS String() result at the scientific-notation boundary (1e21)", () => {
+    // Hand-derived: String(1e21) in JS → "1e+21" (JS switches to exponent at 1e21);
+    // emitting the JS string verbatim guarantees equivalence regardless of CEL formatting.
+    expect(celOf("String(1e21)")).toBe('"1e+21"');
+  });
+
+  // ── Template literal: static numeric literal → fuse as string literal ──
+
+  it("emits static numeric literal in template as fused CEL string literal", () => {
+    // Hand-derived: String(5) → "5"; template `n=${5}` → "n=" + "5"
+    expect(celOf("`n=${5}`")).toBe('"n=" + "5"');
+  });
+
+  it("emits static 1000000 in template as fused CEL string literal", () => {
+    // Hand-derived: String(1000000) → "1000000"; template `v=${1000000}` → "v=" + "1000000"
+    expect(celOf("`v=${1000000}`")).toBe('"v=" + "1000000"');
+  });
+
+  it("emits interpolation-only template with static number as a plain string literal", () => {
+    // Hand-derived: String(1000000) → "1000000"; template `${1000000}` → "1000000"
+    expect(celOf("`${1000000}`")).toBe('"1000000"');
+  });
+
+  // ── Dynamic double-typed field → reject ──
+
+  it("rejects String(ctx.n) when n is a dynamic number/double type", () => {
+    const r = compileTyped("{ n: number }", "String(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects template interpolation of a dynamic number type with CEL005 (not CEL001)", () => {
+    // spec §10.1: template-path emits TEMPLATE_INTERPOLATION (CEL005), not DISALLOWED_SYNTAX.
+    const r = compileTyped("{ n: number }", "`n=${ctx.n}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejection message explains the JS/CEL number-to-string formatting divergence", () => {
+    const r = compileTyped("{ n: number }", "String(ctx.n)");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    // Message should mention int(x) as escape hatch
+    expect(d?.message).toMatch(/int\(/);
+  });
+
+  // ── number | null union → reject (the number branch diverges; must NOT fall
+  //    into the G4 null-guard ternary, which would emit string(double) for the
+  //    non-null branch). Guards the dispatch order in emitToStringFragment. ──
+
+  it("rejects String(ctx.val) for a number|null union (number branch cannot be safely cast)", () => {
+    const r = compileTyped("{ val: number | null }", "String(ctx.val)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects template interpolation of a number|null union with CEL005 (not CEL001)", () => {
+    // spec §10.1: number branch in template → TEMPLATE_INTERPOLATION (CEL005).
+    const r = compileTyped("{ val: number | null }", "`v=${ctx.val}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // ── int()/uint()-wrapped arg → accepted (CEL string(int) is decimal, matches JS) ──
+
+  it("accepts String(int(ctx.n)) — int-wrapped arg escapes the number formatting restriction", () => {
+    // int(ctx.n) rounds and produces a CEL int; string(int) uses decimal — matches JS
+    expect(celOfTyped("{ n: number }", "String(int(ctx.n))")).toBe(
+      "string(int(math.round(n)))"
+    );
+  });
+
+  it("accepts template interpolation of int(ctx.n)", () => {
+    expect(celOfTyped("{ n: number }", "`n=${int(ctx.n)}`")).toBe(
+      '"n=" + string(int(math.round(n)))'
+    );
+  });
+
+  // ── Non-number types unchanged ──
+
+  it("String(ctx.b) (boolean) still emits string(b)", () => {
+    expect(celOfTyped("{ b: boolean }", "String(ctx.b)")).toBe("string(b)");
+  });
+
+  it("String(ctx.s) (string) still emits string(s)", () => {
+    expect(celOfTyped("{ s: string }", "String(ctx.s)")).toBe("string(s)");
+  });
+
+  it("template interpolation of string field is still cast-pruned to field reference", () => {
+    expect(celOfTyped("{ s: string }", "`v=${ctx.s}`")).toBe('"v=" + s');
+  });
+});
+
+/**
+ * G4 — Template / String() interpolation of null-typed values.
+ *
+ * CEL has no string(null) overload; JS String(null) === "null". The compiler
+ * must emit the literal "null" instead of the `string(x)` wrap for null-typed
+ * expressions. For nullable unions (T | null), it must emit a null-guard
+ * ternary so the non-null branch still uses the appropriate cast.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ */
+describe("compile — G4: null interpolation and String(null) (value-equivalence)", () => {
+  it("emits String(ctx.val) (val: null) as the literal \"null\"", () => {
+    // Hand-derived: JS String(null) === "null"; CEL has no string(null) overload
+    expect(celOfTyped("{ val: null }", "String(ctx.val)")).toBe('"null"');
+  });
+
+  it("emits template `v: ${ctx.val}` (val: null) as literal concatenation", () => {
+    // Hand-derived: JS `v: ${null}` === "v: null"
+    // Emits: "v: " + "null" (or fused "v: null")
+    const result = celOfTyped("{ val: null }", "`v: ${ctx.val}`");
+    // Accept either fused or unfused form — both are semantically correct CEL
+    expect(result === '"v: null"' || result === '"v: " + "null"').toBe(true);
+  });
+
+  it("emits template `${ctx.val}` (val: null) as the literal \"null\"", () => {
+    expect(celOfTyped("{ val: null }", "`${ctx.val}`")).toBe('"null"');
+  });
+
+  it("emits String(ctx.val) for boolean|null union with null-guard ternary", () => {
+    // string(bool) is safe for the non-null branch; null branch emits "null"
+    // Expected form: (val == null ? "null" : string(val))
+    expect(celOfTyped("{ val: boolean | null }", "String(ctx.val)")).toBe(
+      '(val == null ? "null" : string(val))'
+    );
+  });
+
+  it("emits template interpolation for string|null union with null-guard ternary", () => {
+    // string branch is already string-typed (no cast); null → "null"
+    // Expected form: (val == null ? "null" : val)
+    expect(celOfTyped("{ val: string | null }", "`id=${ctx.val}`")).toBe(
+      '"id=" + (val == null ? "null" : val)'
+    );
+  });
+
+  it("emits template interpolation for boolean|null union with null-guard ternary", () => {
+    expect(celOfTyped("{ val: boolean | null }", "`b=${ctx.val}`")).toBe(
+      '"b=" + (val == null ? "null" : string(val))'
+    );
+  });
+});
+
+/**
+ * G3 — Mixed int/double arithmetic (value-equivalence).
+ *
+ * CEL has no `add_int64_double` (or subtract/multiply equivalents). When one
+ * operand is statically int-typed (`int(…)` / `uint(…)`) and the other is an
+ * integer literal, the literal must stay in int form so both operands share the
+ * same CEL numeric domain. When the other operand is a non-integer double
+ * (a `number`-typed field or a non-integer expression) the compiler must reject
+ * the expression because there is no faithful CEL lowering.
+ *
+ * @see spec/00-principles.md § P1 — Value equivalence
+ * @see spec/10-subset.md § Arithmetic
+ * @see spec/20-lowering.md § int / uint
+ */
+describe("compile — G3: int-typed operand fixes integer-literal sibling domain", () => {
+  // --- Part 1: integer literal beside int()-typed operand stays int ---
+
+  it("int(ctx.x) + 1 → int(math.round(x)) + 1 (literal stays int beside int operand)", () => {
+    // Hand-derived: JS int(x)+1 = round_half_away(x)+1; CEL needs add_int64 overload.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1")).toBe("int(math.round(x)) + 1");
+  });
+
+  it("1 + int(ctx.x) → 1 + int(math.round(x)) (literal on left stays int)", () => {
+    // Commutative: literal on the left side must also stay int.
+    expect(celOfTyped("{ x: number }", "1 + int(ctx.x)")).toBe("1 + int(math.round(x))");
+  });
+
+  it("int(ctx.x) * 2 → int(math.round(x)) * 2 (literal stays int beside int operand for *)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) * 2")).toBe("int(math.round(x)) * 2");
+  });
+
+  it("int(ctx.x) - 3 → int(math.round(x)) - 3 (literal stays int beside int operand for -)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) - 3")).toBe("int(math.round(x)) - 3");
+  });
+
+  it("uint(ctx.x) + 1 → uint(math.round(x)) + 1 (uint operand also keeps sibling literal int)", () => {
+    expect(celOfTyped("{ x: number }", "uint(ctx.x) + 1")).toBe("uint(math.round(x)) + 1");
+  });
+
+  // --- Regression: int()+int() still works ---
+
+  it("int(ctx.x) + int(ctx.y) → int(math.round(x)) + int(math.round(y)) (int+int unchanged)", () => {
+    // Both operands are int-typed; must still compile without regression.
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) + int(ctx.y)")).toBe(
+      "int(math.round(x)) + int(math.round(y))",
+    );
+  });
+
+  // --- Regression: pure double arithmetic unchanged (literal still → double) ---
+
+  it("ctx.a + 1 (a: number, no int()) → a + 1.0 (pure double, literal stays double)", () => {
+    // The sibling is a plain number/double field — NOT int-typed — so the literal
+    // must still emit as 1.0 (double domain).
+    expect(celOfTyped("{ a: number }", "ctx.a + 1")).toBe("a + 1.0");
+  });
+
+  it("ctx.a - 3 (a: number, no int()) → a - 3.0 (pure double unchanged)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a - 3")).toBe("a - 3.0");
+  });
+
+  it("ctx.a * 2 (a: number, no int()) → a * 2.0 (pure double unchanged)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a * 2")).toBe("a * 2.0");
+  });
+
+  // --- Part 2: mixed int-typed + non-integer double → REJECT ---
+
+  it("int(ctx.x) + ctx.y (y: number) → DISALLOWED_SYNTAX (no add_int64_double in CEL)", () => {
+    // CEL has no mixed int/double arithmetic overload; reject to preserve P1.
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) + ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("int(ctx.x) * ctx.y (y: number) → DISALLOWED_SYNTAX (no mul_int64_double in CEL)", () => {
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) * ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("int(ctx.x) - ctx.y (y: number) → DISALLOWED_SYNTAX (no sub_int64_double in CEL)", () => {
+    const r = compileTyped("{ x: number; y: number }", "int(ctx.x) - ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("ctx.y + int(ctx.x) (y: number) → DISALLOWED_SYNTAX (commutative rejection)", () => {
+    // Mixed int/double rejects regardless of operand order.
+    const r = compileTyped("{ x: number; y: number }", "ctx.y + int(ctx.x)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // --- Division: int-typed operands are double-coerced for real division ---
+  // CEL `/` on two `int` operands is integer (truncating) division, which
+  // diverges from JavaScript's real division. CEL has no `divide_int64_double`
+  // overload either. The fix: wrap any `int()`/`uint()` call operand in
+  // `double(...)` so the division is always double/double (real division),
+  // matching JavaScript semantics. Hand-derived from JS real-division behavior.
+
+  it("int(ctx.x) / 2 → double(int(math.round(x))) / 2.0 (int operand coerced to double for real division)", () => {
+    // JS: int(x)/2 = roundHalfAway(x)/2, real division → double.
+    // CEL: double(int(math.round(x))) / 2.0 uses divide_double overload → same value.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) / 2")).toBe(
+      "double(int(math.round(x))) / 2.0",
+    );
+  });
+
+  it("int(ctx.x) / int(ctx.y) → double(int(math.round(x))) / double(int(math.round(y))) (both coerced)", () => {
+    // JS: int(x)/int(y) is real division; CEL int/int is truncating. Both operands
+    // must be coerced to double so CEL uses divide_double (real division).
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) / int(ctx.y)")).toBe(
+      "double(int(math.round(x))) / double(int(math.round(y)))",
+    );
+  });
+
+  it("2 / int(ctx.x) → 2.0 / double(int(math.round(x))) (literal on left, int operand on right)", () => {
+    // int operand on the right is also double-coerced; literal stays double.
+    expect(celOfTyped("{ x: number }", "2 / int(ctx.x)")).toBe(
+      "2.0 / double(int(math.round(x)))",
+    );
+  });
+
+  // --- Regression: pure double division is unchanged ---
+
+  it("ctx.a / ctx.b (both number) → a / b (pure double division unchanged)", () => {
+    expect(celOfTyped("{ a: number; b: number }", "ctx.a / ctx.b")).toBe("a / b");
+  });
+
+  it("ctx.a / 2 (a: number) → a / 2.0 (pure double, integer literal stays double)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a / 2")).toBe("a / 2.0");
+  });
+
+  // --- Nested / compound arithmetic: recursive domain propagation ---
+  // All expected values hand-derived from CEL operator rules:
+  // - int+int, int-int, int*int are valid; no mixed int/double for +,-,*
+  // - flexible integer literals adopt the domain of the int-typed sibling
+  // - a subexpression `int(x)+1` resolves to domain "int", so its sibling
+  //   literals in a wider expression also stay int
+
+  it("int(ctx.x) + 1 + 2 → int(math.round(x)) + 1 + 2 (chained int-domain literals)", () => {
+    // `+` is left-associative: ((int(x)+1)+2). Outer `2`'s sibling is (int(x)+1)
+    // whose domain is "int", so `2` also stays int. Same for inner `1`.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1 + 2")).toBe(
+      "int(math.round(x)) + 1 + 2",
+    );
+  });
+
+  it("int(ctx.x) * 2 * 3 → int(math.round(x)) * 2 * 3 (chained int-domain literals for *)", () => {
+    expect(celOfTyped("{ x: number }", "int(ctx.x) * 2 * 3")).toBe(
+      "int(math.round(x)) * 2 * 3",
+    );
+  });
+
+  it("int(ctx.x) + int(ctx.y) + 1 → int(math.round(x)) + int(math.round(y)) + 1", () => {
+    // Outer `1`'s sibling is (int(x)+int(y)) with domain "int"; stays int.
+    expect(celOfTyped("{ x: number; y: number }", "int(ctx.x) + int(ctx.y) + 1")).toBe(
+      "int(math.round(x)) + int(math.round(y)) + 1",
+    );
+  });
+
+  it("int(ctx.x) + 1 - 2 → int(math.round(x)) + 1 - 2 (mixed + and - chain stays int)", () => {
+    // Left-associative: ((int(x)+1)-2). Both literals' siblings resolve to int domain.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) + 1 - 2")).toBe(
+      "int(math.round(x)) + 1 - 2",
+    );
+  });
+
+  it("(int(ctx.x) + 1) + ctx.y → DISALLOWED_SYNTAX (nested int-domain expr + double field)", () => {
+    // (int(x)+1) has domain "int"; ctx.y has domain "double"; mixed → reject.
+    const r = compileTyped("{ x: number; y: number }", "(int(ctx.x) + 1) + ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("(int(ctx.x) * 2) / 3 → double((int(math.round(x)) * 2)) / 3.0 (int subexpr coerced for division)", () => {
+    // (int(x)*2) has domain "int"; division wraps it in double(...). `3` is flexible
+    // beside a double-domain left operand → emits as 3.0.
+    // The source parentheses around (int(ctx.x)*2) are preserved in the CEL output
+    // inside the double(...) wrapper — semantically identical.
+    expect(celOfTyped("{ x: number }", "(int(ctx.x) * 2) / 3")).toBe(
+      "double((int(math.round(x)) * 2)) / 3.0",
+    );
+  });
+
+  it("int(ctx.x) / 2 / 2 → double(int(math.round(x))) / 2.0 / 2.0 (chained division stays double-domain)", () => {
+    // Left-associative: (int(x)/2)/2. After first division result is double; second
+    // division is double/double → no wrapping needed on the double result.
+    expect(celOfTyped("{ x: number }", "int(ctx.x) / 2 / 2")).toBe(
+      "double(int(math.round(x))) / 2.0 / 2.0",
+    );
+  });
+
+  // --- Regressions: existing behaviours must not change ---
+
+  it("regression: ctx.a + 1 + 2 (pure double) → a + 1.0 + 2.0 (all literals stay double)", () => {
+    expect(celOfTyped("{ a: number }", "ctx.a + 1 + 2")).toBe("a + 1.0 + 2.0");
+  });
+
+  it("regression: 3 * 4 → 3.0 * 4.0 (bare integer literals without int() stay double)", () => {
+    // Flexible+flexible → flexible, which emits as double (no int() anchor).
+    expect(celOf("3 * 4")).toBe("3.0 * 4.0");
+  });
+});
+
+// ── Fix 1: template interpolation of dynamic number must emit CEL005 (not CEL001) ──────────────
+// spec/10-subset.md §10.1: "A dynamic `number`/`double` operand ... MUST reject with
+// `CEL005 TEMPLATE_INTERPOLATION`".  Previously emitToStringFragment emitted
+// DISALLOWED_SYNTAX (CEL001) even in the template path.
+describe("compile — PR #108 fix 1: template number rejection uses CEL005, String() keeps CEL001", () => {
+  it("rejects template interpolation of a dynamic number field with CEL005 TEMPLATE_INTERPOLATION", () => {
+    // spec §10.1: dynamic number in template → CEL005 (not CEL001)
+    const r = compileTyped("{ n: number }", "`n=${ctx.n}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects template number|null union with CEL005 TEMPLATE_INTERPOLATION", () => {
+    // The number branch makes the whole union a template-interpolation error (CEL005)
+    const r = compileTyped("{ val: number | null }", "`v=${ctx.val}`");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("still rejects String(ctx.n) with CEL001 DISALLOWED_SYNTAX (not CEL005)", () => {
+    // String() path must keep CEL001 — CEL005 is reserved for template interpolation
+    const r = compileTyped("{ n: number }", "String(ctx.n)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("still rejects String(ctx.val) for number|null with CEL001 DISALLOWED_SYNTAX", () => {
+    const r = compileTyped("{ val: number | null }", "String(ctx.val)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION)).toBe(false);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+});
+
+// ── Fix 2: numericDomain propagates through unary +/- ────────────────────────────────────────
+// spec/10-subset.md §10.2: unary `-` on a numeric is transparent — `-int(ctx.x)` is still
+// int-domain so `-int(ctx.x) + 1` must stay int-int, not become mixed.
+describe("compile — PR #108 fix 2: numericDomain propagates through unary +/-", () => {
+  it("-int(ctx.x) + 1 → -int(math.round(x)) + 1 (unary minus is transparent; int domain preserved)", () => {
+    // Hand-derived: -int(x)+1 in JS = -roundHalfAway(x)+1 (integer arithmetic).
+    // CEL: negate_int64(int(math.round(x))) + 1 — int+int overload.
+    expect(celOfTyped("{ x: number }", "-int(ctx.x) + 1")).toBe("-int(math.round(x)) + 1");
+  });
+
+  it("-int(ctx.x) + ctx.y (y: number) → DISALLOWED_SYNTAX (negated int + double field is mixed)", () => {
+    // -int(ctx.x) is int-domain; ctx.y is double-domain; mix → reject.
+    const r = compileTyped("{ x: number; y: number }", "-int(ctx.x) + ctx.y");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("-int(ctx.x) / 2 → double(-int(math.round(x))) / 2.0 (int operand still double-coerced for /)", () => {
+    // Division wraps the int-domain operand in double(), as for int(ctx.x)/2.
+    expect(celOfTyped("{ x: number }", "-int(ctx.x) / 2")).toBe(
+      "double(-int(math.round(x))) / 2.0",
+    );
+  });
+});
+
+// ── Fix 3: String(int()) accepts `as`/`satisfies`/paren wrappers ─────────────────────────────
+// The int()-escape check used unwrapParens; `(int(ctx.n) as number)` was rejected because the
+// outer `as` was not stripped. Use unwrapTransparentExpression instead.
+describe("compile — PR #108 fix 3: String(int()) accepts as/satisfies/paren wrappers", () => {
+  it("accepts String((int(ctx.n) as number)) — `as` wrapper is TS-only, strip before int() check", () => {
+    // Hand-derived: String(int(x)) in JS = String(roundHalfAway(x)) = decimal string.
+    // CEL: string(int(math.round(n))) — same decimal format.
+    expect(celOfTyped("{ n: number }", "String((int(ctx.n) as number))")).toBe(
+      "string(int(math.round(n)))",
+    );
+  });
+
+  it("accepts `${(int(ctx.n) as number)}` template interpolation with as-wrapper", () => {
+    // spec §10.1: int()-wrapped interpolation is accepted; `as` must be stripped first.
+    expect(celOfTyped("{ n: number }", "`n=${(int(ctx.n) as number)}`")).toBe(
+      '"n=" + string(int(math.round(n)))',
+    );
+  });
+});
+
+// ── Fix 4: string-index int()-escape accepts `as`/`satisfies`/paren wrappers ─────────────────
+// validateStringIndexArgument used unwrapParens (line ~2640); `(int(ctx.n) as number)` was
+// rejected. Use unwrapTransparentExpression instead.
+describe("compile — PR #108 fix 4: charAt/indexOf/substring int()-escape accepts as/satisfies wrappers", () => {
+  it("accepts ctx.s.charAt((int(ctx.n) as number)) — as wrapper is TS-only", () => {
+    // Hand-derived: s.charAt(int(math.round(n))) — same CEL as without the as-cast.
+    expect(celOfTyped("{ s: string; n: number }", "ctx.s.charAt((int(ctx.n) as number))")).toBe(
+      "s.charAt(int(math.round(n)))",
+    );
+  });
+});
+
+// ── Fix 5: uint() throws on negative rounded input instead of clamping to 0 ─────────────────
+// P1: CEL `uint(-1)` is a runtime ERROR. JS `uint()` must match: throw instead of return 0.
+// This is tested in builtins.test.ts (separate describe block appended there).
+// Compile-side: no change needed — the CEL `uint(math.round(x))` path already errors at runtime.

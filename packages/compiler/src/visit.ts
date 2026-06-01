@@ -817,12 +817,18 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       );
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.AsteriskToken:
+      if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
+      return wrap(
+        compose(
+          emit(node.left, ctx),
+          ` ${node.operatorToken.getText()} `,
+          emit(node.right, ctx),
+        ),
+        locOf(node),
+      );
     case ts.SyntaxKind.SlashToken:
       if (!validateBinaryNumericOperator(node, ctx)) return EMPTY_FRAGMENT;
-      if (
-        op === ts.SyntaxKind.SlashToken &&
-        isStaticZeroDivisor(node.right)
-      ) {
+      if (isStaticZeroDivisor(node.right)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -832,11 +838,16 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Real division: JS `/` always produces a double (real division). CEL `/`
+      // on two `int` operands performs integer (truncating) division, which
+      // diverges from JavaScript. CEL also has no `divide_int64_double` overload.
+      // Fix: wrap any `int()`/`uint()` call operand in `double(...)` so both
+      // operands are double-typed and CEL uses the `divide_double` overload.
       return wrap(
         compose(
-          emit(node.left, ctx),
-          ` ${node.operatorToken.getText()} `,
-          emit(node.right, ctx),
+          emitRealDivisionOperand(node.left, ctx),
+          " / ",
+          emitRealDivisionOperand(node.right, ctx),
         ),
         locOf(node),
       );
@@ -1030,6 +1041,24 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
           diag(
             DIAGNOSTIC_CODES.IN_OVER_ARRAY,
             "JS `in` over an array checks index properties (`\"0\" in arr`), but CEL's `in` checks value membership. Use `.includes()` for array membership.",
+            node.operatorToken,
+            DIVERGENCE_DOCS.inOverArray,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      // P1 guard: `in` over a union type that includes an array branch.
+      // `typeHasKnownListSemantics` uses `.every()` for union branches, so a
+      // union like `string[] | Record<string, T>` returns `false` and slips
+      // through. JS `"0" in arr` checks index-property presence (true for
+      // a non-empty array), while CEL `"0" in arr` checks value membership
+      // (false unless the string "0" is an element). `typeHasArrayBranchType`
+      // uses `.some()` so the mixed union is caught here.
+      if (typeHasArrayBranchType(ctx.checker, ctx.checker.getTypeAtLocation(node.right))) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.IN_OVER_ARRAY,
+            "JS `in` over a type that may be an array checks index-property presence (e.g. `\"0\" in arr` is `true` for any non-empty array), but CEL `in` checks value membership — the TypeScript source and the compiled CEL would evaluate differently. Use `.includes()` for array membership, or narrow the type to a plain `Record<string, …>` before using `in`.",
             node.operatorToken,
             DIVERGENCE_DOCS.inOverArray,
           ),
@@ -1244,7 +1273,13 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         return EMPTY_FRAGMENT;
       }
       const targetCel = emit(target, ctx);
-      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      // Strip transparent wrappers from int()-wrapped slice args so that
+      // `(int(ctx.n) as number)` emits `int(math.round(n))` not `(int(math.round(n)))`.
+      const args = joinArgs(
+        node.arguments.map((a) =>
+          isIntOrUintCallExpr(a) ? emit(unwrapTransparentExpression(a), ctx) : emit(a, ctx),
+        ),
+      );
       return wrap(
         compose(targetCel, ".substring(", args, ")"),
         locOf(node),
@@ -1743,7 +1778,17 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           );
           return EMPTY_FRAGMENT;
         }
-        argFrags.push(emit(arg, ctx));
+        // For string methods whose numeric arguments must be CEL `int`, strip
+        // transparent TS-only wrappers (parens, `as`, `satisfies`) around the
+        // argument before emitting. Without this, `(int(ctx.n) as number)` emits
+        // as `(int(math.round(n)))` — the outer paren is the ParenthesizedExpression
+        // wrapping the AsExpression, and emit() preserves parens for precedence.
+        // The unwrap here is purely cosmetic/correctness: the underlying int() call
+        // is already validated by validateStringIndexArgument.
+        const isIntIndexArg =
+          STRING_INT_INDEX_METHODS.has(method) && isIntOrUintCallExpr(arg);
+        const emitArg = isIntIndexArg ? unwrapTransparentExpression(arg) : arg;
+        argFrags.push(emit(emitArg, ctx));
       }
       if (method === "replace") {
         // CEL's two-arg `replace` replaces all occurrences, while JS
@@ -1795,6 +1840,41 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const arg = node.arguments[0];
       if (!arg) return EMPTY_FRAGMENT;
+
+      // String() needs specialised emission for G4 (null) and G5 (number
+      // formatting divergence). Route it through emitToStringFragment which
+      // applies the full rule set and emits the appropriate CEL fragment.
+      if (calleeText === "String") {
+        // int()/uint() calls are always accepted: the callee resolves to `any`
+        // in the synthetic ambient (not declared there), so the type gate below
+        // would wrongly reject it.  Check expression shape first.
+        if (isIntOrUintCallExpr(arg)) {
+          const strFrag = emitToStringFragment(arg, node, ctx);
+          if (strFrag === null) return EMPTY_FRAGMENT;
+          return wrap(strFrag, locOf(node));
+        }
+        // Static numeric literals are always accepted — we emit the JS
+        // String(value) result as a CEL string literal regardless of type.
+        if (staticNumericLiteralValue(arg) !== null) {
+          const strFrag = emitToStringFragment(arg, node, ctx);
+          if (strFrag === null) return EMPTY_FRAGMENT;
+          return wrap(strFrag, locOf(node));
+        }
+        if (!typeHasKnownStringCastSemantics(ctx.checker, arg)) {
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              `\`String()\` is only supported when the operand type has the same coercion semantics in JavaScript and CEL. Use an explicit CEL cast builtin if you want CEL runtime casting semantics.`,
+              node,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        const strFrag = emitToStringFragment(arg, node, ctx);
+        if (strFrag === null) return EMPTY_FRAGMENT;
+        return wrap(strFrag, locOf(node));
+      }
+
       if (!validateJsStyleCast(calleeText, arg, node, ctx)) {
         return EMPTY_FRAGMENT;
       }
@@ -1845,7 +1925,7 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           // Numeric (possibly fractional) → round HALF_UP via math.round.
           // Opaque/unknown → pass through (best effort; runtime type unknown).
           // Note: typeHasKnownStringCastSemantics returns true for number types
-          // (String(5) is valid in JS/CEL), so we detect "string arg" via
+          // (numbers are castable to string), so we detect "string arg" via
           // typeHasStringValueSemantics (the arg IS a string, not just castable).
           const roundsNeeded =
             !producesIntegerValue(arg) &&
@@ -2078,6 +2158,21 @@ function validateStringMethodBounds(
       return false;
     }
     const [, offset] = node.arguments;
+    // G6: when the search string is a static empty-string literal AND an offset is
+    // present, the JS and CEL behaviors diverge: JavaScript clamps the offset to the
+    // string length (`"hello".indexOf("", 10)` → `5`), while CEL (cel-go) returns the
+    // offset unchanged (`10`). Reject this form to preserve value equivalence.
+    // The no-offset form (`s.indexOf("")`) is fine — both return 0 / string length.
+    if (search && offset && staticStringLiteralValue(search) === "") {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `\`.${method}("", offset)\` isn't supported. JavaScript clamps the offset to the string length when searching for an empty string, but CEL returns the offset unchanged. Use a non-empty search string or drop the offset.`,
+          node,
+        ),
+      );
+      return false;
+    }
     // These methods take a JS fromIndex-style offset, not a string element index,
     // so keep the diagnostic aligned with the author-facing parameter.
     if (offset && !validateStringIndexArgument(method, offset, ctx, "offset")) {
@@ -2350,6 +2445,27 @@ function emitDoubleMathOperand(arg: ts.Expression, ctx: EmitContext): Fragment {
   return compose("double(", emit(arg, ctx), ")");
 }
 
+/**
+ * Emit a `/` operand for real (double-domain) division.
+ *
+ * JavaScript `/` is always real division (IEEE 754 double). CEL `/` on two
+ * `int` operands is integer (truncating) division, and there is no
+ * `divide_int64_double` overload. To preserve P1 (value equivalence), any
+ * operand whose `numericDomain` is `"int"` — including nested int-domain
+ * subexpressions such as `(int(x)*2)` — must be wrapped in `double(…)` so
+ * both sides of the CEL `/` are double-typed and CEL selects `divide_double`.
+ *
+ * Non-int-typed operands (plain `number` fields, double literals, flexible
+ * integer literals) are emitted unchanged — they are already or will be
+ * emitted in the double domain.
+ */
+function emitRealDivisionOperand(operand: ts.Expression, ctx: EmitContext): Fragment {
+  if (numericDomain(operand, ctx) === "int") {
+    return compose("double(", emit(operand, ctx), ")");
+  }
+  return emit(operand, ctx);
+}
+
 function isStaticNegativeZero(node: ts.Expression): boolean {
   let unwrapped = node;
   for (;;) {
@@ -2526,6 +2642,55 @@ function validateStringIndexArgument(
     );
     return false;
   }
+
+  // G2: CEL string functions require `int` for index/offset positions, but a TS
+  // `number` lowers to CEL `double`. A dynamic `number` argument (not a static
+  // integer literal and not an `int()`-wrapped call) would cause a runtime
+  // "no such overload" error. Opaque (`any`/`unknown`) arguments are passed through
+  // to runtime.
+  //
+  // NOTE: unlike list indexing (where `index_list` accepts both `int` and `uint`),
+  // CEL string extension functions (charAt, indexOf, lastIndexOf, substring) have
+  // ONLY `int` overloads — there is NO `uint` overload. A `uint(...)`-wrapped arg
+  // is therefore rejected here; use `int(...)` instead.
+  //
+  // Use unwrapTransparentExpression so that TS-only wrappers (`as`, `satisfies`,
+  // parens) around int()/uint() calls are stripped. Fixes: `(int(ctx.n) as number)`
+  // was wrongly rejected because the `as` wrapper was not peeled before the check.
+  const unwrapped = unwrapTransparentExpression(node);
+  const staticVal = staticNumericLiteralValue(unwrapped);
+  const isIntLiteral = staticVal !== null && Number.isInteger(staticVal);
+  const isIntCall = ts.isCallExpression(unwrapped) && isIntCallee(unwrapped);
+  const isUintCall = ts.isCallExpression(unwrapped) && isUintCallee(unwrapped);
+  const isOpaque = !typeHasKnownNumberCastSemantics(ctx.checker, node);
+
+  // Explicitly reject uint()-wrapped args: CEL string functions have no uint overload.
+  if (isUintCall) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        parameterKind === "offset"
+          ? `\`.${method}()\` fromIndex position requires \`int\`, but \`uint(...)\` was used. CEL string extension functions accept only \`int\` for this parameter — \`uint\` has no matching overload and would cause a CEL runtime error. Use \`int(...)\` instead.`
+          : `\`.${method}()\` index position requires \`int\`, but \`uint(...)\` was used. CEL string extension functions accept only \`int\` for this parameter — \`uint\` has no matching overload and would cause a CEL runtime error. Use \`int(...)\` instead.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
+  if (!isIntLiteral && !isIntCall && !isOpaque) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        parameterKind === "offset"
+          ? `\`.${method}()\` fromIndex position requires an integer. \`number\` is a CEL \`double\`, and CEL string functions require \`int\` for this parameter. Wrap in \`int(...)\` (note it rounds), e.g. \`s.${method}("x", int(ctx.n))\`.`
+          : `\`.${method}()\` index position requires an integer. \`number\` is a CEL \`double\`, and CEL string functions require \`int\` for this parameter. Wrap in \`int(...)\` (note it rounds), e.g. \`s.${method}(int(ctx.n))\`.`,
+        node,
+      ),
+    );
+    return false;
+  }
+
   return !rejectUnsafeStaticStringIndex(method, node, ctx, parameterKind);
 }
 
@@ -2779,16 +2944,139 @@ function isIntOrUintCallee(call: ts.CallExpression): boolean {
   );
 }
 
+/** True iff the call target is the `int` builtin (not `uint`). */
+function isIntCallee(call: ts.CallExpression): boolean {
+  return ts.isIdentifier(call.expression) && call.expression.text === "int";
+}
+
+/** True iff the call target is the `uint` builtin (not `int`). */
+function isUintCallee(call: ts.CallExpression): boolean {
+  return ts.isIdentifier(call.expression) && call.expression.text === "uint";
+}
+
+// Arithmetic operators that require matching int/double domains in CEL.
+// `+`, `-`, `*` have no mixed `int op double` overload; both operands must be
+// in the same numeric family. When one operand is statically int-typed, the
+// other must be as well — a numeric literal sibling must stay in int form.
+const ADDITIVE_MULTIPLICATIVE_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+]);
+
+/**
+ * The CEL numeric domain of an expression:
+ * - `"int"`      — statically int-typed: `int()`/`uint()` call, or an
+ *                  arithmetic subexpression that only mixes int operands.
+ * - `"double"`   — definitively double-typed: a `number`-typed field, a
+ *                  non-integer literal, or an arithmetic subexpression that
+ *                  only mixes double operands. Real `/` always yields double.
+ * - `"flexible"` — an integer-valued numeric literal that can adopt either
+ *                  domain depending on its context. When unresolved it emits
+ *                  as double (option B); only promoted to int when its sibling
+ *                  in a `+`/`-`/`*` is `"int"`.
+ * - `"opaque"`   — `any`/`unknown`-typed; callers pass it through unchanged.
+ * - `"mixed"`    — a `+`/`-`/`*` expression that combines `"int"` and
+ *                  `"double"` operands. CEL has no such overload; callers must
+ *                  reject this expression.
+ */
+type NumericDomain = "int" | "double" | "flexible" | "opaque" | "mixed";
+
+/**
+ * Combine two operand domains for a `+`/`-`/`*` binary expression.
+ *
+ * Rules (symmetric):
+ * - opaque + anything      → opaque   (best-effort pass-through)
+ * - flexible + flexible    → flexible (no int() anchor; literal context decides)
+ * - int + flexible         → int      (literal adopts int domain)
+ * - double + flexible      → double   (literal adopts double domain)
+ * - int + int              → int
+ * - double + double        → double
+ * - int + double           → mixed    (no CEL overload; must reject)
+ * - mixed + anything       → mixed    (propagate)
+ */
+function combineArithmeticDomains(a: NumericDomain, b: NumericDomain): NumericDomain {
+  if (a === "mixed" || b === "mixed") return "mixed";
+  if (a === "opaque" || b === "opaque") return "opaque";
+  if (a === "flexible" && b === "flexible") return "flexible";
+  if (a === "flexible") return b; // adopt the concrete domain
+  if (b === "flexible") return a;
+  if (a === b) return a; // int+int → int, double+double → double
+  return "mixed"; // int+double or double+int
+}
+
+/**
+ * Determine the CEL numeric domain of `expr` recursively.
+ *
+ * The checker is used only to classify non-literal, non-arithmetic expressions
+ * (fields, function return values, etc.) as double or opaque.
+ */
+function numericDomain(expr: ts.Expression, ctx: EmitContext): NumericDomain {
+  // Strip TS-only wrappers (parens, `as`, `satisfies`, non-null `!`).
+  let e = expr;
+  while (
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isTypeAssertionExpression(e) ||
+    ts.isSatisfiesExpression(e) ||
+    ts.isNonNullExpression(e)
+  ) {
+    e = e.expression;
+  }
+
+  // int(…) / uint(…) call → int domain.
+  if (ts.isCallExpression(e) && isIntOrUintCallee(e)) return "int";
+
+  // Integer-valued numeric literal → flexible.
+  const litVal = staticNumericLiteralValue(e);
+  if (litVal !== null) return Number.isInteger(litVal) ? "flexible" : "double";
+
+  // Unary +/- are transparent wrappers — the domain of `-int(x)` is the same
+  // as the domain of `int(x)` (i.e. "int"). This mirrors isTransparentNumericParent
+  // which lets literals inherit int-form through unary operators.
+  if (
+    ts.isPrefixUnaryExpression(e) &&
+    (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)
+  ) {
+    return numericDomain(e.operand, ctx);
+  }
+
+  // Arithmetic binary expression: recurse and combine.
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (ADDITIVE_MULTIPLICATIVE_OPS.has(op)) {
+      return combineArithmeticDomains(numericDomain(e.left, ctx), numericDomain(e.right, ctx));
+    }
+    // `/` is real division — always yields double regardless of operand domains.
+    if (op === ts.SyntaxKind.SlashToken) return "double";
+    // Other binary expressions (comparisons, bitwise, etc.) — treat as opaque
+    // to avoid false positives from the mixed-domain reject.
+    return "opaque";
+  }
+
+  // Opaque type (`any`/`unknown`): pass through.
+  const t = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(e));
+  if (isOpaqueType(t)) return "opaque";
+
+  // Everything else that the type checker proves is numeric is double (number fields,
+  // Math.* calls, etc.). Non-numeric expressions are also treated as opaque so
+  // the existing string/branded-type validators handle them without interference.
+  if (typeHasKnownNumericOperatorSemanticsType(ctx.checker, t, new Set())) return "double";
+  return "opaque";
+}
+
 /**
  * Option B: an integer-valued numeric literal keeps its natural CEL `int`
  * form only where it is consumed in place by a heterogeneous-safe operator
  * (comparison/equality) or is genuinely required to be int (bitwise operand,
- * `~`, list index, `int()`/`uint()` argument). Everywhere it could flow into
- * arithmetic — where CEL's missing `int + double` overload would error — it
- * emits as a `double`. Purely local: inspect the immediate parent, skipping
- * transparent wrappers (parens / `as` / `satisfies` / `!`).
+ * `~`, list index, `int()`/`uint()` argument, or arithmetic beside an
+ * int-domain operand). Everywhere it could flow into double arithmetic — where
+ * CEL's missing `int + double` overload would error — it emits as a `double`.
+ *
+ * Uses `numericDomain` on the sibling for `+`/`-`/`*`, which recurses into
+ * nested subexpressions so that `(int(x)+1)+2` correctly keeps `2` as int.
  */
-function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
+function numericLiteralKeepsIntForm(node: ts.NumericLiteral, ctx: EmitContext): boolean {
   let child: ts.Node = node;
   // `ts.Node.parent` is typed non-optional, but synthetic/unlinked nodes can
   // have an undefined parent at runtime. The guards below are defensive.
@@ -2802,10 +3090,22 @@ function numericLiteralKeepsIntForm(node: ts.NumericLiteral): boolean {
   if (!parent) return false;
   if (ts.isBinaryExpression(parent)) {
     const kind = parent.operatorToken.kind;
-    return (
+    if (
       (COMPARISON_EQUALITY_OPS.has(kind) || INT_OPERAND_BINARY_OPS.has(kind)) &&
       (parent.left === child || parent.right === child)
-    );
+    ) {
+      return true;
+    }
+    // G3: for `+`, `-`, `*`, keep int form iff the SIBLING operand resolves to
+    // the `"int"` domain (transitively — handles nested subexpressions such as
+    // `(int(x)+1)+2`). Sibling domain `"flexible"` keeps the literal as double
+    // (preserving `3 * 4 → 3.0 * 4.0`). Sibling `"double"` or `"opaque"` also
+    // leaves the literal as double; the mixed-domain validator handles rejections.
+    if (ADDITIVE_MULTIPLICATIVE_OPS.has(kind) && (parent.left === child || parent.right === child)) {
+      const sibling = parent.left === child ? parent.right : parent.left;
+      if (numericDomain(sibling, ctx) === "int") return true;
+    }
+    return false;
   }
   if (
     ts.isPrefixUnaryExpression(parent) &&
@@ -2858,7 +3158,7 @@ function emitNumericLiteral(node: ts.NumericLiteral, ctx: EmitContext): Fragment
   // TS `number` is a double. A pure-digit (CEL-int) literal emits as a double
   // unless its position keeps it int (option B). Exponent/decimal normalized
   // forms are already CEL doubles, so only `/^\d+$/` needs the `.0` suffix.
-  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node)) {
+  if (/^\d+$/.test(normalized) && !numericLiteralKeepsIntForm(node, ctx)) {
     return frag(`${normalized}.0`, locOf(node));
   }
   return frag(normalized, locOf(node));
@@ -2938,6 +3238,13 @@ function interleaveJoin(parts: readonly Fragment[], sep: string): Fragment {
  * Tier 2: when the TypeChecker proves the operand is already typed string,
  * the `string(...)` wrap is dropped — `+` on two strings is unambiguous in
  * CEL, and the cast adds noise. Untyped operands (`any`) keep the wrap.
+ *
+ * G4/G5: null-typed and number-typed interpolations get special treatment via
+ * `emitToStringFragment` to preserve P1 value equivalence:
+ *  - Static numeric literal → exact JS String(value) emitted as CEL string literal
+ *  - Dynamic number/double → rejected (JS/CEL formatting diverge)
+ *  - null-typed → literal "null" (CEL has no string(null) overload)
+ *  - T | null unions → null-guard ternary
  */
 function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
   const parts: Fragment[] = [];
@@ -2968,12 +3275,34 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
       );
       continue;
     }
+
+    // ── Typed path: apply G4/G5 rules via emitToStringFragment ───────────────
+    // For opaque types (any/unknown), we fall through to the legacy cast wrap
+    // below so the untyped demo path is unchanged.
+    const isOpaque = isOpaqueType(operandType);
+    if (!isOpaque) {
+      // String-typed operands: Tier 2 pruning — no cast needed.
+      if (isAssignableToString(operandType)) {
+        parts.push(emit(span.expression, ctx));
+      } else {
+        // G4/G5: null, number, bool, and nullable-union types.
+        // Pass isTemplateContext=true so dynamic-number rejection uses CEL005.
+        const exprFrag = emitToStringFragment(span.expression, span.expression, ctx, true);
+        if (exprFrag === null) {
+          // A diagnostic was emitted; skip adding a (broken) fragment.
+          continue;
+        }
+        parts.push(exprFrag);
+      }
+      if (span.literal.text !== "") {
+        parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
+      }
+      continue;
+    }
+
+    // ── Untyped fallback (opaque / any) ────────────────────────────────────
     const inner = emit(span.expression, ctx);
-    parts.push(
-      isAssignableToString(operandType)
-        ? inner
-        : compose("string(", inner, ")"),
-    );
+    parts.push(compose("string(", inner, ")"));
     if (span.literal.text !== "") {
       parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
     }
@@ -3809,6 +4138,41 @@ function tryLiftLoop(
       );
       return null;
     }
+    // P1 guard: `for-in` over a union type that includes an array branch.
+    // The pure-array guard above uses `checker.isArrayType` / `isTupleType`
+    // which returns false for unions, so a union like
+    // `string[] | Record<string, T>` would slip through and emit
+    // `<expr>.exists(k, …)` — which iterates list *values* in CEL, while
+    // JS `for-in` over the array branch would yield index strings ("0",
+    // "1", …). `typeHasArrayBranchType` recurses into union branches so the
+    // mixed case is caught here. Plain non-array types are not matched.
+    if (typeHasArrayBranchType(ctx.checker, iterableType)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over a type that may be an array iterates index strings (\"0\", \"1\", …) in JS, but CEL `.exists` / `.all` on a list iterates values — the TypeScript source and the compiled CEL would evaluate differently. Use `for (const x of …)` to iterate values, `Object.keys(arr)` to iterate index strings, or narrow the type to a plain `Record<string, …>` before the loop.",
+          loop.expression,
+        ),
+      );
+      return null;
+    }
+    // P1 guard: `for-in` over a nullable/undefinable receiver.
+    // JS `for-in` over `null` or `undefined` is a well-defined no-op —
+    // zero iterations, no error. CEL `.exists` / `.all` on `null` throws
+    // a runtime error. The two behaviours diverge even though neither
+    // produces a non-error value in JS; the CEL side raises an error while
+    // JS silently succeeds. Reject and suggest guarding the receiver (e.g.
+    // `ctx.m ?? {}`) before the loop.
+    if (typeIncludesNullOrUndefined(iterableType)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "`for-in` over a receiver that may be `null` or `undefined` is a no-op in JS but CEL `.exists` / `.all` on `null` throws a runtime error — the TypeScript source and the compiled CEL would diverge. Guard the receiver before the loop (e.g. `const safe = ctx.m ?? {}; for (const k in safe) { … }`).",
+          loop.expression,
+        ),
+      );
+      return null;
+    }
     // P1 guard: `for-in` over a JS string enumerates the index strings
     // ("0", "1", …) of each UTF-16 code unit. CEL has no string-key macro,
     // and `s.exists(k, …)` on a CEL string would error at evaluation time.
@@ -4421,12 +4785,58 @@ function validateObjectKeysReceiver(
   return false;
 }
 
+/**
+ * G3: Reject a binary `+`, `-`, or `*` where one operand is statically
+ * int-typed (`int(…)` / `uint(…)` call) and the other is a known non-integer
+ * double (a `number`-typed expression that is NOT statically integer-valued).
+ *
+ * CEL has no `add_int64_double` / `sub_int64_double` / `mul_int64_double`
+ * overloads — mixing CEL int and double in arithmetic produces a runtime
+ * "no such overload" error, violating P1 (value equivalence).
+ *
+ * Opaque operands (`any`/`unknown`) are left as best-effort pass-through,
+ * consistent with the broader pattern in this file.
+ *
+ * Returns `true` (diagnostic was emitted; caller should reject) when a mixed
+ * pair is detected, `false` otherwise.
+ */
+function rejectMixedIntDoubleBinaryOp(
+  node: ts.BinaryExpression,
+  opText: string,
+  ctx: EmitContext,
+): boolean {
+  // Use the recursive domain model to detect mixed int/double combinations.
+  // This handles nested subexpressions: `(int(x)+1) + ctx.y` has left-domain
+  // "int" and right-domain "double", so combineArithmeticDomains → "mixed".
+  const leftDomain = numericDomain(node.left, ctx);
+  const rightDomain = numericDomain(node.right, ctx);
+  const combined = combineArithmeticDomains(leftDomain, rightDomain);
+
+  if (combined !== "mixed") return false;
+
+  const opName = opText === "+" ? "add" : opText === "-" ? "sub" : "mul";
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `\`${opText}\` mixes a CEL \`int\`-typed operand (\`int()\`/\`uint()\`) with a \`double\`-typed operand. CEL has no \`${opName}_int64_double\` overload — this would produce a runtime "no such overload" error. To keep int domain: wrap the other operand in \`int(…)\`. To stay in double domain: remove the \`int()\`/\`uint()\` wrapper.`,
+      node.operatorToken,
+    ),
+  );
+  return true;
+}
+
 function validateBinaryPlus(node: ts.BinaryExpression, ctx: EmitContext): boolean {
   // Generic operands must be judged by their constraints, because CEL brand
   // safety is about every possible runtime value of the type parameter.
   const leftType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.left));
   const rightType = typeWithBaseConstraint(ctx.checker, ctx.checker.getTypeAtLocation(node.right));
   if (isAllowedBrandedPlus(leftType, rightType)) return true;
+
+  // G3: reject mixed int-typed + non-integer-double arithmetic. CEL has no
+  // `add_int64_double` overload, so emitting int(…) + double_field would
+  // produce a CEL runtime "no such overload" error, violating P1.
+  // Opaque (`any`/`unknown`) operands pass through as best-effort.
+  if (rejectMixedIntDoubleBinaryOp(node, "+", ctx)) return false;
 
   if (
     typeHasAnyBrandedCelType(ctx.checker, leftType) ||
@@ -4509,6 +4919,16 @@ function validateBinaryNumericOperator(node: ts.BinaryExpression, ctx: EmitConte
         node.operatorToken,
       ),
     );
+    return false;
+  }
+
+  // G3: reject mixed int-typed + non-integer-double for `-` and `*`.
+  // `/` is real division (stays double-domain regardless of operands) so it
+  // is intentionally excluded. Opaque (`any`/`unknown`) operands pass through.
+  if (
+    node.operatorToken.kind !== ts.SyntaxKind.SlashToken &&
+    rejectMixedIntDoubleBinaryOp(node, node.operatorToken.getText(), ctx)
+  ) {
     return false;
   }
   if (
@@ -5708,7 +6128,16 @@ function typeHasObjectKeysReceiverSemanticsType(
 }
 
 function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {
-  const safeFlags = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
+  // Null is included: JS String(null) === "null". The emitter handles null
+  // specially (emitting the literal "null") because CEL has no string(null)
+  // overload. Number is included too; dynamic number args are rejected later
+  // (G5) once we know whether the expression is a static literal or an int/uint
+  // call — the type gate alone is not enough to make that determination.
+  const safeFlags =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.Null;
   return (t.flags & safeFlags) !== 0;
 }
 
@@ -6116,6 +6545,72 @@ function typeHasKnownListSemantics(checker: ts.TypeChecker, expr: ts.Expression)
   return typeHasKnownListSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
 
+/**
+ * True iff the type, or ANY union/intersection branch of the type
+ * (recursively), is an array-like type (mutable or readonly array, tuple).
+ *
+ * Motivation (P1): JS `for-in` over an array yields index strings ("0",
+ * "1", …) while CEL `.exists` on a list iterates *values*. Similarly, JS
+ * `in` over an array checks index-property presence while CEL `in` checks
+ * value membership. Both diverge if any reachable runtime type is an array.
+ * `typeHasKnownListSemanticsType` uses `.every()` for unions, so a union
+ * like `string[] | Record<string, T>` returns `false` and slips through.
+ * This helper uses `.some()` so the mixed union case is caught.
+ *
+ * Uses `isArrayLikeReceiverType` at the leaf (which covers mutable arrays,
+ * readonly arrays, and tuples via `isArrayType` / `isArrayLikeType` /
+ * `isTupleType`) with an explicit string-exclusion guard matching the
+ * pattern in `typeHasKnownListSemanticsType` — strings have numeric index
+ * signatures so `isArrayLikeType` would otherwise match them.
+ *
+ * The intersection arm mirrors `typeHasKnownListSemanticsType`: if any
+ * constituent of an intersection is array-like, the whole intersection is
+ * treated as array-like for the purposes of this P1 guard.
+ */
+function typeHasArrayBranchType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  seen = new Set<ts.Type>(),
+): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (t.isUnion()) {
+    return t.types.some((part) => typeHasArrayBranchType(checker, part, new Set(seen)));
+  }
+  if (t.isIntersection()) {
+    return t.types.some((part) => typeHasArrayBranchType(checker, part, new Set(seen)));
+  }
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return typeHasArrayBranchType(checker, constraint, new Set(seen));
+  }
+  // Strings have numeric index signatures and would satisfy isArrayLikeType;
+  // exclude them explicitly so `for-in` over a string receiver continues to
+  // be caught by its own dedicated guard rather than the array guard.
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
+  return isArrayLikeReceiverType(checker, t);
+}
+
+/**
+ * True iff the type includes `null` or `undefined` as a union branch.
+ *
+ * Motivation (P1): JS `for-in` over `null`/`undefined` is a well-defined
+ * no-op (zero iterations). CEL `.exists` on `null` throws a runtime error.
+ * The two behaviours diverge, so we must reject when the receiver type
+ * admits a null/undefined value.
+ *
+ * Reuses the `isNullishType` leaf predicate defined elsewhere in this file.
+ */
+function typeIncludesNullOrUndefined(t: ts.Type, seen = new Set<ts.Type>()): boolean {
+  if (seen.has(t)) return false;
+  seen.add(t);
+  if (isNullishType(t)) return true;
+  if (t.isUnion()) {
+    return t.types.some((part) => typeIncludesNullOrUndefined(part, new Set(seen)));
+  }
+  return false;
+}
+
 function typeHasKnownConcatArraySemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeHasKnownConcatArraySemanticsType(
     checker,
@@ -6487,6 +6982,219 @@ function isInterpolableType(t: ts.Type): boolean {
   // Object types include arrays, tuples, maps, class instances — anything
   // CEL `string()` won't accept. Primitives are what's left.
   return (t.flags & ts.TypeFlags.Object) === 0;
+}
+
+/**
+ * True iff `t` is purely the `null` type (no union branches, no opaque types).
+ * Used to detect `val: null` fields for G4 null-interpolation handling.
+ */
+function typeIsStaticallyNull(t: ts.Type): boolean {
+  return (t.flags & ts.TypeFlags.Null) !== 0 && !t.isUnion();
+}
+
+/**
+ * True iff `t` contains a `null` branch anywhere (union or pure null).
+ * Used to detect whether a null-guard ternary is needed.
+ */
+function typeHasNullBranch(t: ts.Type): boolean {
+  if (t.flags & ts.TypeFlags.Null) return true;
+  if (t.isUnion()) return t.types.some(typeHasNullBranch);
+  return false;
+}
+
+/**
+ * True iff `t` has a number/double branch that is NOT consumed by a union
+ * that only contains safe-for-string(int) cases.
+ *
+ * Used by the G5 guard to detect dynamic double args that diverge from JS
+ * when passed to CEL's `string()`.
+ */
+function typeHasDoubleBranch(t: ts.Type): boolean {
+  if (t.flags & ts.TypeFlags.NumberLike) return true;
+  if (t.isUnion()) return t.types.some(typeHasDoubleBranch);
+  return false;
+}
+
+/**
+ * True iff `expr` is an `int(...)` or `uint(...)` call (directly or wrapped in
+ * transparent TS-only expressions). These are safe to pass to CEL `string()`:
+ * CEL `string(int)` uses decimal formatting, which matches JS `String(int)`.
+ */
+function isIntOrUintCallExpr(expr: ts.Expression): boolean {
+  // Use unwrapTransparentExpression so that TS-only wrappers such as
+  // `(int(ctx.n) as number)` or `(int(ctx.n) satisfies number)` are stripped
+  // before checking for an int()/uint() call. Fixes: String((int(ctx.n) as number))
+  // was wrongly rejected because unwrapParens left the `as` wrapper in place.
+  const e = unwrapTransparentExpression(expr);
+  return ts.isCallExpression(e) && isIntOrUintCallee(e);
+}
+
+/**
+ * Compute the JS string representation of a static numeric literal value and
+ * return it as a JSON-serialised CEL string literal fragment, or null if the
+ * expression is not a static numeric literal.
+ *
+ * For the fragment position, we use the source node's location so source-map
+ * attribution lands on the original literal.
+ */
+function staticNumericToStringFragment(
+  expr: ts.Expression,
+): Fragment | null {
+  const value = staticNumericLiteralValue(expr);
+  if (value === null) return null;
+  // Use JS String() semantics — this is the authoritative JS output.
+  const jsString = String(value);
+  return frag(JSON.stringify(jsString), locOf(expr));
+}
+
+/**
+ * Emit the CEL fragment for a `String(x)` call or a template interpolation
+ * of `x`, applying the full G4+G5 rules:
+ *
+ *  - Static numeric literal → emit exact JS `String(value)` as CEL string literal (G5)
+ *  - Dynamic number/double (not int/uint wrapped) → reject with DISALLOWED_SYNTAX (G5)
+ *  - int()/uint() wrapped → emit `string(int(...))` / `string(uint(...))`
+ *  - Pure null type → emit `"null"` literal (G4)
+ *  - Union with null + safe non-null (string/bool) → emit `(x == null ? "null" : …)` (G4)
+ *  - String type → emit `x` directly (no cast needed)
+ *  - Boolean type → emit `string(x)`
+ *
+ * Returns `null` if a diagnostic was emitted and no fragment can be produced.
+ * The `nodeForDiag` param is the call node / span expression used to anchor
+ * diagnostics.
+ */
+function emitToStringFragment(
+  expr: ts.Expression,
+  nodeForDiag: ts.Node,
+  ctx: EmitContext,
+  /**
+   * When `true`, a dynamic `number`/`double` operand emits
+   * `CEL005 TEMPLATE_INTERPOLATION` (spec §10.1) instead of
+   * `CEL001 DISALLOWED_SYNTAX`. Both `String(x)` and template interpolation
+   * share this helper; the diagnostic code differs per caller.
+   */
+  isTemplateContext = false,
+): Fragment | null {
+  const checker = ctx.checker;
+  const t = checker.getTypeAtLocation(expr);
+
+  // ── Static numeric literal (G5) ──────────────────────────────────────────
+  // Checked first, before type-based dispatch, so that `String(1e20)` emits
+  // the literal "100000000000000000000" even though `1e20` would otherwise
+  // hit the out-of-range integer literal check in emitNumericLiteral.
+  const staticStrFrag = staticNumericToStringFragment(expr);
+  if (staticStrFrag !== null) {
+    return staticStrFrag;
+  }
+
+  // ── int()/uint() wrapped (G5 escape hatch) ───────────────────────────────
+  // CEL string(int) uses decimal — no exponent — which matches JS for integers.
+  // Use unwrapTransparentExpression so that TS-only wrappers (parens, `as`,
+  // `satisfies`) around the int()/uint() call are peeled before emitting.
+  // Without this, `(int(ctx.n) as number)` would emit `string((int(...)))`.
+  if (isIntOrUintCallExpr(expr)) {
+    const inner = emit(unwrapTransparentExpression(expr), ctx);
+    return compose("string(", inner, ")");
+  }
+
+  // ── Dynamic number/double (G5 reject) ────────────────────────────────────
+  // JS Number::toString and CEL string(double) use different scientific-notation
+  // thresholds, different -0 handling, and different Infinity spelling.  We
+  // must reject here instead of emitting a broken `string(double)` call.
+  //
+  // spec §10.1: template-interpolation of a dynamic number/double rejects with
+  // CEL005 TEMPLATE_INTERPOLATION; String(x) keeps CEL001 DISALLOWED_SYNTAX.
+  if (typeHasDoubleBranch(t)) {
+    if (isTemplateContext) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION,
+          "Cannot interpolate a `number` into a template literal — JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values, `-0`, and `Infinity`. " +
+            "If integer semantics are sufficient, wrap with `int(x)` first — `int(x)` in a template lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
+          nodeForDiag,
+        ),
+      );
+    } else {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Converting a `number` to a string is not supported because JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values (e.g. `1000000` vs `\"1e+06\"`), `-0` (`\"0\"` vs `\"-0\"`), and `Infinity` (`\"Infinity\"` vs `\"+Inf\"`). " +
+            "If integer semantics are sufficient, wrap with `int(x)` first — `String(int(x))` lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
+          nodeForDiag,
+        ),
+      );
+    }
+    return null;
+  }
+
+  // ── Purely null-typed (G4) ────────────────────────────────────────────────
+  // JS String(null) === "null"; CEL has no string(null) overload.
+  if (typeIsStaticallyNull(t)) {
+    return frag('"null"', locOf(expr));
+  }
+
+  // ── Union containing null (G4) ───────────────────────────────────────────
+  // For T | null where T is safe to stringify, emit a null-guard ternary.
+  if (typeHasNullBranch(t)) {
+    // The non-null branch — we emit it via the same logic (strip null from the
+    // union, emit as if T alone). To do this we recurse on the expression but
+    // consult only the non-null branches.  The simplest approach: emit the
+    // non-null branch as if null were absent. We know the non-null part is
+    // string or boolean (number with null is rejected above since number
+    // branch → typeHasDoubleBranch would fire).
+    const nonNullFrag = emitToStringFragmentNonNull(expr, ctx, t);
+    if (nonNullFrag === null) return null;
+    const argFrag = emit(expr, ctx);
+    return compose(
+      "(",
+      argFrag,
+      ' == null ? "null" : ',
+      nonNullFrag,
+      ")",
+    );
+  }
+
+  // ── String-typed ─────────────────────────────────────────────────────────
+  // In template context the cast is already pruned via isAssignableToString,
+  // but for String(s) calls we still emit string(s) (the CEL identity cast
+  // is harmless and keeps the lowering explicit).
+  if (isAssignableToString(t)) {
+    return compose("string(", emit(expr, ctx), ")");
+  }
+
+  // ── Boolean-typed ─────────────────────────────────────────────────────────
+  return compose("string(", emit(expr, ctx), ")");
+}
+
+/**
+ * Emit the non-null portion of a `T | null` expression for the true-branch of
+ * a null-guard ternary.  We synthesise the emission based on the non-null
+ * branches of the union rather than re-running type inference on a modified
+ * AST node.
+ */
+function emitToStringFragmentNonNull(
+  expr: ts.Expression,
+  ctx: EmitContext,
+  t: ts.Type,
+): Fragment | null {
+  // Collect non-null branches.
+  const nonNullTypes = t.isUnion()
+    ? t.types.filter((branch) => (branch.flags & ts.TypeFlags.Null) === 0)
+    : [t];
+
+  // All non-null branches must be safe to stringify without a number check.
+  // (Number union with null was already rejected by typeHasDoubleBranch.)
+  const allString = nonNullTypes.every((branch) =>
+    isAssignableToString(branch),
+  );
+
+  const argFrag = emit(expr, ctx);
+  if (allString) {
+    // Non-null value is already a string — no cast needed.
+    return argFrag;
+  }
+  // Otherwise (e.g. boolean | null) — wrap in string().
+  return compose("string(", argFrag, ")");
 }
 
 /**

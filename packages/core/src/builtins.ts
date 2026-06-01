@@ -43,9 +43,28 @@ export function contains(input: string, needle: string): boolean {
  * are intentionally minimal: CEL is the source of truth at deploy time.
  */
 
-/** CEL `int(x)` — signed 64-bit integer. Truncates fractional input. */
+/**
+ * Round to the nearest integer with ties going *away from zero* (HALF_UP),
+ * matching CEL's `math.round`. This is deliberately NOT JavaScript's
+ * `Math.round`, which breaks ties toward +Infinity (`Math.round(-0.5) === -0`,
+ * but CEL `math.round(-0.5) === -1`). Computing via `abs`/`sign` gives the
+ * symmetric, away-from-zero behavior CEL uses.
+ */
+function roundHalfAwayFromZero(n: number): number {
+  const rounded = Math.sign(n) * Math.round(Math.abs(n));
+  // Normalize -0 to 0 (CEL `int(-0.0)` is `0`).
+  return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * CEL `int(x)` — signed 64-bit integer.
+ *
+ * The compiler lowers `int(x)` to CEL `int(math.round(x))`, so this reference
+ * rounds half away from zero to preserve value equivalence (P1). `int(2.5)` is
+ * `3`, `int(-2.5)` is `-3`.
+ */
 export function int(value: unknown): number {
-  return Math.trunc(Number(value));
+  return roundHalfAwayFromZero(Number(value));
 }
 
 /** CEL `double(x)` — 64-bit float. */
@@ -53,10 +72,26 @@ export function double(value: unknown): number {
   return Number(value);
 }
 
-/** CEL `uint(x)` — unsigned 64-bit integer. Clamps negatives to 0 in JS;
- *  a real CEL runtime would reject negative inputs. */
+/**
+ * CEL `uint(x)` — unsigned 64-bit integer. Rounds half away from zero (matching
+ * the compiled `uint(math.round(x))`).
+ *
+ * **P1 (value equivalence):** CEL `uint(-1)` is a runtime error — the runtime
+ * rejects any negative input to the `uint` cast. To match, this JS reference
+ * implementation throws a `RangeError` when the rounded result is negative,
+ * rather than clamping to 0 (which would silently produce a different value
+ * than the deployed CEL evaluator).
+ *
+ * Exception: `uint(-0.4)` rounds to 0, which is not negative — it returns 0.
+ */
 export function uint(value: unknown): number {
-  return Math.max(0, Math.trunc(Number(value)));
+  const rounded = roundHalfAwayFromZero(Number(value));
+  if (rounded < 0) {
+    throw new RangeError(
+      `uint() of a negative value errors in CEL — got ${String(value)}, which rounds to ${String(rounded)}`,
+    );
+  }
+  return rounded;
 }
 
 export const BUILTIN_NAMES = [
