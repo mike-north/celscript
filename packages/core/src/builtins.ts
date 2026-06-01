@@ -74,11 +74,24 @@ export function double(value: unknown): number {
 
 /**
  * CEL `uint(x)` — unsigned 64-bit integer. Rounds half away from zero (matching
- * the compiled `uint(math.round(x))`), then clamps negatives to 0 in JS; a real
- * CEL runtime would reject negative inputs.
+ * the compiled `uint(math.round(x))`).
+ *
+ * **P1 (value equivalence):** CEL `uint(-1)` is a runtime error — the runtime
+ * rejects any negative input to the `uint` cast. To match, this JS reference
+ * implementation throws a `RangeError` when the rounded result is negative,
+ * rather than clamping to 0 (which would silently produce a different value
+ * than the deployed CEL evaluator).
+ *
+ * Exception: `uint(-0.4)` rounds to 0, which is not negative — it returns 0.
  */
 export function uint(value: unknown): number {
-  return Math.max(0, roundHalfAwayFromZero(Number(value)));
+  const rounded = roundHalfAwayFromZero(Number(value));
+  if (rounded < 0) {
+    throw new RangeError(
+      `uint() of a negative value errors in CEL — got ${String(value)}, which rounds to ${String(rounded)}`,
+    );
+  }
+  return rounded;
 }
 
 export const BUILTIN_NAMES = [

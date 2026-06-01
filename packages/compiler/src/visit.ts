@@ -1273,7 +1273,13 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         return EMPTY_FRAGMENT;
       }
       const targetCel = emit(target, ctx);
-      const args = joinArgs(node.arguments.map((a) => emit(a, ctx)));
+      // Strip transparent wrappers from int()-wrapped slice args so that
+      // `(int(ctx.n) as number)` emits `int(math.round(n))` not `(int(math.round(n)))`.
+      const args = joinArgs(
+        node.arguments.map((a) =>
+          isIntOrUintCallExpr(a) ? emit(unwrapTransparentExpression(a), ctx) : emit(a, ctx),
+        ),
+      );
       return wrap(
         compose(targetCel, ".substring(", args, ")"),
         locOf(node),
@@ -1772,7 +1778,17 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           );
           return EMPTY_FRAGMENT;
         }
-        argFrags.push(emit(arg, ctx));
+        // For string methods whose numeric arguments must be CEL `int`, strip
+        // transparent TS-only wrappers (parens, `as`, `satisfies`) around the
+        // argument before emitting. Without this, `(int(ctx.n) as number)` emits
+        // as `(int(math.round(n)))` — the outer paren is the ParenthesizedExpression
+        // wrapping the AsExpression, and emit() preserves parens for precedence.
+        // The unwrap here is purely cosmetic/correctness: the underlying int() call
+        // is already validated by validateStringIndexArgument.
+        const isIntIndexArg =
+          STRING_INT_INDEX_METHODS.has(method) && isIntOrUintCallExpr(arg);
+        const emitArg = isIntIndexArg ? unwrapTransparentExpression(arg) : arg;
+        argFrags.push(emit(emitArg, ctx));
       }
       if (method === "replace") {
         // CEL's two-arg `replace` replaces all occurrences, while JS
@@ -2637,7 +2653,11 @@ function validateStringIndexArgument(
   // CEL string extension functions (charAt, indexOf, lastIndexOf, substring) have
   // ONLY `int` overloads — there is NO `uint` overload. A `uint(...)`-wrapped arg
   // is therefore rejected here; use `int(...)` instead.
-  const unwrapped = unwrapParens(node);
+  //
+  // Use unwrapTransparentExpression so that TS-only wrappers (`as`, `satisfies`,
+  // parens) around int()/uint() calls are stripped. Fixes: `(int(ctx.n) as number)`
+  // was wrongly rejected because the `as` wrapper was not peeled before the check.
+  const unwrapped = unwrapTransparentExpression(node);
   const staticVal = staticNumericLiteralValue(unwrapped);
   const isIntLiteral = staticVal !== null && Number.isInteger(staticVal);
   const isIntCall = ts.isCallExpression(unwrapped) && isIntCallee(unwrapped);
@@ -3011,6 +3031,16 @@ function numericDomain(expr: ts.Expression, ctx: EmitContext): NumericDomain {
   const litVal = staticNumericLiteralValue(e);
   if (litVal !== null) return Number.isInteger(litVal) ? "flexible" : "double";
 
+  // Unary +/- are transparent wrappers — the domain of `-int(x)` is the same
+  // as the domain of `int(x)` (i.e. "int"). This mirrors isTransparentNumericParent
+  // which lets literals inherit int-form through unary operators.
+  if (
+    ts.isPrefixUnaryExpression(e) &&
+    (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)
+  ) {
+    return numericDomain(e.operand, ctx);
+  }
+
   // Arithmetic binary expression: recurse and combine.
   if (ts.isBinaryExpression(e)) {
     const op = e.operatorToken.kind;
@@ -3256,7 +3286,8 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
         parts.push(emit(span.expression, ctx));
       } else {
         // G4/G5: null, number, bool, and nullable-union types.
-        const exprFrag = emitToStringFragment(span.expression, span.expression, ctx);
+        // Pass isTemplateContext=true so dynamic-number rejection uses CEL005.
+        const exprFrag = emitToStringFragment(span.expression, span.expression, ctx, true);
         if (exprFrag === null) {
           // A diagnostic was emitted; skip adding a (broken) fragment.
           continue;
@@ -6990,7 +7021,11 @@ function typeHasDoubleBranch(t: ts.Type): boolean {
  * CEL `string(int)` uses decimal formatting, which matches JS `String(int)`.
  */
 function isIntOrUintCallExpr(expr: ts.Expression): boolean {
-  const e = unwrapParens(expr);
+  // Use unwrapTransparentExpression so that TS-only wrappers such as
+  // `(int(ctx.n) as number)` or `(int(ctx.n) satisfies number)` are stripped
+  // before checking for an int()/uint() call. Fixes: String((int(ctx.n) as number))
+  // was wrongly rejected because unwrapParens left the `as` wrapper in place.
+  const e = unwrapTransparentExpression(expr);
   return ts.isCallExpression(e) && isIntOrUintCallee(e);
 }
 
@@ -7032,6 +7067,13 @@ function emitToStringFragment(
   expr: ts.Expression,
   nodeForDiag: ts.Node,
   ctx: EmitContext,
+  /**
+   * When `true`, a dynamic `number`/`double` operand emits
+   * `CEL005 TEMPLATE_INTERPOLATION` (spec §10.1) instead of
+   * `CEL001 DISALLOWED_SYNTAX`. Both `String(x)` and template interpolation
+   * share this helper; the diagnostic code differs per caller.
+   */
+  isTemplateContext = false,
 ): Fragment | null {
   const checker = ctx.checker;
   const t = checker.getTypeAtLocation(expr);
@@ -7047,8 +7089,11 @@ function emitToStringFragment(
 
   // ── int()/uint() wrapped (G5 escape hatch) ───────────────────────────────
   // CEL string(int) uses decimal — no exponent — which matches JS for integers.
+  // Use unwrapTransparentExpression so that TS-only wrappers (parens, `as`,
+  // `satisfies`) around the int()/uint() call are peeled before emitting.
+  // Without this, `(int(ctx.n) as number)` would emit `string((int(...)))`.
   if (isIntOrUintCallExpr(expr)) {
-    const inner = emit(expr, ctx);
+    const inner = emit(unwrapTransparentExpression(expr), ctx);
     return compose("string(", inner, ")");
   }
 
@@ -7056,15 +7101,29 @@ function emitToStringFragment(
   // JS Number::toString and CEL string(double) use different scientific-notation
   // thresholds, different -0 handling, and different Infinity spelling.  We
   // must reject here instead of emitting a broken `string(double)` call.
+  //
+  // spec §10.1: template-interpolation of a dynamic number/double rejects with
+  // CEL005 TEMPLATE_INTERPOLATION; String(x) keeps CEL001 DISALLOWED_SYNTAX.
   if (typeHasDoubleBranch(t)) {
-    ctx.diagnostics.push(
-      diag(
-        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        "Converting a `number` to a string is not supported because JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values (e.g. `1000000` vs `\"1e+06\"`), `-0` (`\"0\"` vs `\"-0\"`), and `Infinity` (`\"Infinity\"` vs `\"+Inf\"`). " +
-          "If integer semantics are sufficient, wrap with `int(x)` first — `String(int(x))` lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
-        nodeForDiag,
-      ),
-    );
+    if (isTemplateContext) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.TEMPLATE_INTERPOLATION,
+          "Cannot interpolate a `number` into a template literal — JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values, `-0`, and `Infinity`. " +
+            "If integer semantics are sufficient, wrap with `int(x)` first — `int(x)` in a template lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
+          nodeForDiag,
+        ),
+      );
+    } else {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          "Converting a `number` to a string is not supported because JavaScript `Number.prototype.toString` and CEL `string(double)` produce different output for scientific-notation values (e.g. `1000000` vs `\"1e+06\"`), `-0` (`\"0\"` vs `\"-0\"`), and `Infinity` (`\"Infinity\"` vs `\"+Inf\"`). " +
+            "If integer semantics are sufficient, wrap with `int(x)` first — `String(int(x))` lowers to `string(int(math.round(x)))` whose output matches JavaScript's decimal formatting for integers.",
+          nodeForDiag,
+        ),
+      );
+    }
     return null;
   }
 
