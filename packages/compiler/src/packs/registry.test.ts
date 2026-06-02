@@ -108,6 +108,14 @@ describe("validateRegistry — build-time invariants", () => {
     expect(() => { validateRegistry(bad); }).toThrow(/overlapping/i);
   });
 
+  it("accepts a diamond dependency (shared dep visited twice — not a cycle)", () => {
+    const base = fixture({ name: "base" });
+    const a = fixture({ name: "a", dependsOn: ["base"] });
+    const b = fixture({ name: "b", dependsOn: ["base"] });
+    const m = new Map([["base", base], ["a", a], ["b", b]]);
+    expect(() => { validateRegistry(m); }).not.toThrow();
+  });
+
   it("the real PACK_REGISTRY is valid (empty in Phase 1)", () => {
     expect(() => { validateRegistry(PACK_REGISTRY); }).not.toThrow();
   });

@@ -71,6 +71,8 @@ export function validateRegistry(
   const visited = new Set<string>();
   const inStack = new Set<string>();
   const visit = (name: string): void => {
+    // inStack: still on the active recursion path → genuine cycle.
+    // visited: already fully processed and popped → safe to skip.
     if (inStack.has(name)) {
       throw new Error(`Pack dependency cycle detected at "${name}".`);
     }
