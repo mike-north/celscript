@@ -241,67 +241,102 @@ git commit --author="Mike North <michael.l.north@gmail.com>" -m "feat(compiler):
 
 ---
 
-## Task 2: String index-extraction methods under a domain assertion
+## Task 2: TIGHTEN index-exposing string methods to require a string-domain assertion
+
+**Decision (approved): TIGHTEN.** The index-exposing methods `substring`/`slice`/`charAt`/`indexOf`/`lastIndexOf` currently lower on a plain `string` but are UTF-16-vs-code-point divergent for astral text — a latent P1 violation. Phase 2 makes them **require** the operand be statically BMP/ASCII (a `BmpString`/`AsciiString` field, or the `assumeStringDomain` compile option). Without a domain assertion they now reject with `PACK_REQUIRED` (CEL023). Boolean methods (`startsWith`/`endsWith`/`contains`/`matches`) and `split` are NOT index-exposing and are unaffected. (`.length` was already tightened in Task 1.)
 
 **Files:**
-- Modify: `packages/compiler/src/visit.ts` (`validateStringMethodBounds`, the `slice` site, `rejectStaticStringLiteralOutOfRangeBounds`, `validateStringIndexArgument`)
+- Modify: `packages/compiler/src/visit.ts` (the string-method dispatch in `emitCall` ~1790, where `STRING_METHOD_MAP`/`STRING_INT_INDEX_METHODS` are consulted)
 - Modify: `packages/compiler/src/packs/string-capabilities.ts`
 - Test: `packages/compiler/src/compile.test.ts`
 
-**Background — which rejections to bypass.** These methods already LOWER in statically-safe forms today. The change: rejections that are **UTF-16-divergence-driven** become value-equivalent (and so should be allowed, recording a `string-domain` precondition) when `stringDomainOf(receiver)` is defined. **Structural** rejections stay regardless. Per method:
-
-| Method | Bypass under domain assertion (UTF-16-driven) | Always stays rejected (structural) |
-|---|---|---|
-| `substring(a,b?)` | static out-of-range / astral-boundary-crossing bounds | reversed bounds `start>end` (JS swaps, CEL doesn't) |
-| `charAt(i)` | static out-of-range / astral-crossing index | — |
-| `indexOf`/`lastIndexOf(sub,from?)` | astral-crossing offset | empty-search `indexOf("", n)` w/ offset (separate, keep) |
-| `slice(a,b?)` | (only if it has astral-driven rejections) | negative indices (JS clamps, CEL rejects) |
-
-Read each rejection branch and classify it: if its diagnostic text cites UTF-16 / code-unit / astral / out-of-range-relative-to-length divergence, it's a bypass candidate; if it cites swap/negative/clamp semantics, it's structural. When in doubt, KEEP the rejection (conservative) and note it for review.
-
-- [ ] **Step 1: Write failing tests** (new `describe("compile — string base tier: index methods (Phase 2)")`). For each method, three shapes:
+**The integration — a single domain gate (not per-branch).** `STRING_INT_INDEX_METHODS` already = `{substring, slice, charAt, indexOf, lastIndexOf}` — exactly the index-exposing set. At the string-method emission site, AFTER confirming a string receiver (`typeHasStringMethodSemantics`) and BEFORE `validateStringMethodBounds`, add: if `method` ∈ `STRING_INT_INDEX_METHODS`, consult the capability via `chooseEnabler`:
 
 ```typescript
-it("substring on BmpString allows previously-unsafe bounds, records precondition", () => {
-  const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.substring(0, 50)");
-  expect(r.zones[0]?.cel).toBe("s.substring(0, 50)");
+  if (STRING_INT_INDEX_METHODS.has(method)) {
+    const domain = stringDomainOf(ctx.checker, target, ctx);
+    const enabler = chooseEnabler(STRING_INDEXED_OP, {
+      domainOk: domain !== undefined,
+      packs: ctx.enabledPacks,
+    });
+    if (!(enabler?.kind === "domain-assertion" && domain !== undefined)) {
+      ctx.diagnostics.push(
+        packRequiredDiagnostic(
+          `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+          STRING_DOMAIN_EXITS,
+          /* range of node.expression.name — match the file's node→SourceRange pattern */,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
+    recordStringDomainPrecondition(ctx, domain);
+    // fall through to validateStringMethodBounds (structural checks still apply)
+  }
+```
+
+The existing `validateStringMethodBounds` runs UNCHANGED after the gate — so the **structural** rejections (reversed `substring(5,2)` bounds, negative `slice(-3)` indices, the empty-separator/limit `split` checks, the dynamic-`number`-arg `int()` requirement from the int/double work, and the static-literal-astral safety net) all still fire when a domain IS asserted. The gate only adds the up-front "needs a domain" requirement for the index-exposing methods. Boolean methods and `split` never enter the gate.
+
+- [ ] **Step 1: Add the capability.** In `string-capabilities.ts` add a single shared capability (the gate is uniform across the five methods):
+
+```typescript
+/** The index-exposing string methods (substring/slice/charAt/indexOf/lastIndexOf):
+ *  UTF-16-indexed in JS, code-point-indexed in CEL, so value-equivalent only when
+ *  the operand is statically BMP/ASCII. */
+export const STRING_INDEXED_OP: Capability = {
+  id: "string.indexed-op",
+  label: "UTF-16-indexed string method",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
+};
+```
+
+- [ ] **Step 2: Write failing tests** — new `describe("compile — string base tier: index methods tighten (Phase 2)")`. Derive expected CEL by hand from the current emitters (run the form under `assumeStringDomain:"bmp"` to see what it lowers to, then assert it). Cover, per method:
+
+```typescript
+it("substring on a plain string with NO domain now rejects (CEL023)", () => {
+  const r = compileTypedWithBrands("{ s: string }", "ctx.s.substring(0, 5)");
+  expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+  expect(r.zones[0]?.cel).toBeNull();
+});
+it("substring on a BmpString field lowers + records precondition", () => {
+  const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.substring(0, 5)");
+  expect(r.zones[0]?.cel).toBe("s.substring(0, 5)");
   expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
 });
-it("substring still rejects reversed bounds even under a domain assertion (structural)", () => {
+it("substring on a plain string lowers under assumeStringDomain", () => {
+  const r = compileTypedWithBrands("{ s: string }", "ctx.s.substring(0, 5)", undefined, "bmp");
+  expect(r.zones[0]?.cel).toBe("s.substring(0, 5)");
+});
+it("substring still rejects reversed bounds even WITH a domain (structural)", () => {
   const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.substring(5, 2)");
   expect(r.zones[0]?.cel).toBeNull();
 });
-it("substring on a plain string with no domain still rejects (CEL023)", () => {
-  const r = compileTypedWithBrands("{ s: string }", "ctx.s.substring(0, 50)");
-  expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
-});
-it("charAt on a string under assumeStringDomain lowers", () => {
-  expect(/* compileTypedWithBrands("{ s: string }", "ctx.s.charAt(99)", undefined, "bmp").zones[0]?.cel */ true).toBe(true);
-  const r = compileTypedWithBrands("{ s: string }", "ctx.s.charAt(99)", undefined, "bmp");
-  expect(r.zones[0]?.cel).toBe("s.charAt(99)");
-});
-it("indexOf offset on AsciiString lowers", () => {
-  expect(celOfTyped("{ s: string; q: string }", "ctx.s.startsWith(ctx.q)")).toBeDefined(); // sanity that helper works
-});
-it("slice still rejects negative indices under a domain assertion (structural)", () => {
+it("slice still rejects negative indices even WITH a domain (structural)", () => {
   const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.slice(-3)");
   expect(r.zones[0]?.cel).toBeNull();
 });
+// + charAt, indexOf, lastIndexOf: no-domain→CEL023, BmpString→lowers, assumeStringDomain→lowers.
+// + boolean methods unaffected:
+it("startsWith on a plain string still lowers (boolean methods are domain-independent)", () => {
+  expect(celOfTyped("{ s: string; q: string }", "ctx.s.startsWith(ctx.q)")).toBe("s.startsWith(q)");
+});
+it("split on a plain string still lowers (not index-exposing)", () => {
+  expect(celOfTyped('{ s: string }', 'ctx.s.split(",")')).toBe('s.split(",")');
+});
 ```
-(Derive the exact expected CEL by hand from the existing emitters — e.g. `slice` lowers to `substring`. Verify each against what the compiler emits for the already-safe form, then assert the same for the domain-unlocked form. Add a no-domain CEL023 case per method.)
 
-- [ ] **Step 2: Run to verify failure.** `pnpm --filter @mike-north/celscript-compiler test -- --run "index methods (Phase 2)"` → FAIL.
+- [ ] **Step 3: Run to verify failure** (`-- --run "index methods tighten"`). Then implement Steps from the integration block above.
 
-- [ ] **Step 3: Add capabilities** for these methods in `string-capabilities.ts` (mirroring `STRING_LENGTH`: a single `domain-assertion` enabler each), e.g. `STRING_SUBSTRING`, `STRING_CHAR_AT`, `STRING_INDEX_OF`, `STRING_SLICE`. (Or a single shared `STRING_INDEXED_OP` capability reused across them — your call; keep ids distinct for diagnostics.)
+- [ ] **Step 4: MIGRATE existing tests (the bulk of the work).** Many existing tests assert `substring`/`slice`/`charAt`/`indexOf`/`lastIndexOf` lower on a plain string (no domain). These now reject without a domain. For each such test, decide:
+  - If the test's intent is "this form lowers to CEL X" → add a BMP domain assertion so it still lowers to X. Cleanest: extend the `celOfTyped` / `celOf` test helpers with an optional trailing `assumeStringDomain` arg (default `undefined`) that threads to `compile(src, { assumeStringDomain })`, and pass `"bmp"` in the affected tests. The asserted CEL output is unchanged (preconditions don't affect `.cel`).
+  - If the test's intent is "this form is REJECTED" (structural: reversed bounds, negative slice, dynamic-number-arg, astral-literal) → it must now ALSO assert under a domain (add the domain assertion so the form passes the gate and reaches the structural rejection). Update so the structural rejection is what's asserted, not the gate's CEL023.
+  - Find them: grep the test file for `.substring(`, `.slice(`, `.charAt(`, `.indexOf(`, `.lastIndexOf(` and review each on a string receiver. Report the count migrated.
 
-- [ ] **Step 4: Thread the bypass into the rejection branches.** At each UTF-16-driven rejection branch in `validateStringMethodBounds` / `rejectStaticStringLiteralOutOfRangeBounds` / the `slice` site, before pushing the rejection: compute `const domain = stringDomainOf(ctx.checker, target, ctx);`, and if defined, `recordStringDomainPrecondition(ctx, domain); return true;` (allow) instead of rejecting. Leave structural-rejection branches untouched. For the no-domain case, keep rejecting — but upgrade the UTF-16-driven rejections' diagnostic to `packRequiredDiagnostic(label, STRING_DOMAIN_EXITS, range)` (CEL023) so the author sees the domain exit. (Structural rejections keep their existing DISALLOWED_SYNTAX message.)
-
-- [ ] **Step 5: Run full suite + typecheck + lint.** Fix regressions. Any pre-existing test that asserted a UTF-16-driven rejection's CEL001 code for a plain string must become CEL023 (update + note); structural-rejection tests unchanged. Backward-compat: a plain string with no domain still rejects every previously-rejected form (just with CEL023 for the UTF-16 ones).
+- [ ] **Step 5: Run full suite + typecheck + lint** (both packages). All green. This is a TIGHTENING — expect substantial test churn; the backward-compat invariant here is "no compiled CEL OUTPUT changes for forms that still compile," not "the same forms compile" (the whole point is to reject the previously-unsafe ones absent a domain assertion).
 
 - [ ] **Step 6: Commit.**
 ```bash
 git add packages/compiler/src/visit.ts packages/compiler/src/packs/string-capabilities.ts packages/compiler/src/compile.test.ts
-git commit --author="Mike North <michael.l.north@gmail.com>" -m "feat(compiler): unlock string index methods under a BMP/ASCII domain assertion"
+git commit --author="Mike North <michael.l.north@gmail.com>" -m "feat(compiler): require a BMP/ASCII string-domain assertion for UTF-16-indexed string methods"
 ```
 
 ---
