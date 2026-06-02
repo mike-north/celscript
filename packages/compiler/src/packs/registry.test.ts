@@ -53,8 +53,35 @@ describe("resolvePacks — transitive dependency closure", () => {
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.enabled.size).toBe(0);
   });
+
+  it("reports ok:false when a dependency is transitively unreachable", () => {
+    const onlyFinancial = new Map([["financial", financial]]); // decimal missing
+    const r = resolvePacks(["financial"], onlyFinancial);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.unknown).toEqual(["decimal"]);
+  });
+
+  it("resolves a multi-hop chain a -> b -> c from a single request", () => {
+    const a = fixture({ name: "a", dependsOn: ["b"] });
+    const b = fixture({ name: "b", dependsOn: ["c"] });
+    const c = fixture({ name: "c" });
+    const m = new Map([["a", a], ["b", b], ["c", c]]);
+    const r = resolvePacks(["a"], m);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect([...r.enabled].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("includes a shared dependency exactly once (diamond)", () => {
+    const base = fixture({ name: "base" });
+    const a = fixture({ name: "a", dependsOn: ["base"] });
+    const b = fixture({ name: "b", dependsOn: ["base"] });
+    const m = new Map([["base", base], ["a", a], ["b", b]]);
+    const r = resolvePacks(["a", "b"], m);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect([...r.enabled].sort()).toEqual(["a", "b", "base"]);
+  });
 });
 
-// validateRegistry is imported to verify the export exists; full behavioral
-// tests are added in a subsequent task when the real implementation lands.
-void validateRegistry;
+// Exercise the stub export — proves the export resolves AND runs the no-op.
+// Full behavioral tests arrive in the next task.
+validateRegistry(new Map());
