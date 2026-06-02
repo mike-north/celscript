@@ -56,7 +56,8 @@ Symbols:
 | `obj.field` | `obj.field` | dot access |
 | `obj["field"]`, `arr[0]` | `obj["field"]`, `arr[0]` | bracket access on list and map receivers. **Integer-valued literal list index** emits as CEL `int` (int-required slot) — `arr[0]` compiles unchanged. **Dynamic list index** (`arr[ctx.n]` where `n` is a `number`) is rejected — CEL `index_list` takes `(list, int)`, not `(list, double)`. Use `arr[int(ctx.n)]`; `Math.floor(x)` does not qualify (it returns `double`). Statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail. 🆕 element access on a statically string-like receiver (`s[i]`) is rejected because CEL has no `<string>[<int>]` overload — JS indexes by UTF-16 code unit while CEL's `_[_]` operator is defined only for lists and maps; use `.charAt(i)` (CEL strings extension) instead. 🆕 a statically *known* non-string index (numeric, boolean, etc.) on a string-key map receiver — `Record<string, T>` or `{[k: string]: T}` — is also rejected because JS coerces property keys (`record[0]` → `record["0"]`) while CEL `map[int]` against a string-keyed map errors at evaluation time; use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. Opaque (`any` / `unknown`) keys are allowed and keep the untyped lowering, so `record[anyKey]` is not rejected. |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
-| `arr.length`, `tuple.length`, `list.length` | `size(arr)` | array/tuple/list-like receivers only. `.length` on a statically string-like receiver is rejected because JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points — see [`spec/10-subset.md`](../spec/10-subset.md) for the full rationale and the targeted diagnostic. |
+| `arr.length`, `tuple.length`, `list.length` | `size(arr)` | array/tuple/list-like receivers only. `.length` on a statically **string-like** receiver requires a domain assertion (see below). |
+| 🆕 `(ctx.name as BmpString).length`, `.length` on a `BmpString`/`AsciiString` field | `size(name)` | lowers to `size()` when the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`) or a plain `string` under the `assumeStringDomain: "bmp" \| "ascii"` compile option. The compiled zone records a `string-domain` entry in `assumedPreconditions`. Without a domain assertion, `.length` on a plain `string` receiver rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points; they agree only when all code points are ≤ U+FFFF (BMP). |
 
 ## Array methods (macros)
 
@@ -113,11 +114,11 @@ The callback body can itself be a block with `const` bindings — those nest cle
 | `s.replace(a, b)` | `s.replace(a, b, 1)` | explicit string search and a static replacement literal without `$` tokens required; CEL's limit argument preserves JavaScript string-pattern first-match semantics |
 | `s.startsWith(p)` (method) | `s.startsWith(p)` | exactly one string argument; method form alongside function-form builtin |
 | `s.endsWith(p)`, `s.contains(sub)`, `s.matches(re)` | identical | exactly one string argument |
-| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | explicit integer start required; statically unsafe bounds, including literal-receiver out-of-range and astral-boundary-crossing bounds, and extra args rejected. **Dynamic `number` bounds** (e.g. `ctx.n: number`) must be wrapped in `int(ctx.n)` — CEL `.substring` overloads require `int`. |
-| 🆕 `s.charAt(i)` | identical | exactly one statically valid non-negative character index required; literal-receiver out-of-range and astral-code-point indexes rejected. **Dynamic `number` index** must be wrapped in `int(ctx.i)`. |
-| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | returns int (-1 if not found, matching JS); explicit search string required, and statically unsafe offsets are rejected. **Dynamic `number` offset** must be wrapped in `int(ctx.from)`. **`s.indexOf("", from)`** where the search string is a static empty literal and an offset is provided is **rejected** — JS clamps the offset to the string's length, while CEL returns the raw offset; `s.indexOf("")` (no offset) remains accepted. |
-| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | explicit search string required, and statically unsafe offsets are rejected. **Dynamic `number` offset** must be wrapped in `int(...)`. **`s.lastIndexOf("", from)`** with an offset is **rejected** for the same reason as `indexOf("", from)`. |
-| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | rewrite; explicit integer start required; statically unsafe indices, including literal-receiver out-of-range and astral-boundary-crossing bounds, and extra args rejected. **Dynamic `number` bounds** must be wrapped in `int(...)`. |
+| 🆕 `s.substring(start)`, `s.substring(start, end)` | identical | **Requires a domain assertion** (a `BmpString` / `AsciiString` typed operand, or `assumeStringDomain`). Without one, rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript indexes by UTF-16 code unit while CEL indexes by Unicode code point. With a domain assertion: explicit integer start required; statically unsafe bounds (literal-receiver out-of-range, astral-boundary-crossing, reversed bounds) and extra args still reject. **Dynamic `number` bounds** must be wrapped in `int(ctx.n)`. The zone records a `string-domain` precondition. |
+| 🆕 `s.charAt(i)` | identical | **Requires a domain assertion** (same rule as `substring`). With an assertion: exactly one statically valid non-negative integer index required; literal-receiver out-of-range and astral-code-point indexes still reject. **Dynamic `number` index** must be wrapped in `int(ctx.i)`. |
+| 🆕 `s.indexOf(sub)`, `s.indexOf(sub, from)` | identical | **Requires a domain assertion** (same rule). With an assertion: explicit search string required, statically unsafe offsets rejected. **Dynamic `number` offset** must be wrapped in `int(ctx.from)`. **`s.indexOf("", from)`** with a static empty search and offset still **rejected**. |
+| 🆕 `s.lastIndexOf(sub)`, `s.lastIndexOf(sub, from)` | identical | **Requires a domain assertion** (same rule). With an assertion: explicit search string required, statically unsafe offsets rejected. **Dynamic `number` offset** must be wrapped in `int(...)`. **`s.lastIndexOf("", from)`** with an offset still **rejected**. |
+| 🆕 `s.slice(start, end?)` | `s.substring(start, end?)` | **Requires a domain assertion** (same rule as `substring`). With an assertion: explicit integer start required; statically negative, out-of-range, astral-boundary-crossing, and reversed indices still reject. **Dynamic `number` bounds** must be wrapped in `int(...)`. |
 | 🆕 `s.substr(start, length)` | **rejected** | deprecated in JS; use `.substring(start, end)` or `.slice(start, end)` |
 
 ## Math namespace
@@ -509,6 +510,39 @@ export const anyMatching = celFn(
 
 Passing a non-inlineable value (a runtime function reference from the Context, an external function from a non-`celFn` module) for a function-typed parameter emits `CEL013 HELPER_PARAMETER_INVALID`.
 
+## String domain assertions (`BmpString` / `AsciiString` / `assumeStringDomain`)
+
+JavaScript indexes strings by **UTF-16 code unit**; CEL indexes by **Unicode code point**. They agree only when every code point is ≤ U+FFFF (the Basic Multilingual Plane, BMP) — outside the BMP (astral characters such as emoji), UTF-16 encodes a single code point as two surrogate units. So `.length`, `substring`, `charAt`, `indexOf`, `lastIndexOf`, and `slice` are value-equivalent between JS and CEL **only** when the operand is statically guaranteed BMP or ASCII.
+
+celscript makes this guarantee explicit through two mechanisms:
+
+**Per-field branded types** (from `@mike-north/celscript-core`):
+
+```ts
+import type { BmpString, AsciiString } from "@mike-north/celscript-core";
+
+export type Context = {
+  name: BmpString;   // caller promises: only code points ≤ U+FFFF
+  code: AsciiString; // caller promises: only code points ≤ U+007F (stricter)
+};
+```
+
+- `BmpString = string & { [brand]: "BmpString" }` — guarantees BMP-only content.
+- `AsciiString = string & { [brand]: "AsciiString" }` — guarantees ASCII-only content (a stricter subtype that also unambiguously defines case-mapping, for future ASCII `toLowerCase`/`toUpperCase`/`trim` support in Phase 2b).
+
+**Compile-wide assertion** (in `compile()` options):
+
+```ts
+compile(src, { assumeStringDomain: "bmp" });  // all plain strings treated as BMP
+compile(src, { assumeStringDomain: "ascii" }); // all plain strings treated as ASCII
+```
+
+This is the same trust boundary as `ctx.age: number` — celscript cannot verify the runtime value, but the author guarantees it. When an index-exposing string op fires under a domain assertion, the compiled zone records a `string-domain` entry in `assumedPreconditions` so the host can surface the requirement.
+
+Without a domain assertion, calling `.length`, `substring`, `slice`, `charAt`, `indexOf`, or `lastIndexOf` on a plain `string` rejects with `PACK_REQUIRED` (`CEL023`). Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are **not** index-exposing and always lower on a plain string without a domain assertion.
+
+See [`spec/10-subset.md`](../spec/10-subset.md) for the normative rules and [`docs/js-cel-divergences.md`](./js-cel-divergences.md) for the UTF-16 divergence rationale.
+
 ## Time and bytes (branded value types)
 
 CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `@mike-north/celscript-core` — `string`-shaped at the type level, distinguished by phantom brand symbols.
@@ -629,6 +663,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-06-01 | String base tier (Phase 2) | New `BmpString` / `AsciiString` refinement types (exported from `@mike-north/celscript-core`) and the `assumeStringDomain: "ascii" \| "bmp"` compile option let UTF-16-indexed string APIs lower to base CEL when the operand is statically guaranteed BMP/ASCII (where UTF-16 code units equal Unicode code points). **`.length`** lowers to `size()` under a domain assertion; without one it rejects with `PACK_REQUIRED` (`CEL023`). **Tightening (P1 correctness):** `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` previously lowered on a plain `string` but are UTF-16-vs-code-point divergent for astral text. They now **require** a domain assertion and reject without one (`CEL023`). Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. When a domain-asserted string op fires, the zone records a `string-domain` entry in `assumedPreconditions`. Structural rejections (reversed `substring` bounds, negative `slice` indices, etc.) are unchanged. String relational ordering (`<`/`>`) and ASCII `toLowerCase`/`toUpperCase`/`trim` remain deferred. |
 | 2026-05-31 | Value-equivalence gap sweep (G0–G6) | **G0** — `int()`/`uint()` JS reference now rounds half-away-from-zero (matching compiled `int(math.round(x))`); the spec already stated HALF_UP and the core reference implementation is now consistent. **G1** — `for-in` over a union-with-array-branch receiver rejected (JS yields index strings, CEL iterates values); `for-in` over a nullable/undefinable receiver rejected (JS no-op vs CEL runtime error); `in` over a union-with-array-branch receiver rejected (`CEL009`). **G2** — dynamic `number` arguments to `.charAt`, `.indexOf`/`.lastIndexOf` offset, `.substring`/`.slice` bounds now require `int(...)` wrapping (`uint(...)` is not accepted in string positions — CEL string functions have int-only overloads). **G3** — int-domain operands in `+`/`-`/`*`: an integer-literal sibling emits as CEL `int` (not `double`) so overloads match; mixing an int-domain operand with a non-integer-valued `double` is rejected; `/` always coerces int-domain operands via `double(...)`. **G4** — template `${null}` and `String(null)` emit `"null"` rather than calling CEL `string(null)` (which has no overload); `T\|null` slots emit `(v == null ? "null" : string(v))`. **G5** — `String(x)` and template `${x}` where `x` is a dynamic `number`/`double` are rejected (JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge; use `String(int(x))` for integer-decimal formatting). **G6** — `s.indexOf("", offset)` / `s.lastIndexOf("", offset)` with a static empty-search string and an explicit offset are rejected (JS clamps to length; CEL does not). See [`docs/js-cel-divergences.md`](./js-cel-divergences.md) for the residual `Array.includes(NaN)` and runtime `-0` cases (documented, not rejected). |
 | 2026-05-29 | Numeric int/double discipline (#7) | Every TS `number` is a CEL `double`. Arithmetic is double-domain (bit-identical to JS); `/` is real division (`1 / 2` → `0.5`). Integer literals emit as `double` everywhere except int-required slots (comparison/equality operands, list index, bitwise operands, `%` operands, `int()`/`uint()` args, string-method int args). `%` on plain `number` operands now rejects (`CEL001`) — CEL has no `double` modulo; both operands must be statically integer-valued. Dynamic list index (`arr[ctx.n]`) now rejects — use `arr[int(ctx.n)]`. `int(x)` / `uint(x)` round `HALF_UP` (`int(math.round(x))`), except integer-valued literal args, string-parse args, and integer-producing args pass through without a wrapper. New ESLint rule `no-unsafe-int-coercion` flags out-of-range literals passed to `int(...)` (`≥ 2^63` or `< -2^63`) or `uint(...)` (negative or `≥ 2^64`). |
 | 2026-05-28 | Math round tie-mode lowering | `Math.round(x)` now lowers through `cel.bind`, `double`, and `math.floor` instead of CEL `math.round(x)`, preserving JavaScript negative-half ties and signed zero. |

@@ -435,15 +435,15 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D + 2026-05-31 | statically string, boolean, or integer-valued operands only. Dynamic `number`/`double` rejected — JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge for large/small/scientific/`-0`/`Infinity` values. |
-| `.length` | `size(s)` | T1 baseline | shared with Array |
+| `.length` | `size(s)` (under a domain assertion) | T1 baseline + Phase 2 | shared with Array; **requires `BmpString`/`AsciiString` typed operand or `assumeStringDomain` compile option** — without a domain assertion, rejects with `PACK_REQUIRED` (`CEL023`) because UTF-16 code units ≠ Unicode code points for astral text |
 | `.toLowerCase`, `.toUpperCase` | ❌ | — | JavaScript case conversion is Unicode-aware; CEL only exposes ASCII-only `lowerAscii` / `upperAscii` |
 | `.trim` | ❌ | — | JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085); the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at boundary code points, so the lowering would not preserve value equivalence — pre-trim before entering the CEL zone |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |
-| `.substring`, `.charAt` | identical | T1/C | strings extension; unsafe static bounds rejected where JS fallback/clamping or UTF-16 code-unit indexing diverges |
-| `.indexOf`, `.lastIndexOf` | identical | T1/C | strings extension; missing search strings, extra arguments, and statically unsafe offsets rejected |
-| `.slice(start, end?)` | `.substring(start, end?)` | T1/C | static negative/reversed bounds and literal-receiver out-of-range/astral-boundary-crossing indices rejected — CEL's `substring` requires valid non-negative character bounds |
+| `.substring`, `.charAt` | identical (under a domain assertion) | T1/C + Phase 2 | **Requires `BmpString`/`AsciiString` or `assumeStringDomain`**; without a domain assertion rejects with `PACK_REQUIRED` (`CEL023`). With a domain assertion: unsafe static bounds (reversed, out-of-range, astral-boundary) still rejected. Records `string-domain` precondition. |
+| `.indexOf`, `.lastIndexOf` | identical (under a domain assertion) | T1/C + Phase 2 | **Requires a domain assertion** (same rule). With a domain assertion: missing search strings, extra arguments, statically unsafe offsets rejected; empty-search-with-offset still rejected. |
+| `.slice(start, end?)` | `.substring(start, end?)` (under a domain assertion) | T1/C + Phase 2 | **Requires a domain assertion** (same rule). With a domain assertion: negative/reversed/out-of-range/astral-boundary-crossing indices still rejected. |
 | `.substr` | ❌ | T1/C | deprecated in JS |
 | `.includes(sub)` (substring) | `.contains(sub)` | T2/H | type-aware — string receiver routes to `.contains` when `sub` is statically string-typed or opaque |
 | `.repeat`, `.padStart`, `.padEnd`, `.normalize`, `.codePointAt`, etc. | ❌ | — | not in strings ext (P2) |
@@ -600,5 +600,9 @@ Forms where shipping is plausible but currently deferred:
 | `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
 | ~~Reject `for-in` over a typed array~~ | ✅ Shipped (2026-05-31 gap sweep) — `for-in` over an array receiver, or over a union whose **any** branch is an array/tuple, is now rejected with `DISALLOWED_SYNTAX` and redirected to `for-of`. `for-in` over a nullable/undefinable receiver is also rejected (JS no-op vs CEL runtime error). `in` over a union-with-array-branch receiver is rejected as `CEL009 IN_OVER_ARRAY`. The latent P1 violation is resolved. |
 | ~~Numeric `int` / `double` discipline~~ | ✅ Shipped (#7) — one-world double-domain model. Every `number` is `double`; `/` is real division; integer literals emit as `double` except in int-required slots; `%` requires statically integer operands; `int()`/`uint()` round HALF_UP. See `spec/10-subset.md` and `spec/20-lowering.md`. |
+| ~~String UTF-16 indexing (`.length`, `substring`, `charAt`, `indexOf`, `lastIndexOf`, `slice`)~~ | ✅ Shipped (Phase 2, string base tier) — index-exposing string ops lower to base CEL when the operand is statically `BmpString` / `AsciiString`, or a plain `string` under `assumeStringDomain`. Without a domain assertion they now reject with `PACK_REQUIRED` (`CEL023`) rather than silently emitting divergent CEL. Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. |
+| String relational ordering (`<` / `>` on strings) | Deferred to Phase 2b — same UTF-16 vs code-point root cause; needs a BMP assertion gate analogous to the index ops. |
+| ASCII `toLowerCase` / `toUpperCase` / `trim` (#98) | Deferred to Phase 2b — ASCII assertion unlocks `lowerAscii` / `upperAscii` / `trim` (CEL strings ext); Unicode case-fold deferred to Phase 3. |
+| `advanced-strings` pack (arbitrary/astral text) | Deferred to Phase 3 — requires host-registered `strings16.*` functions; no pack enabler ships in Phase 2. |
 
 None of these are blocking — every shipped batch closes off the previously-blocking unknowns. The remaining surface is *optional polish*, and the principles in `principles.md` are the rubric for deciding whether to add each one.
