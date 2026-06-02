@@ -21,7 +21,7 @@ import {
 import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
 import { chooseEnabler, packRequiredDiagnostic } from "./packs/dispatch.js";
-import { STRING_DOMAIN_EXITS, STRING_LENGTH } from "./packs/string-capabilities.js";
+import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH } from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
@@ -1298,6 +1298,26 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      {
+        // Domain gate: `.slice()` is UTF-16-indexed in JS but code-point-indexed
+        // in CEL — value-equivalent only under a BMP/ASCII domain assertion.
+        const sliceDomain = stringDomainOf(ctx.checker, target, ctx);
+        const sliceEnabler = chooseEnabler(STRING_INDEXED_OP, {
+          domainOk: sliceDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        if (!(sliceEnabler?.kind === "domain-assertion" && sliceDomain !== undefined)) {
+          ctx.diagnostics.push(
+            packRequiredDiagnostic(
+              `\`.slice()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+              STRING_DOMAIN_EXITS,
+              { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        recordStringDomainPrecondition(ctx, sliceDomain);
+      }
       if (node.arguments.length === 0) {
         ctx.diagnostics.push(
           diag(
@@ -1826,6 +1846,27 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           ),
         );
         return EMPTY_FRAGMENT;
+      }
+      // Domain gate: index-exposing methods are UTF-16-indexed in JS but
+      // code-point-indexed in CEL — value-equivalent only under a BMP/ASCII
+      // domain assertion. Boolean methods and split are not in this set.
+      if (STRING_INT_INDEX_METHODS.has(method)) {
+        const indexedDomain = stringDomainOf(ctx.checker, target, ctx);
+        const indexedEnabler = chooseEnabler(STRING_INDEXED_OP, {
+          domainOk: indexedDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
+          ctx.diagnostics.push(
+            packRequiredDiagnostic(
+              `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+              STRING_DOMAIN_EXITS,
+              { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        recordStringDomainPrecondition(ctx, indexedDomain);
       }
       if (!validateStringMethodBounds(method, node, target, ctx)) {
         return EMPTY_FRAGMENT;

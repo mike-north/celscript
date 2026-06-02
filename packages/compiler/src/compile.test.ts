@@ -11,13 +11,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, DIAGNOSTIC_CODES, DIVERGENCE_DOCS } from "./index.js";
 
-function compileExpr(expr: string) {
+function compileExpr(expr: string, assumeStringDomain?: "ascii" | "bmp") {
   const source = `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${expr});`;
-  return compile(source);
+  return compile(source, { ...(assumeStringDomain ? { assumeStringDomain } : {}) });
 }
 
-function celOf(expr: string): string {
-  const r = compileExpr(expr);
+function celOf(expr: string, assumeStringDomain?: "ascii" | "bmp"): string {
+  const r = compileExpr(expr, assumeStringDomain);
   if (r.zones[0]?.cel == null) {
     throw new Error(
       `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
@@ -31,16 +31,16 @@ function celOf(expr: string): string {
  * info for `ctx.*` accesses. Tier 2 features rely on this; Tier 1 tests use
  * the untyped helper above to confirm the untyped fallback still works.
  */
-function compileTyped(ctxType: string, body: string) {
+function compileTyped(ctxType: string, body: string, assumeStringDomain?: "ascii" | "bmp") {
   const source =
     `import { expr } from "@mike-north/celscript-core";\n` +
     `type Ctx = ${ctxType};\n` +
     `export default expr<Ctx>((ctx) => ${body});`;
-  return compile(source);
+  return compile(source, { ...(assumeStringDomain ? { assumeStringDomain } : {}) });
 }
 
-function celOfTyped(ctxType: string, body: string): string {
-  const r = compileTyped(ctxType, body);
+function celOfTyped(ctxType: string, body: string, assumeStringDomain?: "ascii" | "bmp"): string {
+  const r = compileTyped(ctxType, body, assumeStringDomain);
   if (r.zones[0]?.cel == null) {
     throw new Error(
       `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
@@ -1547,11 +1547,13 @@ describe("compile — string method passthroughs", () => {
 describe("compile — additional string methods (Tier 1 batch C)", () => {
   it("passes .substring(start) and .substring(start, end) through", () => {
     // CEL strings-ext `substring(string, int)` / `(string, int, int)` → int args stay int.
-    expect(celOf("ctx.s.substring(2)")).toBe("s.substring(2)");
-    expect(celOf("ctx.s.substring(1, 4)")).toBe("s.substring(1, 4)");
-    expect(celOf("ctx.s.substring(1_000)")).toBe("s.substring(1000)");
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOf("ctx.s.substring(2)", "bmp")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.substring(1, 4)", "bmp")).toBe("s.substring(1, 4)");
+    expect(celOf("ctx.s.substring(1_000)", "bmp")).toBe("s.substring(1000)");
   });
   it("rejects .substring() forms whose JS defaults or clamps do not survive in CEL", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.substring()",
       "ctx.s.substring(-1)",
@@ -1563,7 +1565,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.substring(0, 1, 2)",
       "ctx.s.substring(4, 1)",
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1573,6 +1575,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .substring() bounds that would rely on JavaScript numeric coercion", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.substring(ctx.flag)",
       "ctx.s.substring(0, ctx.flag)",
@@ -1581,6 +1584,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       const r = compileTyped(
         "{ s: string; flag: boolean; startText: string }",
         expr,
+        "bmp",
       );
       expect(
         r.diagnostics.some(
@@ -1591,6 +1595,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .substring() on string literals when static bounds cannot map to CEL character indexes", () => {
+    // Domain assertion added so the domain gate passes and the literal-bounds structural check fires.
     for (const expr of [
       '"".substring(1)',
       '"abc".substring(4)',
@@ -1600,7 +1605,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       '"\\u{1F600}x".substring(0, 1)',
       '"x\\u{1F600}".substring(2)',
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1611,10 +1616,12 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   });
   it("passes .charAt(i) through (cel-go strings ext has it)", () => {
     // CEL strings-ext `charAt(string, int)` → int arg stays int.
-    expect(celOf("ctx.s.charAt(0)")).toBe("s.charAt(0)");
-    expect(celOf("ctx.s.charAt(0b1010_1010)")).toBe("s.charAt(170)");
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOf("ctx.s.charAt(0)", "bmp")).toBe("s.charAt(0)");
+    expect(celOf("ctx.s.charAt(0b1010_1010)", "bmp")).toBe("s.charAt(170)");
   });
   it("rejects .charAt() forms whose JS defaults or empty-string fallback do not survive in CEL", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.charAt()",
       "ctx.s.charAt(-1)",
@@ -1624,7 +1631,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.charAt(1.5 as number)",
       "ctx.s.charAt(0, 1)",
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1634,6 +1641,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .charAt() indexes that would rely on JavaScript numeric coercion", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.charAt(ctx.flag)",
       "ctx.s.charAt(ctx.indexText)",
@@ -1641,6 +1649,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       const r = compileTyped(
         "{ s: string; flag: boolean; indexText: string }",
         expr,
+        "bmp",
       );
       expect(
         r.diagnostics.some(
@@ -1651,6 +1660,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .charAt() on string literals when the static index is outside the receiver length", () => {
+    // Domain assertion added so the domain gate passes and the literal-bounds structural check fires.
     for (const expr of [
       '"".charAt(0)',
       '"abc".charAt(3)',
@@ -1659,7 +1669,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       '"\\u{1F600}".charAt(0)',
       '"x\\u{1F600}".charAt(1)',
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1669,19 +1679,22 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("passes .indexOf(sub) and .indexOf(sub, from) through", () => {
-    expect(celOf('ctx.s.indexOf("x")')).toBe('s.indexOf("x")');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOf('ctx.s.indexOf("x")', "bmp")).toBe('s.indexOf("x")');
     // CEL strings-ext `indexOf(string, string, int)` → int `from` stays int.
-    expect(celOf('ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
-    expect(celOf('ctx.s.indexOf("x", 0b1010_1010)')).toBe(
+    expect(celOf('ctx.s.indexOf("x", 3)', "bmp")).toBe('s.indexOf("x", 3)');
+    expect(celOf('ctx.s.indexOf("x", 0b1010_1010)', "bmp")).toBe(
       's.indexOf("x", 170)'
     );
   });
   it("passes .lastIndexOf(sub) and .lastIndexOf(sub, from) through", () => {
-    expect(celOf('ctx.s.lastIndexOf("x")')).toBe('s.lastIndexOf("x")');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOf('ctx.s.lastIndexOf("x")', "bmp")).toBe('s.lastIndexOf("x")');
     // CEL strings-ext `lastIndexOf(string, string, int)` → int `from` stays int.
-    expect(celOf('ctx.s.lastIndexOf("x", 3)')).toBe('s.lastIndexOf("x", 3)');
+    expect(celOf('ctx.s.lastIndexOf("x", 3)', "bmp")).toBe('s.lastIndexOf("x", 3)');
   });
   it("rejects .indexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.indexOf()",
       'ctx.s.indexOf("x", -1)',
@@ -1691,7 +1704,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       'ctx.s.indexOf("x", 1.5 as number)',
       'ctx.s.indexOf("x", 0, 1)',
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1701,13 +1714,14 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .indexOf() search strings and offsets that would rely on JavaScript coercion", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.indexOf(ctx.n)",
       "ctx.s.indexOf(ctx.flag)",
       'ctx.s.indexOf("x", ctx.offsetText)',
       'ctx.s.indexOf("x", ctx.flag)',
     ]) {
-      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr);
+      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr, "bmp");
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
         true
       );
@@ -1715,7 +1729,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("describes unsafe .indexOf() offsets as offsets, not string indexes", () => {
-    const r = compileExpr('ctx.s.indexOf("x", -1)');
+    const r = compileExpr('ctx.s.indexOf("x", -1)', "bmp");
     const diagnostic = r.diagnostics.find(
       (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
     );
@@ -1725,6 +1739,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     expect(diagnostic?.message).not.toContain("indexes");
   });
   it("rejects .lastIndexOf() forms whose JS defaults, coercions, or offsets do not survive in CEL", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.lastIndexOf()",
       'ctx.s.lastIndexOf("x", -1)',
@@ -1734,7 +1749,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       'ctx.s.lastIndexOf("x", 1.5 as number)',
       'ctx.s.lastIndexOf("x", 0, 1)',
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1744,13 +1759,14 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .lastIndexOf() search strings and offsets that would rely on JavaScript coercion", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.lastIndexOf(ctx.n)",
       "ctx.s.lastIndexOf(ctx.flag)",
       'ctx.s.lastIndexOf("x", ctx.offsetText)',
       'ctx.s.lastIndexOf("x", ctx.flag)',
     ]) {
-      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr);
+      const r = compileTyped("{ s: string; n: number; flag: boolean; offsetText: string }", expr, "bmp");
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
         true
       );
@@ -1759,14 +1775,15 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
   });
   it("rewrites .slice(start, end?) to .substring(start, end?) for non-negative indices", () => {
     // The rewritten `substring` args are CEL strings-ext int positions → stay int.
-    expect(celOf("ctx.s.slice(2)")).toBe("s.substring(2)");
-    expect(celOf("ctx.s.slice(1, 4)")).toBe("s.substring(1, 4)");
-    expect(celOf("ctx.s.slice(1_000, 1_001)")).toBe(
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOf("ctx.s.slice(2)", "bmp")).toBe("s.substring(2)");
+    expect(celOf("ctx.s.slice(1, 4)", "bmp")).toBe("s.substring(1, 4)");
+    expect(celOf("ctx.s.slice(1_000, 1_001)", "bmp")).toBe(
       "s.substring(1000, 1001)"
     );
-    expect(celOf("ctx.s.slice(0x10, 0x20)")).toBe("s.substring(16, 32)");
+    expect(celOf("ctx.s.slice(0x10, 0x20)", "bmp")).toBe("s.substring(16, 32)");
     // Variable args pass through unchanged in shape
-    expect(celOf("ctx.s.slice(ctx.i)")).toBe("s.substring(i)");
+    expect(celOf("ctx.s.slice(ctx.i)", "bmp")).toBe("s.substring(i)");
   });
   it("rejects .slice() on a typed array receiver", () => {
     const r = compileTyped("{ items: string[] }", "ctx.items.slice(1)");
@@ -1776,6 +1793,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     expect(r.zones[0]?.cel).toBeNull();
   });
   it("rejects .slice() forms whose JS defaults, coercions, or negative-index semantics do not survive in CEL", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.slice()",
       "ctx.s.slice(-1)",
@@ -1786,7 +1804,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       "ctx.s.slice(0, 1, 2)",
       "ctx.s.slice(4, 1)",
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(
         true
       );
@@ -1794,6 +1812,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .slice() indexes that would rely on JavaScript numeric coercion", () => {
+    // Domain assertion added so the domain gate passes and structural checks fire.
     for (const expr of [
       "ctx.s.slice(ctx.flag)",
       "ctx.s.slice(0, ctx.flag)",
@@ -1802,6 +1821,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       const r = compileTyped(
         "{ s: string; flag: boolean; startText: string }",
         expr,
+        "bmp",
       );
       expect(
         r.diagnostics.some(
@@ -1812,6 +1832,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
     }
   });
   it("rejects .slice() on string literals when static bounds cannot map to CEL character indexes", () => {
+    // Domain assertion added so the domain gate passes and the literal-bounds structural check fires.
     for (const expr of [
       '"".slice(1)',
       '"abc".slice(4)',
@@ -1821,7 +1842,7 @@ describe("compile — additional string methods (Tier 1 batch C)", () => {
       '"\\u{1F600}x".slice(0, 1)',
       '"x\\u{1F600}".slice(2)',
     ]) {
-      const r = compileExpr(expr);
+      const r = compileExpr(expr, "bmp");
       expect(
         r.diagnostics.some(
           (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -1998,13 +2019,14 @@ describe("compile — Math namespace", () => {
 describe("compile — `const` bindings (lowered to cel.bind)", () => {
   // The compileExpr helper wraps a single expression — for block bodies we
   // build a full snippet inline so the test exercises the real shape.
-  function compileBlock(blockBody: string) {
+  function compileBlock(blockBody: string, assumeStringDomain?: "ascii" | "bmp") {
     return compile(
-      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${blockBody}\n});`
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${blockBody}\n});`,
+      { ...(assumeStringDomain ? { assumeStringDomain } : {}) },
     );
   }
-  function celOfBlock(blockBody: string): string {
-    const r = compileBlock(blockBody);
+  function celOfBlock(blockBody: string, assumeStringDomain?: "ascii" | "bmp"): string {
+    const r = compileBlock(blockBody, assumeStringDomain);
     if (r.zones[0]?.cel == null) {
       throw new Error(
         `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
@@ -2041,9 +2063,11 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   });
 
   it("works inside a macro callback (.some with a const binding)", () => {
+    // Domain assertion required: r.substring uses UTF-16 indexing, value-equivalent only under BMP/ASCII.
     expect(
       celOfBlock(
-        `  return ctx.roles.some((r) => {\n    const normalized = r.substring(0, 5);\n    return normalized === "admin";\n  });`
+        `  return ctx.roles.some((r) => {\n    const normalized = r.substring(0, 5);\n    return normalized === "admin";\n  });`,
+        "bmp",
       )
     // `0` and `5` are CEL strings-ext int args → stay int.
     ).toBe('roles.exists(r, cel.bind(normalized, r.substring(0, 5), normalized == "admin"))');
@@ -2059,9 +2083,11 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   });
 
   it("nests multiple cel.binds inside a .filter() callback", () => {
+    // Domain assertion required: i.name.substring uses UTF-16 indexing, value-equivalent only under BMP/ASCII.
     expect(
       celOfBlock(
-        `  return ctx.items.filter((i) => {\n    const cleaned = i.name.substring(0, 5);\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`
+        `  return ctx.items.filter((i) => {\n    const cleaned = i.name.substring(0, 5);\n    const matches = cleaned === "ADMIN";\n    return matches;\n  });`,
+        "bmp",
       )
     // `0` and `5` are CEL strings-ext int args → stay int.
     ).toBe(
@@ -2617,10 +2643,12 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
     expect(r.zones[0]?.cel).toBeNull();
   });
   it("string .includes() composes with a chained string method (e.g. .substring())", () => {
+    // Domain assertion required: .substring uses UTF-16 indexing, value-equivalent only under BMP/ASCII.
     expect(
       celOfTyped(
         "{ name: string; q: string }",
         "ctx.name.substring(0, 5).includes(ctx.q)",
+        "bmp",
       ),
     // `0` and `5` are CEL strings-ext int args → stay int.
     ).toBe("name.substring(0, 5).contains(q)");
@@ -6885,9 +6913,10 @@ describe("compile — numeric literal emission (int/double)", () => {
   });
   it("string method index args stay int", () => {
     // CEL strings-ext overloads take int positions — double would be no-such-overload.
-    expect(celOfTyped("{ s: string }", "ctx.s.substring(2)")).toBe("s.substring(2)");
-    expect(celOfTyped("{ s: string }", "ctx.s.charAt(0)")).toBe("s.charAt(0)");
-    expect(celOfTyped("{ s: string }", 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped("{ s: string }", "ctx.s.substring(2)", "bmp")).toBe("s.substring(2)");
+    expect(celOfTyped("{ s: string }", "ctx.s.charAt(0)", "bmp")).toBe("s.charAt(0)");
+    expect(celOfTyped("{ s: string }", 'ctx.s.indexOf("x", 3)', "bmp")).toBe('s.indexOf("x", 3)');
   });
   it("split limit stays int", () => {
     // CEL strings-ext `split(string, int)` → limit is int.
@@ -6997,31 +7026,36 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
   const CTX = "{ s: string; n: number }";
 
   it("rejects ctx.s.indexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
-    const r = compileTyped(CTX, 'ctx.s.indexOf("x", ctx.n)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", ctx.n)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.lastIndexOf('x', ctx.n) — dynamic number offset would be CEL double", () => {
-    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("x", ctx.n)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("x", ctx.n)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.substring(ctx.n) — dynamic number start would be CEL double", () => {
-    const r = compileTyped(CTX, "ctx.s.substring(ctx.n)");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.substring(ctx.n)", "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.charAt(ctx.n) — dynamic number index would be CEL double", () => {
-    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)", "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.slice(ctx.n) — dynamic number start would be CEL double", () => {
-    const r = compileTyped(CTX, "ctx.s.slice(ctx.n)");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.slice(ctx.n)", "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
@@ -7029,6 +7063,7 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
   it("rejects ctx.s.split(',', ctx.n) — dynamic number limit would be CEL double", () => {
     // Note: split limit is already rejected for non-zero-literal by an existing guard.
     // This test confirms the DISALLOWED_SYNTAX code fires, regardless of which guard fires.
+    // split is not an index-exposing method, so no domain assertion needed.
     const r = compileTyped(CTX, 'ctx.s.split(",", ctx.n)');
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
@@ -7036,30 +7071,36 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
 
   it("accepts ctx.s.indexOf('x', int(ctx.n)) — int()-wrapped dynamic number is fine", () => {
     // int() wraps the dynamic number → emits int(math.round(n)) at runtime, which is CEL int.
-    const cel = celOfTyped(CTX, 'ctx.s.indexOf("x", int(ctx.n))');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    const cel = celOfTyped(CTX, 'ctx.s.indexOf("x", int(ctx.n))', "bmp");
     expect(cel).toBe('s.indexOf("x", int(math.round(n)))');
   });
 
   it("accepts ctx.s.substring(2) — static integer literal is fine (stays int form)", () => {
-    expect(celOfTyped(CTX, "ctx.s.substring(2)")).toBe("s.substring(2)");
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, "ctx.s.substring(2)", "bmp")).toBe("s.substring(2)");
   });
 
   it("accepts ctx.s.charAt(0) — static integer literal is fine", () => {
-    expect(celOfTyped(CTX, "ctx.s.charAt(0)")).toBe("s.charAt(0)");
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, "ctx.s.charAt(0)", "bmp")).toBe("s.charAt(0)");
   });
 
   it("accepts ctx.s.indexOf('x', 3) — static integer offset is fine", () => {
-    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)', "bmp")).toBe('s.indexOf("x", 3)');
   });
 
   it("accepts opaque ctx.n in string-method position (passes to runtime)", () => {
     // With no type annotation, ctx.n has opaque `any` type — passes through.
     // compileExpr has no explicit Ctx type, so ctx.n resolves to `any`.
-    expect(celOf('ctx.s.charAt(ctx.n)')).toBe("s.charAt(n)");
+    // Domain assertion required: ctx.s is also `any`, needs domain to pass gate.
+    expect(celOf('ctx.s.charAt(ctx.n)', "bmp")).toBe("s.charAt(n)");
   });
 
   it("diagnostic message mentions int() wrapping and double/int distinction", () => {
-    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.charAt(ctx.n)", "bmp");
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d?.message).toContain("int(");
     expect(d?.message).toContain("double");
@@ -7072,25 +7113,29 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
   // successfully but fails at CEL runtime with "no such overload", which is a
   // value-equivalence violation (JS produces a value; CEL errors).
   it("rejects ctx.s.charAt(uint(ctx.n)) — CEL charAt has no uint overload", () => {
-    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))", "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.indexOf('x', uint(ctx.n)) — CEL indexOf has no uint overload", () => {
-    const r = compileTyped(CTX, 'ctx.s.indexOf("x", uint(ctx.n))');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.indexOf("x", uint(ctx.n))', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.substring(uint(ctx.n)) — CEL substring has no uint overload", () => {
-    const r = compileTyped(CTX, "ctx.s.substring(uint(ctx.n))");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.substring(uint(ctx.n))", "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("uint() rejection message suggests int() as the fix", () => {
-    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))");
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, "ctx.s.charAt(uint(ctx.n))", "bmp");
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d?.message).toContain("uint");
     expect(d?.message).toContain("int(");
@@ -7098,7 +7143,8 @@ describe("compile — G2: dynamic number rejected as string-method int-position 
 
   // Regression: int()-wrapped arg in a string position must STILL be accepted.
   it("regression: ctx.s.charAt(int(ctx.n)) still accepted — emits charAt(int(math.round(n)))", () => {
-    expect(celOfTyped(CTX, "ctx.s.charAt(int(ctx.n))")).toBe("s.charAt(int(math.round(n)))");
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, "ctx.s.charAt(int(ctx.n))", "bmp")).toBe("s.charAt(int(math.round(n)))");
   });
 });
 
@@ -7120,45 +7166,53 @@ describe("compile — G6: empty-string indexOf/lastIndexOf with offset rejected"
   const CTX = "{ s: string; n: number }";
 
   it("rejects ctx.s.indexOf('', ctx.n) — JS clamps empty-search offset, CEL does not", () => {
-    const r = compileTyped(CTX, 'ctx.s.indexOf("", ctx.n)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", ctx.n)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.indexOf('', 3) — static offset with empty search is still broken", () => {
-    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.lastIndexOf('', ctx.n) — same clamp divergence", () => {
-    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", ctx.n)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", ctx.n)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("rejects ctx.s.lastIndexOf('', 3) — static offset with empty search", () => {
-    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", 3)');
+    // Domain assertion added so the domain gate passes and the structural check fires.
+    const r = compileTyped(CTX, 'ctx.s.lastIndexOf("", 3)', "bmp");
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
   it("accepts ctx.s.indexOf('x', 3) — non-empty search with offset is fine", () => {
-    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)')).toBe('s.indexOf("x", 3)');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("x", 3)', "bmp")).toBe('s.indexOf("x", 3)');
   });
 
   it("accepts ctx.s.indexOf('') — empty search with NO offset: JS→0, CEL→0 (agree)", () => {
     // Both JS and cel-go return 0 for "haystack".indexOf("") with no offset.
-    expect(celOfTyped(CTX, 'ctx.s.indexOf("")')).toBe('s.indexOf("")');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, 'ctx.s.indexOf("")', "bmp")).toBe('s.indexOf("")');
   });
 
   it("accepts ctx.s.lastIndexOf('') — empty search with NO offset: JS→length-1? Actually JS→str.length, CEL→str.length (agree for no-offset form)", () => {
     // Both JS and cel-go return string.length for s.lastIndexOf("") (no offset).
-    expect(celOfTyped(CTX, 'ctx.s.lastIndexOf("")')).toBe('s.lastIndexOf("")');
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped(CTX, 'ctx.s.lastIndexOf("")', "bmp")).toBe('s.lastIndexOf("")');
   });
 
   it("diagnostic message mentions JS clamping and CEL not clamping", () => {
-    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)');
+    // Domain assertion added so the domain gate passes and the structural check (with message) fires.
+    const r = compileTyped(CTX, 'ctx.s.indexOf("", 3)', "bmp");
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d?.message).toContain("clamp");
     expect(d?.message).toContain("CEL");
@@ -7657,7 +7711,8 @@ describe("compile — PR #108 fix 3: String(int()) accepts as/satisfies/paren wr
 describe("compile — PR #108 fix 4: charAt/indexOf/substring int()-escape accepts as/satisfies wrappers", () => {
   it("accepts ctx.s.charAt((int(ctx.n) as number)) — as wrapper is TS-only", () => {
     // Hand-derived: s.charAt(int(math.round(n))) — same CEL as without the as-cast.
-    expect(celOfTyped("{ s: string; n: number }", "ctx.s.charAt((int(ctx.n) as number))")).toBe(
+    // Domain assertion required: UTF-16 indexing is only value-equivalent under BMP/ASCII.
+    expect(celOfTyped("{ s: string; n: number }", "ctx.s.charAt((int(ctx.n) as number))", "bmp")).toBe(
       "s.charAt(int(math.round(n)))",
     );
   });
@@ -7847,5 +7902,126 @@ describe("compile — string base tier: .length (Phase 2)", () => {
       (p) => p.kind === "string-domain",
     );
     expect(domainPrecs).toHaveLength(1);
+  });
+});
+
+describe("compile — string base tier: index methods tighten (Phase 2)", () => {
+  // substring: no-domain → CEL023, BmpString → lowers, assumeStringDomain → lowers
+  it("substring on a plain string with NO domain now rejects (CEL023)", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.substring(0, 5)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)?.message).toMatch(
+      /BmpString|AsciiString|assumeStringDomain/,
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("substring on a BmpString field lowers + records precondition", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.substring(0, 5)");
+    // Hand-derived: substring maps 1:1, args are int literals.
+    expect(r.zones[0]?.cel).toBe("s.substring(0, 5)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+  it("substring on a plain string lowers under assumeStringDomain", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.substring(0, 5)", undefined, "bmp");
+    // Hand-derived: same CEL output as BmpString case.
+    expect(r.zones[0]?.cel).toBe("s.substring(0, 5)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+  it("substring still rejects reversed bounds even WITH a domain (structural)", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.substring(5, 2)");
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  // slice: no-domain → CEL023, BmpString → lowers to substring, structural rejections still fire
+  it("slice on a plain string with NO domain now rejects (CEL023)", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.slice(0, 5)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("slice on a BmpString field lowers to substring + records precondition", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.slice(0, 5)");
+    // Hand-derived: slice(0, 5) → substring(0, 5)
+    expect(r.zones[0]?.cel).toBe("s.substring(0, 5)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+  it("slice still rejects negative indices even WITH a domain (structural)", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.slice(-3)");
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  // charAt: no-domain → CEL023, BmpString → lowers, assumeStringDomain → lowers
+  it("charAt on a plain string with NO domain now rejects (CEL023)", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.charAt(0)");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("charAt on a BmpString field lowers", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.charAt(0)");
+    // Hand-derived: charAt maps 1:1.
+    expect(r.zones[0]?.cel).toBe("s.charAt(0)");
+  });
+  it("charAt on a plain string lowers under assumeStringDomain", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.charAt(0)", undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe("s.charAt(0)");
+  });
+
+  // indexOf: no-domain → CEL023, BmpString → lowers, assumeStringDomain → lowers
+  it("indexOf on a plain string with NO domain now rejects (CEL023)", () => {
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("x")');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("indexOf on a BmpString field lowers", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", 'ctx.s.indexOf("x")');
+    // Hand-derived: indexOf("x") maps 1:1.
+    expect(r.zones[0]?.cel).toBe('s.indexOf("x")');
+  });
+  it("indexOf on a plain string lowers under assumeStringDomain", () => {
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("x")', undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe('s.indexOf("x")');
+  });
+
+  // lastIndexOf: no-domain → CEL023, BmpString → lowers, assumeStringDomain → lowers
+  it("lastIndexOf on a plain string with NO domain now rejects (CEL023)", () => {
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.lastIndexOf("x")');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+  it("lastIndexOf on a BmpString field lowers", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", 'ctx.s.lastIndexOf("x")');
+    // Hand-derived: lastIndexOf("x") maps 1:1.
+    expect(r.zones[0]?.cel).toBe('s.lastIndexOf("x")');
+  });
+  it("lastIndexOf on a plain string lowers under assumeStringDomain", () => {
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.lastIndexOf("x")', undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe('s.lastIndexOf("x")');
+  });
+
+  // Boolean methods are domain-independent (not in STRING_INT_INDEX_METHODS)
+  it("startsWith on a plain string still lowers (boolean methods are domain-independent)", () => {
+    expect(celOfTyped("{ s: string; q: string }", "ctx.s.startsWith(ctx.q)")).toBe("s.startsWith(q)");
+  });
+  it("endsWith on a plain string still lowers (boolean methods are domain-independent)", () => {
+    expect(celOfTyped("{ s: string; q: string }", "ctx.s.endsWith(ctx.q)")).toBe("s.endsWith(q)");
+  });
+  it("contains on a plain string still lowers (boolean methods are domain-independent)", () => {
+    // celOf (untyped) used because TypeScript's `string` type lacks `.contains()`.
+    // The CEL strings-extension `.contains()` is registered via celscript-core's ambient types.
+    expect(celOf('ctx.s.contains("x")')).toBe('s.contains("x")');
+  });
+
+  // split is not index-exposing
+  it("split on a plain string still lowers (not index-exposing)", () => {
+    expect(celOfTyped("{ s: string }", 'ctx.s.split(",")')).toBe('s.split(",")');
+  });
+
+  // AsciiString also unlocks (stricter subtype of BmpString)
+  it("substring on an AsciiString field lowers with a precondition", () => {
+    const r = compileTypedWithBrands("{ s: AsciiString }", "ctx.s.substring(0, 3)");
+    // Hand-derived: substring(0, 3) maps 1:1.
+    expect(r.zones[0]?.cel).toBe("s.substring(0, 3)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
   });
 });

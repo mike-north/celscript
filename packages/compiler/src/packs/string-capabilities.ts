@@ -16,9 +16,16 @@ import type { Capability } from "./dispatch.js";
 export const STRING_LENGTH: Capability = {
   id: "string.length",
   label: "`.length` on arbitrary text",
-  enablers: [
-    { kind: "domain-assertion", applies: (env) => env.domainOk === true },
-  ],
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
+};
+
+/** The index-exposing string methods (substring/slice/charAt/indexOf/lastIndexOf):
+ *  UTF-16-indexed in JS, code-point-indexed in CEL, so value-equivalent only when
+ *  the operand is statically BMP/ASCII. */
+export const STRING_INDEXED_OP: Capability = {
+  id: "string.indexed-op",
+  label: "UTF-16-indexed string method",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
 };
 
 /** Exit phrases offered when a string capability is rejected (Phase 2: only the
