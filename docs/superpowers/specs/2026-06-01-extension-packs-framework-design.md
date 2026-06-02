@@ -115,13 +115,15 @@ Each pack declares a stable `celNamespace`; all its functions are emitted **dott
 
 The Go/wasm evaluator (currently registers `ext.Strings()`, `ext.Math()`, `ext.Encoders()`) additionally registers all first-party pack libraries (`strings16`, `decimal`, …) as `cel.Library` implementations, so the playground, tests, and the runtime-equivalence UAT exercise pack output end-to-end.
 
-### 4.4 P2, restated
+### 4.4 P2 (planned restatement)
 
-P2 shifts from *"output requires no custom function registration"* to:
+**Status: not yet normative.** `spec/00-principles.md` still defines P2 as *"output requires no custom function registration."* That frozen rule remains in force for as long as no pack ships. This section describes the restatement that will land **together with the first phase that ships a real pack** (the phase that actually makes pack-requiring output possible) — likely a minor or major version bump. Until then, the framework is inert and P2 is unchanged.
+
+The planned restatement: P2 shifts from *"output requires no custom function registration"* to:
 
 > The compiled CEL requires nothing beyond the base envelope plus the packs it explicitly declares in `requiredPacks`, and is value-equivalent only when its `assumedPreconditions` hold. The base still requires zero registration; every capability beyond it is a named, spec'd, declared, conformance-tested requirement.
 
-Portability becomes **declared and certifiable**, not frozen. The principles doc gets this revision, framed as the determinism/portability contract.
+Portability becomes **declared and certifiable**, not frozen. When this ships, `spec/00-principles.md` is updated with this revision, framed as the determinism/portability contract; this design doc is not itself normative.
 
 ## 5. Exemplar pack A: `advanced-strings` (+ the string base tier)
 
@@ -229,5 +231,5 @@ Test expectations are **spec-first** (hand-derived from the contract), never cap
 
 ## 10. Principles impact
 
-- **P2** is restated (§4.4): base envelope + explicitly-declared packs + declared input preconditions, replacing the frozen "no custom registration" rule.
+- **P2** will be restated (§4.4) — *planned, not yet normative* — when the first real pack ships: base envelope + explicitly-declared packs + declared input preconditions, replacing the frozen "no custom registration" rule. Until then `spec/00-principles.md`'s frozen P2 stands.
 - **P1** is preserved and strengthened: the conformance-vector mechanism makes JS-reference/host/spec equivalence testable across runtimes, and `assumedPreconditions` makes the data-domain conditions under which equivalence holds explicit.
