@@ -8,6 +8,8 @@ import {
 import { extractZones, type CelZone } from "./extract.js";
 import { emitCel } from "./visit.js";
 import { type SourceMap, emptySourceMap } from "./sourcemap.js";
+import { resolvePacks } from "./packs/registry.js";
+import type { PackEnv } from "./packs/types.js";
 
 export interface CompileOptions {
   /** Synthetic filename for the source — only affects diagnostics. */
@@ -37,6 +39,19 @@ export interface CompileOptions {
    * alongside these; additionalFiles are merged into the virtual map.
    */
   readonly additionalFiles?: Readonly<Record<string, string>>;
+  /**
+   * Extension packs to enable for this compilation. The integrator declares
+   * which packs the target CEL runtime registers. Default: none (base envelope
+   * only). Unknown names produce a top-level PACK_REQUIRED diagnostic.
+   * See docs/superpowers/specs/2026-06-01-extension-packs-framework-design.md.
+   */
+  readonly packs?: readonly string[];
+  /**
+   * Assert the input-data string domain so the compiler may lower UTF-16
+   * string APIs to base CEL (value-equivalent for BMP/ASCII text). A
+   * trust-boundary assertion; default: no assumption.
+   */
+  readonly assumeStringDomain?: import("./packs/types.js").StringDomain;
 }
 
 export interface CompiledZone {
@@ -207,6 +222,26 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     };
   }
   const checker = program.getTypeChecker();
+
+  const resolved = resolvePacks(options.packs ?? []);
+  if (!resolved.ok) {
+    return {
+      zones: [],
+      diagnostics: [
+        createDiagnostic(
+          DIAGNOSTIC_CODES.PACK_REQUIRED,
+          `Unknown extension pack(s): ${resolved.unknown.map((n) => `"${n}"`).join(", ")}. ` +
+            "Pass only registered pack names to the `packs` compile option.",
+          { start: 0, end: 0 },
+        ),
+      ],
+    };
+  }
+  const packEnv: PackEnv = {
+    enabledPacks: resolved.enabled,
+    stringDomain: options.assumeStringDomain,
+  };
+  void packEnv; // consumed in the next task (threading into emitCel)
 
   const zones: CelZone[] = extractZones(sourceFile);
   const compiled: CompiledZone[] = [];

@@ -7638,3 +7638,49 @@ describe("compile — PR #108 fix 4: charAt/indexOf/substring int()-escape accep
 // P1: CEL `uint(-1)` is a runtime ERROR. JS `uint()` must match: throw instead of return 0.
 // This is tested in builtins.test.ts (separate describe block appended there).
 // Compile-side: no change needed — the CEL `uint(math.round(x))` path already errors at runtime.
+
+describe("compile — pack options validation (Phase 1)", () => {
+  const src =
+    `import { expr } from "@mike-north/celscript-core";\n` +
+    `export default expr((ctx) => ctx.role === "admin");`;
+
+  it("compiles unchanged with no pack options", () => {
+    const r = compile(src);
+    expect(r.zones[0]?.cel).toBe('role == "admin"');
+    expect(r.diagnostics).toHaveLength(0);
+  });
+
+  it("accepts an empty packs array", () => {
+    const r = compile(src, { packs: [] });
+    expect(r.zones[0]?.cel).toBe('role == "admin"');
+  });
+
+  it("rejects an unknown pack name with a clear top-level diagnostic", () => {
+    const r = compile(src, { packs: ["no-such-pack"] });
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).toContain("no-such-pack");
+    expect(d?.message).toContain("Unknown extension pack");
+    expect(d?.message).not.toContain("value-equivalent"); // not the capability template
+    expect(r.zones).toHaveLength(0);
+  });
+
+  it("lists all unknown pack names in one diagnostic", () => {
+    const r = compile(src, { packs: ["pack-a", "pack-b"] });
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d?.message).toContain("pack-a");
+    expect(d?.message).toContain("pack-b");
+  });
+
+  it("early-returns on an unknown pack even when assumeStringDomain is set", () => {
+    const r = compile(src, { packs: ["bad"], assumeStringDomain: "bmp" });
+    expect(r.diagnostics.some((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones).toHaveLength(0);
+  });
+
+  it("accepts a string-domain assumption without error", () => {
+    const r = compile(src, { assumeStringDomain: "bmp" });
+    expect(r.zones[0]?.cel).toBe('role == "admin"');
+    expect(r.diagnostics).toHaveLength(0);
+  });
+});
