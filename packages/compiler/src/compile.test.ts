@@ -7874,6 +7874,20 @@ describe("compile — string base tier: .length (Phase 2)", () => {
     expect(msg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
   });
 
+  it("Bytes .length is rejected with DISALLOWED_SYNTAX even when assumeStringDomain is set", () => {
+    // Bytes is a branded CEL type, not a text string — the string-domain
+    // assertion must NOT unlock .length on Bytes (symmetry with Timestamp/Duration).
+    const r = compile(
+      `import { expr, type Bytes } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ b: Bytes }>((ctx) => ctx.b.length);`,
+      { assumeStringDomain: "bmp" },
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const msg = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)?.message ?? "";
+    expect(msg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
+  });
+
   it("records two distinct string-domain preconditions for BmpString + AsciiString .length in one zone", () => {
     // A zone with both a BmpString and an AsciiString .length site should record separate
     // deduped preconditions (one BMP detail + one ASCII detail), not collapse them into one.

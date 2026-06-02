@@ -27,8 +27,8 @@ import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH } from "./packs/s
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
   if (usedPacks.size === 0) return [];
   const resolved = resolvePacks([...usedPacks]);
-  // TODO (Phase 2): once usedPacks is populated by lowerings, a name missing
-  // from PACK_REGISTRY is an internal compiler bug — throw or push an
+  // TODO (Phase 3): once usedPacks is populated by pack lowerings, a name
+  // missing from PACK_REGISTRY is an internal compiler bug — throw or push an
   // INTERNAL_UNHANDLED diagnostic here instead of silently returning [].
   const names = resolved.ok ? [...resolved.enabled] : [...usedPacks];
   return names
@@ -476,6 +476,9 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
           recordStringDomainPrecondition(ctx, domain);
           return wrap(compose("size(", target, ")"), locOf(node));
         }
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_LENGTH, handle `enabler?.kind === "pack"` here (emit
+        // `strings16.length(...)` + ctx.usedPacks.add(...)) before rejecting.
         ctx.diagnostics.push(
           packRequiredDiagnostic(
             "`s.length` on arbitrary text",
@@ -1306,6 +1309,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           domainOk: sliceDomain !== undefined,
           packs: ctx.enabledPacks,
         });
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_INDEXED_OP, handle `sliceEnabler?.kind === "pack"` here
+        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
         if (!(sliceEnabler?.kind === "domain-assertion" && sliceDomain !== undefined)) {
           ctx.diagnostics.push(
             packRequiredDiagnostic(
@@ -1856,6 +1862,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           domainOk: indexedDomain !== undefined,
           packs: ctx.enabledPacks,
         });
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_INDEXED_OP, handle `indexedEnabler?.kind === "pack"` here
+        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
         if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
           ctx.diagnostics.push(
             packRequiredDiagnostic(
