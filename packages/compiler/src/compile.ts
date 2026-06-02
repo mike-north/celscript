@@ -9,7 +9,7 @@ import { extractZones, type CelZone } from "./extract.js";
 import { emitCel } from "./visit.js";
 import { type SourceMap, emptySourceMap } from "./sourcemap.js";
 import { resolvePacks } from "./packs/registry.js";
-import type { PackEnv } from "./packs/types.js";
+import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
 
 export interface CompileOptions {
   /** Synthetic filename for the source — only affects diagnostics. */
@@ -51,7 +51,7 @@ export interface CompileOptions {
    * string APIs to base CEL (value-equivalent for BMP/ASCII text). A
    * trust-boundary assertion; default: no assumption.
    */
-  readonly assumeStringDomain?: import("./packs/types.js").StringDomain;
+  readonly assumeStringDomain?: StringDomain;
 }
 
 export interface CompiledZone {
@@ -70,6 +70,10 @@ export interface CompiledZone {
    * map — present so consumers don't need to null-check.
    */
   readonly sourceMap: SourceMap;
+  /** Packs this zone's compiled CEL requires the host environment to register. */
+  readonly requiredPacks: readonly PackRequirement[];
+  /** Input-data assumptions under which this zone's CEL is value-equivalent. */
+  readonly assumedPreconditions: readonly Precondition[];
 }
 
 export interface CompileResult {
@@ -239,10 +243,12 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   }
   const packEnv: PackEnv = {
     enabledPacks: resolved.enabled,
-    stringDomain: options.assumeStringDomain,
+    // exactOptionalPropertyTypes: only spread stringDomain when it is defined
+    // so the optional property is absent (not undefined) when unset.
+    ...(options.assumeStringDomain !== undefined
+      ? { stringDomain: options.assumeStringDomain }
+      : {}),
   };
-  void packEnv; // consumed in the next task (threading into emitCel)
-
   const zones: CelZone[] = extractZones(sourceFile);
   const compiled: CompiledZone[] = [];
   const allDiagnostics: Diagnostic[] = [];
@@ -257,7 +263,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     const typeDiagnostics = zoneHasExplicitTypeInfo(zone)
       ? typeScriptDiagnosticsForZone(semanticDiagnostics, sourceFile, zone)
       : [];
-    const emitted = emitCel(zone, checker, zoneIndex);
+    const emitted = emitCel(zone, checker, zoneIndex, packEnv);
     const diagnostics = [...typeDiagnostics, ...emitted.diagnostics];
     const hasError = diagnostics.some((d) => d.severity === "error");
     const compiledZone: CompiledZone = {
@@ -266,6 +272,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       cel: hasError ? null : emitted.cel,
       diagnostics,
       sourceMap: hasError ? emptySourceMap(zoneIndex) : emitted.sourceMap,
+      requiredPacks: emitted.requiredPacks,
+      assumedPreconditions: emitted.assumedPreconditions,
     };
     compiled.push(compiledZone);
     allDiagnostics.push(...diagnostics);

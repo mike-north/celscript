@@ -7683,4 +7683,10 @@ describe("compile — pack options validation (Phase 1)", () => {
     expect(r.zones[0]?.cel).toBe('role == "admin"');
     expect(r.diagnostics).toHaveLength(0);
   });
+
+  it("a base-only zone reports empty requiredPacks and assumedPreconditions", () => {
+    const r = compile(src, { packs: [], assumeStringDomain: "bmp" });
+    expect(r.zones[0]?.requiredPacks).toEqual([]);
+    expect(r.zones[0]?.assumedPreconditions).toEqual([]);
+  });
 });
