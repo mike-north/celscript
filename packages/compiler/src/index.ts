@@ -18,3 +18,12 @@ export type {
   SourceLocation,
   SourceMapV3,
 } from "./sourcemap.js";
+// Public manifest/option types. `PackDescriptor` is intentionally NOT exported
+// yet: it has no public consumer in Phase 1 (the `packs` option takes string
+// names), and its shape changes in Phase 2 (the `enables` -> `enablers`
+// migration). Exporting it now would commit us to a breaking change later.
+export type {
+  PackRequirement,
+  Precondition,
+  StringDomain,
+} from "./packs/types.js";

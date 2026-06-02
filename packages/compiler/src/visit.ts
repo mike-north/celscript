@@ -18,6 +18,22 @@ import {
   frag,
   wrap,
 } from "./sourcemap.js";
+import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
+import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
+
+/** Expand the set of fired packs to its dependency closure and stamp versions. */
+function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
+  if (usedPacks.size === 0) return [];
+  const resolved = resolvePacks([...usedPacks]);
+  // TODO (Phase 2): once usedPacks is populated by lowerings, a name missing
+  // from PACK_REGISTRY is an internal compiler bug — throw or push an
+  // INTERNAL_UNHANDLED diagnostic here instead of silently returning [].
+  const names = resolved.ok ? [...resolved.enabled] : [...usedPacks];
+  return names
+    .map((name) => PACK_REGISTRY.get(name))
+    .filter((d): d is NonNullable<typeof d> => d !== undefined)
+    .map((d) => ({ name: d.name, version: d.version }));
+}
 
 /**
  * JS method names on string/array targets that lower directly to a CEL method
@@ -213,6 +229,14 @@ interface EmitContext {
    * v3 envelope, not to drive attribution.
    */
   readonly sources: Map<string, string>;
+  /** Packs enabled for this compilation (resolved transitive closure). Read by pack lowering hooks in Phase 2; unused in Phase 1. */
+  readonly enabledPacks: ReadonlySet<string>;
+  /** Asserted input string domain, if any. Read by pack lowering hooks in Phase 2; unused in Phase 1. */
+  readonly stringDomain?: StringDomain;
+  /** Packs whose lowerings actually fired (drives requiredPacks). Phase 1: stays empty. */
+  readonly usedPacks: Set<string>;
+  /** Preconditions actually relied upon (drives assumedPreconditions). Phase 1: stays empty. */
+  readonly usedPreconditions: Precondition[];
   /**
    * Names of celFn helpers currently being inlined. Used to reject direct
    * and mutual recursion (CEL has no recursion). Populated lazily — only
@@ -263,12 +287,15 @@ export interface EmitResult {
   readonly cel: string;
   readonly diagnostics: Diagnostic[];
   readonly sourceMap: SourceMap;
+  readonly requiredPacks: PackRequirement[];
+  readonly assumedPreconditions: Precondition[];
 }
 
 export function emitCel(
   zone: CelZone,
   checker: ts.TypeChecker,
   zoneIndex: number,
+  packEnv: PackEnv,
 ): EmitResult {
   const zoneSourceFile = zone.body.getSourceFile();
   const ctx: EmitContext = {
@@ -280,6 +307,12 @@ export function emitCel(
     checker,
     bindCounter: { value: 0 },
     sources: new Map([[zoneSourceFile.fileName, zoneSourceFile.text]]),
+    enabledPacks: packEnv.enabledPacks,
+    // exactOptionalPropertyTypes: only spread the field when it is defined
+    // so that an absent packEnv.stringDomain leaves ctx.stringDomain absent too.
+    ...(packEnv.stringDomain !== undefined ? { stringDomain: packEnv.stringDomain } : {}),
+    usedPacks: new Set<string>(),
+    usedPreconditions: [],
   };
 
   const body = zone.body;
@@ -287,7 +320,14 @@ export function emitCel(
     ? (lowerBlock(body, ctx) ?? EMPTY_FRAGMENT)
     : emit(body as ts.Expression, ctx);
   const sourceMap = buildSourceMap(fragment, ctx.sources, zoneIndex);
-  return { cel: fragment.cel, diagnostics: ctx.diagnostics, sourceMap };
+  const requiredPacks = packRequirementsFor(ctx.usedPacks);
+  return {
+    cel: fragment.cel,
+    diagnostics: ctx.diagnostics,
+    sourceMap,
+    requiredPacks,
+    assumedPreconditions: [...ctx.usedPreconditions],
+  };
 }
 
 /**

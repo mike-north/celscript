@@ -77,6 +77,10 @@ export const DIAGNOSTIC_CODES = {
    *  `.map` callback. CEL macros bind a single name; bind the destructure
    *  in the callback body via `const { … } = name` instead. */
   DESTRUCTURE_IN_MACRO_CALLBACK: "CEL019",
+  /** A governed TypeScript form was used without any enabler that would make
+   *  it value-equivalent. The message enumerates every available exit
+   *  (statically-safe form, an input-domain assertion, or enabling a pack). */
+  PACK_REQUIRED: "CEL023",
   /** Internal compiler bug — unhandled node kind. */
   INTERNAL_UNHANDLED: "CEL999",
 } as const;
