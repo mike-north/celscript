@@ -7690,3 +7690,13 @@ describe("compile — pack options validation (Phase 1)", () => {
     expect(r.zones[0]?.assumedPreconditions).toEqual([]);
   });
 });
+
+describe("public API — pack manifest shape", () => {
+  it("a compiled zone exposes requiredPacks/assumedPreconditions arrays", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((c) => true);`,
+    );
+    expect(Array.isArray(r.zones[0]?.requiredPacks)).toBe(true);
+    expect(Array.isArray(r.zones[0]?.assumedPreconditions)).toBe(true);
+  });
+});

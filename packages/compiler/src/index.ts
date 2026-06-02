@@ -18,3 +18,9 @@ export type {
   SourceLocation,
   SourceMapV3,
 } from "./sourcemap.js";
+export type {
+  PackRequirement,
+  Precondition,
+  StringDomain,
+  PackDescriptor,
+} from "./packs/types.js";
