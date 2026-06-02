@@ -1,0 +1,60 @@
+/**
+ * Tests for the extension-pack registry: dependency-closure resolution and
+ * build-time validation.
+ *
+ * @see docs/superpowers/specs/2026-06-01-extension-packs-framework-design.md §2.4
+ */
+import { describe, it, expect } from "vitest";
+import type { PackDescriptor } from "./types.js";
+import { resolvePacks, validateRegistry } from "./registry.js";
+
+/** Fixture packs for tests — independent of the real (empty) PACK_REGISTRY. */
+function fixture(over: Partial<PackDescriptor> & { name: string }): PackDescriptor {
+  return {
+    version: "1.0.0",
+    celNamespace: over.name,
+    summary: `${over.name} fixture`,
+    dependsOn: [],
+    providedFns: [],
+    enables: [],
+    docsMatrix: [],
+    ...over,
+  };
+}
+
+const decimal = fixture({ name: "decimal" });
+const financial = fixture({ name: "financial", dependsOn: ["decimal"] });
+const fixtureMap = new Map<string, PackDescriptor>([
+  ["decimal", decimal],
+  ["financial", financial],
+]);
+
+describe("resolvePacks — transitive dependency closure", () => {
+  it("returns the requested pack when it has no deps", () => {
+    const r = resolvePacks(["decimal"], fixtureMap);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect([...r.enabled].sort()).toEqual(["decimal"]);
+  });
+
+  it("auto-enables a dependency (financial -> decimal)", () => {
+    const r = resolvePacks(["financial"], fixtureMap);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect([...r.enabled].sort()).toEqual(["decimal", "financial"]);
+  });
+
+  it("reports an unknown pack name as an error", () => {
+    const r = resolvePacks(["nope"], fixtureMap);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.unknown).toEqual(["nope"]);
+  });
+
+  it("returns an empty set for no requested packs", () => {
+    const r = resolvePacks([], fixtureMap);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.enabled.size).toBe(0);
+  });
+});
+
+// validateRegistry is imported to verify the export exists; full behavioral
+// tests are added in a subsequent task when the real implementation lands.
+void validateRegistry;
