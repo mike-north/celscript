@@ -7678,6 +7678,13 @@ describe("compile — pack options validation (Phase 1)", () => {
     expect(r.zones).toHaveLength(0);
   });
 
+  it("emits a non-empty diagnostic range for an unknown pack", () => {
+    const r = compile(src, { packs: ["no-such-pack"] });
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    if (!d) throw new Error("expected PACK_REQUIRED diagnostic");
+    expect(d.range.end).toBeGreaterThan(d.range.start);
+  });
+
   it("accepts a string-domain assumption without error", () => {
     const r = compile(src, { assumeStringDomain: "bmp" });
     expect(r.zones[0]?.cel).toBe('role == "admin"');

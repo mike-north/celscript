@@ -24,13 +24,10 @@ export interface EnablerEnv {
 
 export type EnablerKind = "base-conditional" | "domain-assertion" | "pack";
 
-export interface Enabler {
-  readonly kind: EnablerKind;
-  /** For `pack` enablers, the pack whose presence is required. */
-  readonly packName?: string;
-  /** Whether this enabler applies in the given environment. */
-  readonly applies: (env: EnablerEnv) => boolean;
-}
+export type Enabler =
+  | { readonly kind: "base-conditional"; readonly applies: (env: EnablerEnv) => boolean }
+  | { readonly kind: "domain-assertion"; readonly applies: (env: EnablerEnv) => boolean }
+  | { readonly kind: "pack"; readonly packName: string; readonly applies: (env: EnablerEnv) => boolean };
 
 export interface Capability {
   readonly id: string;
@@ -58,9 +55,8 @@ export function packRequiredDiagnostic(
   range: SourceRange,
   helpUri?: string,
 ): Diagnostic {
-  const message =
-    `${formLabel} is rejected because no enabled capability makes it ` +
-    `value-equivalent. To compile it: ${exits.join("; ")}.`;
+  const base = `${formLabel} is rejected because no enabled capability makes it value-equivalent.`;
+  const message = exits.length === 0 ? base : `${base} To compile it: ${exits.join("; ")}.`;
   return createDiagnostic(
     DIAGNOSTIC_CODES.PACK_REQUIRED,
     message,

@@ -236,7 +236,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
           DIAGNOSTIC_CODES.PACK_REQUIRED,
           `Unknown extension pack(s): ${resolved.unknown.map((n) => `"${n}"`).join(", ")}. ` +
             "Pass only registered pack names to the `packs` compile option.",
-          { start: 0, end: 0 },
+          { start: 0, end: source.length },
         ),
       ],
     };

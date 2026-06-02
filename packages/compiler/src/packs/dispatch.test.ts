@@ -34,6 +34,12 @@ describe("packRequiredDiagnostic", () => {
     const d = packRequiredDiagnostic("form", ["exit A"], RANGE);
     expect(d.helpUri).toBeUndefined();
   });
+
+  it("omits the 'To compile it' clause when there are no exits", () => {
+    const d = packRequiredDiagnostic("form", [], RANGE);
+    expect(d.message).not.toContain("To compile it");
+    expect(d.message).toContain("form");
+  });
 });
 
 describe("chooseEnabler — base < domain-assertion < pack precedence", () => {
