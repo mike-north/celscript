@@ -22,6 +22,17 @@ describe("packRequiredDiagnostic", () => {
     expect(d.message).toContain("statically bound the indices");
     expect(d.message).toContain("assert `assumeStringDomain`");
     expect(d.message).toContain("enable the `advanced-strings` pack");
+    expect(d.message).toContain("s.substring");
+  });
+
+  it("threads helpUri through when provided", () => {
+    const d = packRequiredDiagnostic("form", ["exit A"], RANGE, "https://example.com/doc");
+    expect(d.helpUri).toBe("https://example.com/doc");
+  });
+
+  it("omits helpUri when not provided", () => {
+    const d = packRequiredDiagnostic("form", ["exit A"], RANGE);
+    expect(d.helpUri).toBeUndefined();
   });
 });
 
@@ -53,5 +64,10 @@ describe("chooseEnabler — base < domain-assertion < pack precedence", () => {
   it("returns null (reject) when no enabler applies", () => {
     const r = chooseEnabler(cap, { baseOk: false, domainOk: false, packs: new Set() });
     expect(r).toBeNull();
+  });
+
+  it("returns null for a capability with no enablers defined", () => {
+    const emptyCap: Capability = { id: "empty", label: "empty", enablers: [] };
+    expect(chooseEnabler(emptyCap, { packs: new Set() })).toBeNull();
   });
 });
