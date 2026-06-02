@@ -1247,7 +1247,11 @@ describe("compile — .length", () => {
     );
     expect(listResult.zones[0]?.cel).toBe("size(value)");
   });
-  it("rejects string .length because JavaScript counts UTF-16 units but CEL size() counts code points", () => {
+  it("rejects plain/generic string .length with CEL023 PACK_REQUIRED (string-domain exit)", () => {
+    // Phase 2: plain-string / String-boxed / generic-string .length emits PACK_REQUIRED (CEL023)
+    // pointing at the domain-assertion exit. The exit message names BmpString / AsciiString /
+    // assumeStringDomain so authors know how to unlock the form.
+    // Updated from CEL001 assertion per the Phase 2 lowering design.
     const cases = [
       compileExpr('"😀".length'),
       compileTyped("{ name: string }", "ctx.name.length"),
@@ -1259,20 +1263,45 @@ describe("compile — .length", () => {
         `import { expr } from "@mike-north/celscript-core";\n` +
           `export default expr(<T extends string>(ctx: { value: T }) => ctx.value.length);`
       ),
-      compile(
-        `import { expr, type Bytes } from "@mike-north/celscript-core";\n` +
-          `export default expr<{ payload: Bytes }>((ctx) => ctx.payload.length);`
-      ),
     ];
     for (const r of cases) {
       expect(
         r.diagnostics.some(
           (d) =>
-            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
-            d.message.includes("UTF-16 code units") &&
-            d.message.includes("CEL")
+            d.code === DIAGNOSTIC_CODES.PACK_REQUIRED &&
+            /BmpString|AsciiString|assumeStringDomain/.test(d.message)
         )
       ).toBe(true);
+    }
+  });
+  it("rejects Timestamp / Duration / Bytes .length with DISALLOWED_SYNTAX (no domain suggestion)", () => {
+    // These are branded CEL types, not text strings. The string-domain path (BmpString /
+    // AsciiString / assumeStringDomain) is irrelevant for them, so they must NOT receive
+    // a CEL023 with domain-assertion exits. Instead they get a plain DISALLOWED_SYNTAX
+    // that names the branded type as the reason.
+    const cases = [
+      compile(
+        `import { expr, type Bytes } from "@mike-north/celscript-core";\n` +
+          `export default expr<{ payload: Bytes }>((ctx) => ctx.payload.length);`
+      ),
+      compile(
+        `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+          `export default expr<{ ts: Timestamp }>((ctx) => ctx.ts.length);`
+      ),
+      compile(
+        `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+          `export default expr<{ d: Duration }>((ctx) => ctx.d.length);`
+      ),
+    ];
+    for (const r of cases) {
+      // Must be DISALLOWED_SYNTAX, not PACK_REQUIRED
+      expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+      // Message must NOT mention the string-domain exits
+      const dsMsg = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)
+        ?.message ?? "";
+      expect(dsMsg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
+      // CEL must be null (the zone rejected)
+      expect(r.zones[0]?.cel).toBeNull();
     }
   });
   it("keeps .length as property access on typed non-array objects", () => {
@@ -7705,5 +7734,118 @@ describe("public API — pack manifest shape", () => {
     );
     expect(Array.isArray(r.zones[0]?.requiredPacks)).toBe(true);
     expect(Array.isArray(r.zones[0]?.assumedPreconditions)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 2 — string base tier
+// ---------------------------------------------------------------------------
+
+/**
+ * Compile with an explicit context type and brand imports.
+ * Supports both `packs` and `assumeStringDomain` options.
+ */
+function compileTypedWithBrands(
+  ctxType: string,
+  body: string,
+  packs?: readonly string[],
+  assumeStringDomain?: "ascii" | "bmp",
+) {
+  const source =
+    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import type { BmpString, AsciiString } from "@mike-north/celscript-core";\n` +
+    `type Ctx = ${ctxType};\n` +
+    `export default expr<Ctx>((ctx) => ${body});`;
+  return compile(source, {
+    ...(packs ? { packs } : {}),
+    ...(assumeStringDomain ? { assumeStringDomain } : {}),
+  });
+}
+
+describe("compile — string base tier: .length (Phase 2)", () => {
+  it("lowers .length on a BmpString field to size() with a precondition", () => {
+    const r = compileTypedWithBrands("{ name: BmpString }", "ctx.name.length");
+    expect(r.zones[0]?.cel).toBe("size(name)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers .length on an AsciiString field to size()", () => {
+    const r = compileTypedWithBrands("{ name: AsciiString }", "ctx.name.length");
+    expect(r.zones[0]?.cel).toBe("size(name)");
+  });
+
+  it("lowers .length on a plain string under assumeStringDomain to size()", () => {
+    const r = compileTypedWithBrands("{ name: string }", "ctx.name.length", undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe("size(name)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("rejects .length on a plain string with no domain assertion (CEL023 with the domain exit)", () => {
+    const r = compileTypedWithBrands("{ name: string }", "ctx.name.length");
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).toMatch(/BmpString|AsciiString|assumeStringDomain/);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("array .length is unchanged (size(list))", () => {
+    expect(celOfTyped("{ items: string[] }", "ctx.items.length")).toBe("size(items)");
+  });
+
+  it("Timestamp .length is rejected with DISALLOWED_SYNTAX even when assumeStringDomain is set", () => {
+    // Timestamp is a branded CEL type, not a text string — CEL size(timestamp) is meaningless.
+    // The string-domain assertion must NOT unlock .length on Timestamp.
+    const r = compile(
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ ts: Timestamp }>((ctx) => ctx.ts.length);`,
+      { assumeStringDomain: "bmp" },
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    // Domain suggestion must not appear in the message
+    const msg = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)?.message ?? "";
+    expect(msg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
+  });
+
+  it("Duration .length is rejected with DISALLOWED_SYNTAX even when assumeStringDomain is set", () => {
+    const r = compile(
+      `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ d: Duration }>((ctx) => ctx.d.length);`,
+      { assumeStringDomain: "ascii" },
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const msg = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)?.message ?? "";
+    expect(msg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
+  });
+
+  it("records two distinct string-domain preconditions for BmpString + AsciiString .length in one zone", () => {
+    // A zone with both a BmpString and an AsciiString .length site should record separate
+    // deduped preconditions (one BMP detail + one ASCII detail), not collapse them into one.
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `import type { BmpString, AsciiString } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { bmp: BmpString; ascii: AsciiString };\n` +
+      `export default expr<Ctx>((ctx) => ctx.bmp.length + ctx.ascii.length);`;
+    const r = compile(source);
+    const preconds = r.zones[0]?.assumedPreconditions ?? [];
+    const domainPrecs = preconds.filter((p) => p.kind === "string-domain");
+    expect(domainPrecs).toHaveLength(2);
+    const details = domainPrecs.map((p) => p.detail);
+    expect(details.some((d) => d.includes("BMP"))).toBe(true);
+    expect(details.some((d) => d.includes("ASCII"))).toBe(true);
+  });
+
+  it("deduplicates identical string-domain preconditions (two BmpString sites → one precondition)", () => {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `import type { BmpString } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { a: BmpString; b: BmpString };\n` +
+      `export default expr<Ctx>((ctx) => ctx.a.length + ctx.b.length);`;
+    const r = compile(source);
+    const domainPrecs = (r.zones[0]?.assumedPreconditions ?? []).filter(
+      (p) => p.kind === "string-domain",
+    );
+    expect(domainPrecs).toHaveLength(1);
   });
 });

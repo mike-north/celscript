@@ -130,6 +130,18 @@ export type Duration = string & {
  */
 export type Bytes = string & { readonly [__bytesBrand]: "Bytes" };
 
+declare const __bmpStringBrand: unique symbol;
+declare const __asciiStringBrand: unique symbol;
+
+/** A string the author guarantees contains only BMP code points (≤ U+FFFF),
+ *  so UTF-16 code-unit indexing equals Unicode code-point indexing — making
+ *  `.length`/`substring`/etc. value-equivalent to CEL's code-point ops. */
+export type BmpString = string & { readonly [__bmpStringBrand]: "BmpString" };
+
+/** A string the author guarantees is ASCII (≤ U+007F): a stricter BmpString
+ *  that additionally makes ASCII case-mapping unambiguous. */
+export type AsciiString = string & { readonly [__asciiStringBrand]: "AsciiString" };
+
 /**
  * Construct a CEL timestamp.
  *

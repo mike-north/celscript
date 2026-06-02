@@ -20,6 +20,8 @@ import {
 } from "./sourcemap.js";
 import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
+import { chooseEnabler, packRequiredDiagnostic } from "./packs/dispatch.js";
+import { STRING_DOMAIN_EXITS, STRING_LENGTH } from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
@@ -452,11 +454,33 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
         return wrap(compose("size(", target, ")"), locOf(node));
       }
       if (typeHasStringLengthSemantics(ctx.checker, node.expression)) {
+        if (isNonTextCelBrand(ctx.checker, node.expression)) {
+          // Timestamp / Duration / Bytes — branded CEL types, not text strings.
+          // The string-domain assertion has no meaning here; don't suggest it.
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`.length` is not supported on a `Timestamp`, `Duration`, or `Bytes` value — these are branded CEL types, not text strings.",
+              node.name,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        // Plain string / String / BmpString / AsciiString / generic-string — domain-dispatch path.
+        const domain = stringDomainOf(ctx.checker, node.expression, ctx);
+        const enabler = chooseEnabler(STRING_LENGTH, {
+          domainOk: domain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        if (enabler?.kind === "domain-assertion" && domain !== undefined) {
+          recordStringDomainPrecondition(ctx, domain);
+          return wrap(compose("size(", target, ")"), locOf(node));
+        }
         ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "`string.length` is not supported because JavaScript counts UTF-16 code units, while CEL `size(string)` counts Unicode code points. Use a list length or precompute the string length before passing data to CEL.",
-            node.name,
+          packRequiredDiagnostic(
+            "`s.length` on arbitrary text",
+            STRING_DOMAIN_EXITS,
+            { start: node.name.getStart(), end: node.name.getEnd() },
           ),
         );
         return EMPTY_FRAGMENT;
@@ -6913,7 +6937,7 @@ function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
  */
 function isBrandedType(
   t: ts.Type,
-  brandName: "Timestamp" | "Duration" | "Bytes",
+  brandName: "Timestamp" | "Duration" | "Bytes" | "BmpString" | "AsciiString",
 ): boolean {
   if (t.isUnion()) return t.types.every((b) => isBrandedType(b, brandName));
   // Direct alias reference: `let t: Timestamp = …`.
@@ -7252,6 +7276,80 @@ function emitToStringFragmentNonNull(
 function typeHasSizeLength(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   const t = checker.getTypeAtLocation(expr);
   return typeHasSizeLengthType(checker, t, new Set());
+}
+
+/**
+ * True iff the static type of `expr` is one of the non-text CEL brands:
+ * `Timestamp`, `Duration`, or `Bytes`. These types are structurally
+ * string-assignable (they're all `string & brand`) but semantically unrelated
+ * to text — `.length` on them must never be routed through the string-domain
+ * dispatch path.
+ *
+ * A union is considered a non-text brand only if ALL members are non-text
+ * brands (mirror of how `isBrandedType` walks unions).
+ */
+function isNonTextCelBrand(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  return isNonTextCelBrandType(t, checker);
+}
+
+function isNonTextCelBrandType(t: ts.Type, checker: ts.TypeChecker): boolean {
+  if (t.isUnion()) return t.types.every((b) => isNonTextCelBrandType(b, checker));
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return true;
+  }
+  // Check the constraint for generic types (e.g. T extends Timestamp)
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) return isNonTextCelBrandType(constraint, checker);
+  return false;
+}
+
+/**
+ * The statically-known string domain of an operand, if any: a branded
+ * `AsciiString`/`BmpString` type, or the compilation-wide `assumeStringDomain`
+ * assertion. `undefined` means the operand may contain arbitrary text and
+ * UTF-16 string ops cannot be lowered to base CEL.
+ *
+ * Returns `undefined` for `Bytes` operands — even when `assumeStringDomain` is
+ * set, `Bytes.length` counts bytes, not code points, and cannot be lowered via
+ * this path.
+ */
+function stringDomainOf(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+  ctx: EmitContext,
+): StringDomain | undefined {
+  const t = checker.getTypeAtLocation(expr);
+  // Defense-in-depth: branded CEL types that are structurally string-assignable
+  // but semantically NOT text strings must never get a domain, regardless of
+  // any compile-level assumption. The .length dispatch is now gated on
+  // typeHasStringValueSemantics (which already excludes these brands), so this
+  // guard is a secondary safety net against future callers.
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return undefined;
+  }
+  if (isBrandedType(t, "AsciiString")) return "ascii";
+  if (isBrandedType(t, "BmpString")) return "bmp";
+  return ctx.stringDomain; // the compile-level assertion (may be undefined)
+}
+
+/** Record a deduped string-domain precondition (idempotent per domain value). */
+function recordStringDomainPrecondition(
+  ctx: EmitContext,
+  domain: StringDomain,
+): void {
+  const detail = `string operands assumed ${domain.toUpperCase()} (UTF-16 == code points)`;
+  if (!ctx.usedPreconditions.some((p) => p.kind === "string-domain" && p.detail === detail)) {
+    ctx.usedPreconditions.push({ kind: "string-domain", detail });
+  }
 }
 
 function typeHasStringLengthSemantics(
