@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import type { PackDescriptor } from "./types.js";
-import { resolvePacks, validateRegistry } from "./registry.js";
+import { PACK_REGISTRY, resolvePacks, validateRegistry } from "./registry.js";
 
 /** Fixture packs for tests — independent of the real (empty) PACK_REGISTRY. */
 function fixture(over: Partial<PackDescriptor> & { name: string }): PackDescriptor {
@@ -82,6 +82,33 @@ describe("resolvePacks — transitive dependency closure", () => {
   });
 });
 
-// Exercise the stub export — proves the export resolves AND runs the no-op.
-// Full behavioral tests arrive in the next task.
-validateRegistry(new Map());
+describe("validateRegistry — build-time invariants", () => {
+  it("accepts a well-formed registry", () => {
+    expect(() => { validateRegistry(fixtureMap); }).not.toThrow();
+  });
+
+  it("rejects an unresolved dependency", () => {
+    const bad = new Map([["a", fixture({ name: "a", dependsOn: ["missing"] })]]);
+    expect(() => { validateRegistry(bad); }).toThrow(/unknown dependency "missing"/);
+  });
+
+  it("rejects a dependency cycle", () => {
+    const bad = new Map([
+      ["a", fixture({ name: "a", dependsOn: ["b"] })],
+      ["b", fixture({ name: "b", dependsOn: ["a"] })],
+    ]);
+    expect(() => { validateRegistry(bad); }).toThrow(/cycle/i);
+  });
+
+  it("rejects two packs enabling the same capability (overlap)", () => {
+    const bad = new Map([
+      ["a", fixture({ name: "a", enables: ["cap.x"] })],
+      ["b", fixture({ name: "b", enables: ["cap.x"] })],
+    ]);
+    expect(() => { validateRegistry(bad); }).toThrow(/overlapping/i);
+  });
+
+  it("the real PACK_REGISTRY is valid (empty in Phase 1)", () => {
+    expect(() => { validateRegistry(PACK_REGISTRY); }).not.toThrow();
+  });
+});

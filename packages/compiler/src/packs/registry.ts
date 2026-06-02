@@ -44,11 +44,58 @@ export function resolvePacks(
 }
 
 /**
- * Validate a registry for consistency (duplicate names, dangling deps, etc.).
- * Stub in Phase 1 — full implementation and tests arrive in the next task.
+ * Validate a pack registry's structural invariants. Intended to run in
+ * celscript's own test suite so a malformed first-party pack graph fails fast
+ * in CI, never at user compile time. Throws on the first violation.
+ *
+ * Invariants:
+ *  - every `dependsOn` name resolves within the registry,
+ *  - the dependency graph is acyclic,
+ *  - no two packs declare an enabler for the same capability (unambiguous dispatch).
  */
 export function validateRegistry(
-  _registry: ReadonlyMap<string, PackDescriptor>,
+  registry: ReadonlyMap<string, PackDescriptor>,
 ): void {
-  // Phase 1 stub — intentionally empty. Real validation is added in Phase 2.
+  // 1. All dependencies resolve.
+  for (const pack of registry.values()) {
+    for (const dep of pack.dependsOn) {
+      if (!registry.has(dep)) {
+        throw new Error(
+          `Pack "${pack.name}" declares unknown dependency "${dep}".`,
+        );
+      }
+    }
+  }
+
+  // 2. Acyclic — DFS with a recursion stack.
+  const visited = new Set<string>();
+  const inStack = new Set<string>();
+  const visit = (name: string): void => {
+    if (inStack.has(name)) {
+      throw new Error(`Pack dependency cycle detected at "${name}".`);
+    }
+    if (visited.has(name)) return;
+    inStack.add(name);
+    const pack = registry.get(name);
+    if (pack !== undefined) {
+      for (const dep of pack.dependsOn) visit(dep);
+    }
+    inStack.delete(name);
+    visited.add(name);
+  };
+  for (const name of registry.keys()) visit(name);
+
+  // 3. No two packs enable the same capability.
+  const owner = new Map<string, string>();
+  for (const pack of registry.values()) {
+    for (const cap of pack.enables) {
+      const existing = owner.get(cap);
+      if (existing !== undefined) {
+        throw new Error(
+          `Capability "${cap}" has overlapping pack enablers: "${existing}" and "${pack.name}".`,
+        );
+      }
+      owner.set(cap, pack.name);
+    }
+  }
 }
