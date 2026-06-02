@@ -44,7 +44,14 @@ export interface PackDescriptor {
   readonly dependsOn: readonly string[];
   readonly providedFns: readonly PackFn[];
   readonly brandedTypes?: readonly BrandSpec[];
-  /** Capabilities for which this pack contributes a `pack` enabler. */
+  /**
+   * Capabilities for which this pack contributes a `pack` enabler.
+   *
+   * Phase 1 simplification: a flat list of capability ids. Phase 2 replaces
+   * this with `enablers: CapabilityEnabler[]` (per design §2.4) carrying the
+   * lowering logic for each capability — a deliberate, tracked migration.
+   * `PackDescriptor` is not part of the public API yet for this reason.
+   */
   readonly enables: readonly CapabilityId[];
   readonly docsMatrix: readonly DocsMatrixRow[];
 }
