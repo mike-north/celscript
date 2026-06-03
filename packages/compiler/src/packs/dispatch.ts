@@ -19,6 +19,9 @@ import {
 export interface EnablerEnv {
   readonly baseOk?: boolean;
   readonly domainOk?: boolean;
+  /** True when the operand's resolved string domain is the stricter `"ascii"`
+   *  (required for Unicode-sensitive ops: case mapping, whitespace trim). */
+  readonly asciiOk?: boolean;
   readonly packs: ReadonlySet<string>;
 }
 

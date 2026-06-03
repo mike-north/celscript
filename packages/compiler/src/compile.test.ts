@@ -1315,39 +1315,40 @@ describe("compile — .length", () => {
 });
 
 describe("compile — string method passthroughs", () => {
-  it("rejects JavaScript Unicode case conversion", () => {
+  it("rejects JavaScript Unicode case conversion (CEL023 — no domain assertion)", () => {
+    // Migrated from DISALLOWED_SYNTAX: plain string has no domain, so these
+    // now emit PACK_REQUIRED (CEL023) pointing at the ASCII assertion exit.
     for (const expr of ["ctx.name.toLowerCase()", "ctx.name.toUpperCase()"]) {
       const r = compileExpr(expr);
       const diagnostic = r.diagnostics.find(
-        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
       );
-      expect(diagnostic?.message).toContain("Unicode");
-      expect(diagnostic?.message).toContain("ASCII");
+      expect(diagnostic).toBeDefined();
+      expect(diagnostic?.message).toMatch(/AsciiString|ascii/);
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
-  it("rejects .trim() because the JavaScript and CEL whitespace sets diverge", () => {
-    // JavaScript `String.prototype.trim()` trims ECMA-262 WhiteSpace +
-    // LineTerminator (which includes U+FEFF/ZWNBSP and excludes U+0085/NEL),
-    // while the CEL strings extension `trim()` delegates to Go
-    // `strings.TrimSpace` → `unicode.IsSpace` (excludes U+FEFF and includes
-    // U+0085). The two trim sets diverge at the boundary, so the lowering
-    // cannot preserve `s.trim()` value equivalence on every input.
+  it("rejects .trim() because the JavaScript and CEL whitespace sets diverge (CEL023 — no domain assertion)", () => {
+    // Migrated from DISALLOWED_SYNTAX: plain string has no domain, so these
+    // now emit PACK_REQUIRED (CEL023) pointing at the ASCII assertion exit.
+    // The whitespace-set divergence is the root cause; ASCII domain guarantees
+    // no non-ASCII boundary code points (NBSP, NEL, BOM) where they differ.
     for (const expr of ["ctx.s.trim()", "ctx.name.trim()"]) {
       const r = compileTyped("{ s: string; name: string }", expr);
       const diagnostic = r.diagnostics.find(
-        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
       );
-      expect(diagnostic?.message).toContain("whitespace");
-      expect(diagnostic?.message).toContain("Unicode");
+      expect(diagnostic).toBeDefined();
+      expect(diagnostic?.message).toMatch(/AsciiString|ascii/);
       expect(r.zones[0]?.cel).toBeNull();
     }
   });
-  it("rejects .trim() on a typed-string receiver even with no arguments", () => {
+  it("rejects .trim() on a typed-string receiver even with no arguments (CEL023)", () => {
+    // Migrated from DISALLOWED_SYNTAX: plain string without domain now gets CEL023.
     const r = compileTyped("{ s: string }", "ctx.s.trim()");
     expect(
       r.diagnostics.some(
-        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
       ),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
@@ -1366,13 +1367,13 @@ describe("compile — string method passthroughs", () => {
   });
   it("still rejects .trim() when extra arguments are present (covered by the no-trim rejection above)", () => {
     // Historically `ctx.s.trim("ignored")` was the canonical "extra argument
-    // ignored by JavaScript" case. With `.trim()` fully rejected for the
-    // whitespace-set divergence, the diagnostic now fires before any
-    // arity-specific check; preserve the test as a regression guard.
+    // ignored by JavaScript" case. With `.trim()` domain-gated (not fully
+    // rejected), the CEL023 diagnostic fires before any arity-specific check
+    // for plain strings (no domain assertion). Regression guard.
     const r = compileTyped("{ s: string }", 'ctx.s.trim("ignored")');
     expect(
       r.diagnostics.some(
-        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
       ),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
@@ -8201,5 +8202,107 @@ describe("compile — string relational ordering (Phase 2b)", () => {
     );
     expect(r.diagnostics).toHaveLength(0);
     expect(r.zones[0]?.cel).toBe("a < b");
+  });
+});
+
+describe("compile — #98 ASCII case/trim (Phase 2b)", () => {
+  // --- rejection cases ---
+
+  it("rejects toLowerCase with no domain assertion (CEL023)", () => {
+    // Plain string has no domain — asciiOk is false — STRING_ASCII_CASE cannot be enabled.
+    // CEL023 message must mention the ASCII assertion exit.
+    const r = compileTyped("{ s: string }", "ctx.s.toLowerCase()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects toUpperCase with no domain assertion (CEL023)", () => {
+    const r = compileTyped("{ s: string }", "ctx.s.toUpperCase()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects toLowerCase under BMP domain (BMP is insufficient — needs ASCII)", () => {
+    // BMP domain is weaker than ASCII; JS case-mapping and CEL lowerAscii only
+    // agree for ASCII content (no non-A–Z case pairs in ASCII). BMP must still reject.
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.toLowerCase()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    // CEL023 message must point at the ASCII assertion exit.
+    expect(d?.message).toMatch(/AsciiString|ascii/);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects toUpperCase under BMP domain with ASCII exit hint", () => {
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.toUpperCase()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects trim with no domain assertion (CEL023)", () => {
+    const r = compileTyped("{ s: string }", "ctx.s.trim()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects trim under BMP domain (BMP is insufficient for trim — needs ASCII)", () => {
+    // JS and CEL whitespace sets only agree for ASCII whitespace; BMP strings can
+    // contain non-ASCII whitespace (e.g. NBSP U+00A0, NEL U+0085) where they diverge.
+    const r = compileTypedWithBrands("{ s: BmpString }", "ctx.s.trim()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // --- lowering cases ---
+
+  it("lowers toLowerCase on AsciiString → lowerAscii() with a precondition", () => {
+    // Hand-derived: AsciiString s → CEL `s.lowerAscii()`.
+    // lowerAscii() is value-equivalent to toLowerCase() for ASCII-only content.
+    const r = compileTypedWithBrands("{ s: AsciiString }", "ctx.s.toLowerCase()");
+    expect(r.zones[0]?.cel).toBe("s.lowerAscii()");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers toUpperCase on AsciiString → upperAscii() with a precondition", () => {
+    // Hand-derived: AsciiString s → CEL `s.upperAscii()`.
+    const r = compileTypedWithBrands("{ s: AsciiString }", "ctx.s.toUpperCase()");
+    expect(r.zones[0]?.cel).toBe("s.upperAscii()");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers toUpperCase on plain string under assumeStringDomain ascii → upperAscii()", () => {
+    // assumeStringDomain: "ascii" → ctx.stringDomain = "ascii" → asciiOk = true.
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.toUpperCase()", undefined, "ascii");
+    expect(r.zones[0]?.cel).toBe("s.upperAscii()");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers toLowerCase on plain string under assumeStringDomain ascii → lowerAscii()", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.toLowerCase()", undefined, "ascii");
+    expect(r.zones[0]?.cel).toBe("s.lowerAscii()");
+  });
+
+  it("lowers trim on AsciiString → trim() with a precondition", () => {
+    // Hand-derived: AsciiString s → CEL `s.trim()`.
+    // CEL trim is value-equivalent to JS trim() for ASCII-only content.
+    const r = compileTypedWithBrands("{ s: AsciiString }", "ctx.s.trim()");
+    expect(r.zones[0]?.cel).toBe("s.trim()");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers trim on plain string under assumeStringDomain ascii → trim()", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.trim()", undefined, "ascii");
+    expect(r.zones[0]?.cel).toBe("s.trim()");
+  });
+
+  // --- regression: non-string-like receiver still gets UNSUPPORTED_ARRAY_METHOD ---
+
+  it("regression: toLowerCase on a non-string-like receiver still emits UNSUPPORTED_ARRAY_METHOD", () => {
+    // An object-typed receiver is not string-like — the earlier guard must still fire.
+    const r = compileTyped("{ user: { name: string } }", "ctx.user.toLowerCase()");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD)).toBe(
+      true,
+    );
+    expect(r.zones[0]?.cel).toBeNull();
   });
 });
