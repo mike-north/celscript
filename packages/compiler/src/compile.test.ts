@@ -8121,6 +8121,15 @@ describe("compile — string relational ordering (Phase 2b)", () => {
     expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
   });
 
+  it("rejects string < when only the left operand has a domain (right is plain string, no assumeStringDomain)", () => {
+    // Guards the "both operands must be domain-resolved" invariant: one branded
+    // operand is not enough — the right plain string resolves to ctx.stringDomain
+    // which is undefined when no assumeStringDomain is set.
+    const r = compileTypedWithBrands("{ a: BmpString; b: string }", "ctx.a < ctx.b");
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+  });
+
   // --- lowering cases ---
 
   it("lowers string < on BmpString operands and records a string-domain precondition", () => {
