@@ -21,7 +21,7 @@ import {
 import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
 import { chooseEnabler, packRequiredDiagnostic } from "./packs/dispatch.js";
-import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH } from "./packs/string-capabilities.js";
+import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH, STRING_RELATIONAL } from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
@@ -6502,11 +6502,27 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
       // Timestamp / Duration families have native CEL orderings and are
       // unaffected; opaque operands keep the untyped fallback above.
       if (leftFamily === "string") {
+        const leftDomain = stringDomainOf(ctx.checker, node.left, ctx);
+        const rightDomain = stringDomainOf(ctx.checker, node.right, ctx);
+        const enabler = chooseEnabler(STRING_RELATIONAL, {
+          domainOk: leftDomain !== undefined && rightDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+        if (
+          enabler?.kind === "domain-assertion" &&
+          leftDomain !== undefined &&
+          rightDomain !== undefined
+        ) {
+          recordStringDomainPrecondition(ctx, leftDomain);
+          recordStringDomainPrecondition(ctx, rightDomain);
+          return true; // downstream emits the relational operator
+        }
         ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            `Relational operator \`${node.operatorToken.getText()}\` on strings isn't supported because JavaScript orders strings by UTF-16 code unit while CEL orders by Unicode code point. The two diverge for supplementary-plane characters (e.g. emoji), so the TypeScript source and the compiled CEL would evaluate to different values. Compare normalized/ASCII-restricted data, or restructure to avoid ordering raw strings.`,
-            node.operatorToken,
+          packRequiredDiagnostic(
+            `Relational \`${node.operatorToken.getText()}\` on strings (UTF-16 vs code-point ordering)`,
+            STRING_DOMAIN_EXITS,
+            { start: node.operatorToken.getStart(), end: node.operatorToken.getEnd() },
           ),
         );
         return false;

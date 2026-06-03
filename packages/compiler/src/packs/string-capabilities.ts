@@ -28,6 +28,14 @@ export const STRING_INDEXED_OP: Capability = {
   enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
 };
 
+/** String relational ordering (`<`/`<=`/`>`/`>=`): UTF-16-code-unit order in JS,
+ *  code-point order in CEL — equal only for BMP/ASCII operands. BMP-sufficient. */
+export const STRING_RELATIONAL: Capability = {
+  id: "string.relational",
+  label: "relational comparison of strings",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
+};
+
 /** Exit phrases offered when a string capability is rejected (Phase 2: only the
  *  domain-assertion exit; the `advanced-strings` pack exit arrives in Phase 3). */
 export const STRING_DOMAIN_EXITS: readonly string[] = [

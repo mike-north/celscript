@@ -681,13 +681,11 @@ describe("compile — relational comparison coercion", () => {
     expect(r.zones[0]?.cel).toMatch(/a >= b/);
   });
 
-  it("rejects relational comparison between two strings (UTF-16 vs code-point ordering)", () => {
-    // JavaScript compares strings by UTF-16 code-unit order, while CEL's
-    // string comparison (Go `strings.Compare`) is byte-wise UTF-8 — i.e.
-    // Unicode code-point order. The two diverge for supplementary-plane
-    // characters: `"\u{10000}" < ""` is `true` in JS (lead surrogate
-    // 0xD800 < 0xE000) but `false` in CEL (0x10000 > 0xE000). Same root
-    // cause as the `.length` and `.trim()` rejections.
+  it("rejects relational comparison between two plain strings (Phase 2b: CEL023 PACK_REQUIRED, not DISALLOWED_SYNTAX)", () => {
+    // Phase 2b: plain-string relational now emits PACK_REQUIRED (CEL023)
+    // pointing at the domain-assertion exit (BmpString/AsciiString/assumeStringDomain).
+    // Previously DISALLOWED_SYNTAX — migrated because the form is now conditionally
+    // compilable (not inherently prohibited) when a domain assertion is present.
     for (const body of [
       "ctx.a < ctx.b",
       "ctx.a <= ctx.b",
@@ -696,29 +694,33 @@ describe("compile — relational comparison coercion", () => {
     ]) {
       const r = compileTyped("{ a: string; b: string }", body);
       const diagnostic = r.diagnostics.find(
-        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
       );
-      expect(diagnostic?.message, body).toContain("UTF-16");
-      expect(diagnostic?.message, body).toContain("code point");
+      expect(diagnostic?.message, body).toMatch(/BmpString|AsciiString|assumeStringDomain/);
       expect(r.zones[0]?.cel, body).toBeNull();
     }
   });
 
-  it("rejects relational comparison between a string and a string literal", () => {
+  it("rejects relational comparison between a string and a string literal (Phase 2b: CEL023)", () => {
+    // Phase 2b: string literal "admin" has no branded domain; without
+    // assumeStringDomain the right operand resolves to undefined domain →
+    // PACK_REQUIRED (CEL023), not DISALLOWED_SYNTAX.
     const r = compileTyped("{ role: string }", 'ctx.role < "admin"');
     expect(
-      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
 
-  it("rejects relational comparison on a constrained generic string parameter", () => {
+  it("rejects relational comparison on a constrained generic string parameter (Phase 2b: CEL023)", () => {
+    // Phase 2b: T extends string has no brand → stringDomainOf returns
+    // ctx.stringDomain = undefined → PACK_REQUIRED (CEL023), not DISALLOWED_SYNTAX.
     const r = compile(
       `import { expr } from "@mike-north/celscript-core";\n` +
         `export default expr(<T extends string>(ctx: { a: T; b: T }) => ctx.a < ctx.b);`,
     );
     expect(
-      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX),
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
   });
@@ -8072,5 +8074,132 @@ describe("compile — string base tier: index methods tighten (Phase 2)", () => 
     // Hand-derived: substring(0, 3) maps 1:1.
     expect(r.zones[0]?.cel).toBe("s.substring(0, 3)");
     expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+});
+
+describe("compile — string relational ordering (Phase 2b)", () => {
+  // --- rejection cases ---
+
+  it("rejects string < with no domain assertion (PACK_REQUIRED / CEL023)", () => {
+    // Plain string has no domain — stringDomainOf returns undefined for both
+    // operands, so STRING_RELATIONAL cannot be enabled.
+    // CEL023 message must mention the domain exit.
+    const r = compileTyped("{ a: string; b: string }", "ctx.a < ctx.b");
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).toMatch(/BmpString|AsciiString|assumeStringDomain/);
+  });
+
+  it("rejects all four relational operators on plain strings with no domain (CEL023)", () => {
+    for (const body of ["ctx.a < ctx.b", "ctx.a <= ctx.b", "ctx.a > ctx.b", "ctx.a >= ctx.b"]) {
+      const r = compileTyped("{ a: string; b: string }", body);
+      expect(r.zones[0]?.cel, body).toBeNull();
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED),
+        body,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects string relational with string literal RHS and no domain (CEL023)", () => {
+    // String literal "admin" has no branded domain; without assumeStringDomain
+    // the right operand resolves to undefined domain.
+    const r = compileTyped("{ role: string }", 'ctx.role < "admin"');
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+  });
+
+  it("rejects relational on a constrained generic string parameter with no domain (CEL023)", () => {
+    // T extends string has no brand, so stringDomainOf returns ctx.stringDomain = undefined.
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `export default expr(<T extends string>(ctx: { a: T; b: T }) => ctx.a < ctx.b);`,
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+  });
+
+  // --- lowering cases ---
+
+  it("lowers string < on BmpString operands and records a string-domain precondition", () => {
+    // Hand-derived: BmpString a < BmpString b → CEL `a < b` (code-unit == code-point for BMP).
+    const r = compileTypedWithBrands("{ a: BmpString; b: BmpString }", "ctx.a < ctx.b");
+    expect(r.zones[0]?.cel).toBe("a < b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string <= on BmpString operands", () => {
+    const r = compileTypedWithBrands("{ a: BmpString; b: BmpString }", "ctx.a <= ctx.b");
+    expect(r.zones[0]?.cel).toBe("a <= b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string > on BmpString operands", () => {
+    const r = compileTypedWithBrands("{ a: BmpString; b: BmpString }", "ctx.a > ctx.b");
+    expect(r.zones[0]?.cel).toBe("a > b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string >= on BmpString operands", () => {
+    const r = compileTypedWithBrands("{ a: BmpString; b: BmpString }", "ctx.a >= ctx.b");
+    expect(r.zones[0]?.cel).toBe("a >= b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string <= on plain string under assumeStringDomain bmp", () => {
+    // assumeStringDomain: "bmp" → ctx.stringDomain = "bmp" → both operands resolve to "bmp".
+    const r = compileTypedWithBrands("{ a: string; b: string }", "ctx.a <= ctx.b", undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe("a <= b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string < on AsciiString operands (stricter subtype of BmpString)", () => {
+    // AsciiString is a stricter domain — domainOk is true for ascii too.
+    const r = compileTypedWithBrands("{ a: AsciiString; b: AsciiString }", "ctx.a < ctx.b");
+    expect(r.zones[0]?.cel).toBe("a < b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("lowers string > on mixed BmpString/plain-string under assumeStringDomain", () => {
+    // Left operand is BmpString (domain "bmp"), right is plain string resolved via
+    // ctx.stringDomain = "bmp" under assumeStringDomain — both defined → lowers.
+    const r = compileTypedWithBrands(
+      "{ a: BmpString; b: string }",
+      "ctx.a > ctx.b",
+      undefined,
+      "bmp",
+    );
+    expect(r.zones[0]?.cel).toBe("a > b");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  // --- regression: non-string relational unaffected ---
+
+  it("regression: numeric relational < is still lowered unchanged", () => {
+    // The string branch is only entered when leftFamily === "string"; number
+    // is a different family and must be unaffected by the change.
+    expect(celOfTyped("{ x: number; y: number }", "ctx.x < ctx.y")).toBe("x < y");
+  });
+
+  it("regression: Timestamp relational < still lowers (native CEL ordering)", () => {
+    // Timestamp uses the branded arithmetic/relational path, not the string path.
+    const r = compile(
+      `import { expr, type Timestamp } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { a: Timestamp; b: Timestamp };\n` +
+        `export default expr<Ctx>((ctx) => ctx.a < ctx.b);`,
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toBe("a < b");
+  });
+
+  it("regression: Duration relational < still lowers (native CEL ordering)", () => {
+    const r = compile(
+      `import { expr, type Duration } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { a: Duration; b: Duration };\n` +
+        `export default expr<Ctx>((ctx) => ctx.a < ctx.b);`,
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toBe("a < b");
   });
 });
