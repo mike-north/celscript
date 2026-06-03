@@ -8,6 +8,8 @@ This page documents the divergences that are **inherent** — they are *permanen
 
 > **String UTF-16 indexing is no longer a permanent rejection.** As of the string base tier (Phase 2), `.length`, `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` lower to base CEL when the operand is statically guaranteed BMP/ASCII — via a `BmpString` / `AsciiString` field type or the `assumeStringDomain` compile option. Without a domain assertion these forms still reject (`PACK_REQUIRED`, `CEL023`). See [`docs/supported-features.md`](./supported-features.md#string-domain-assertions-bmpstring--asciistring--assumestringdomain) for the full rules.
 
+> **String relational ordering and ASCII case/trim are no longer permanent rejections (Phase 2b).** `<`/`<=`/`>`/`>=` on strings now lower to CEL when **both** operands are statically BMP or ASCII — for BMP, UTF-16 code-unit order equals Unicode code-point order. `toLowerCase`/`toUpperCase`/`trim` now lower to `lowerAscii`/`upperAscii`/`trim` under a **stricter ASCII** assertion (`AsciiString` or `assumeStringDomain: "ascii"`); a BMP assertion is insufficient because JS does full-Unicode case mapping and whitespace trimming. Without the required assertion these forms reject with `PACK_REQUIRED` (`CEL023`). Non-ASCII Unicode case-fold remains deferred. See [`docs/supported-features.md`](./supported-features.md) for examples.
+
 ## How you'll encounter these
 
 You don't have to memorize this page. Every divergence below is caught for you:
