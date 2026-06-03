@@ -1802,6 +1802,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Arity guard: extra arguments are a structural error regardless of domain.
+      // Must run before the ASCII domain dispatch so AsciiString callers with
+      // spurious locale args (e.g. `toLowerCase("en")`) don't silently lower.
+      if (node.arguments.length !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` takes no arguments in celscript.`,
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       const domain = stringDomainOf(ctx.checker, target, ctx);
       const enabler = chooseEnabler(STRING_ASCII_CASE, {
         ...(domain === "ascii" ? { asciiOk: true } : {}),
@@ -1840,6 +1853,19 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
             DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
             `\`.trim()\` isn't supported in CEL zones: JavaScript and CEL define different Unicode whitespace sets, so the trim result is not portable. This receiver is also not statically string-like, so celscript cannot model any custom JavaScript method with that name.`,
             node.expression.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      // Arity guard: extra arguments are a structural error regardless of domain.
+      // Must run before the ASCII domain dispatch so AsciiString callers with
+      // spurious arguments (e.g. `trim("x")`) don't silently lower.
+      if (node.arguments.length !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.trim()` takes no arguments in celscript.",
+            node,
           ),
         );
         return EMPTY_FRAGMENT;

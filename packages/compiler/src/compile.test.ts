@@ -1365,15 +1365,15 @@ describe("compile — string method passthroughs", () => {
   it("compiles .matches() as a method", () => {
     expect(celOf('ctx.s.matches("^[a-z]+$")')).toBe('s.matches("^[a-z]+$")');
   });
-  it("still rejects .trim() when extra arguments are present (covered by the no-trim rejection above)", () => {
+  it("still rejects .trim() when extra arguments are present (arity guard fires before domain)", () => {
     // Historically `ctx.s.trim("ignored")` was the canonical "extra argument
-    // ignored by JavaScript" case. With `.trim()` domain-gated (not fully
-    // rejected), the CEL023 diagnostic fires before any arity-specific check
-    // for plain strings (no domain assertion). Regression guard.
+    // ignored by JavaScript" case. The arity guard now fires before domain
+    // dispatch (regardless of domain), so extra-arg calls get DISALLOWED_SYNTAX
+    // — not CEL023 — even on plain strings with no domain assertion.
     const r = compileTyped("{ s: string }", 'ctx.s.trim("ignored")');
     expect(
       r.diagnostics.some(
-        (d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED,
+        (d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
       ),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
@@ -8302,6 +8302,29 @@ describe("compile — #98 ASCII case/trim (Phase 2b)", () => {
   it("lowers trim on plain string under assumeStringDomain ascii → trim()", () => {
     const r = compileTypedWithBrands("{ s: string }", "ctx.s.trim()", undefined, "ascii");
     expect(r.zones[0]?.cel).toBe("s.trim()");
+  });
+
+  // --- arity guards fire before domain dispatch ---
+
+  it("rejects toLowerCase with extra args even on AsciiString (arity)", () => {
+    // Arity check must fire before the ASCII domain dispatch — extra args are a
+    // structural error regardless of domain, not a domain/pack issue.
+    const r = compileTypedWithBrands("{ s: AsciiString }", 'ctx.s.toLowerCase("en")');
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  it("rejects toUpperCase with extra args even on AsciiString (arity)", () => {
+    const r = compileTypedWithBrands("{ s: AsciiString }", 'ctx.s.toUpperCase("TR")');
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+  });
+
+  it("rejects trim with extra args even on AsciiString (arity)", () => {
+    // Arity check must fire before the ASCII domain dispatch.
+    const r = compileTypedWithBrands("{ s: AsciiString }", 'ctx.s.trim("x")');
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
   });
 
   // --- regression: non-string-like receiver still gets UNSUPPORTED_ARRAY_METHOD ---
