@@ -7888,6 +7888,41 @@ describe("compile — string base tier: .length (Phase 2)", () => {
     expect(msg).not.toMatch(/BmpString|AsciiString|assumeStringDomain/);
   });
 
+  // stringDomainOf is union-aware (PR #110 review): any non-text-brand or nullish
+  // branch in a union makes the whole operand domain-unsafe; AsciiString | BmpString
+  // collapses to "bmp".
+  it("does NOT lower .length on a (Bytes | string) union even under assumeStringDomain", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import type { Bytes } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ v: Bytes | string }>((ctx) => ctx.v.length);`,
+      { assumeStringDomain: "bmp" },
+    );
+    // Must NOT emit size(v) — the Bytes branch's byte count diverges from JS .length.
+    expect(r.zones[0]?.cel).toBeNull();
+    expect(r.diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("lowers .length on a (BmpString | AsciiString) union (both branches domain-safe → bmp)", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import type { BmpString, AsciiString } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ v: BmpString | AsciiString }>((ctx) => ctx.v.length);`,
+    );
+    expect(r.zones[0]?.cel).toBe("size(v)");
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("does NOT lower index methods on a (Bytes | string) union under assumeStringDomain", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import type { Bytes } from "@mike-north/celscript-core";\n` +
+        `export default expr<{ v: Bytes | string }>((ctx) => ctx.v.charAt(0));`,
+      { assumeStringDomain: "bmp" },
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
   it("records two distinct string-domain preconditions for BmpString + AsciiString .length in one zone", () => {
     // A zone with both a BmpString and an AsciiString .length site should record separate
     // deduped preconditions (one BMP detail + one ASCII detail), not collapse them into one.

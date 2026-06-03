@@ -7373,12 +7373,39 @@ function stringDomainOf(
   expr: ts.Expression,
   ctx: EmitContext,
 ): StringDomain | undefined {
-  const t = checker.getTypeAtLocation(expr);
-  // Defense-in-depth: branded CEL types that are structurally string-assignable
-  // but semantically NOT text strings must never get a domain, regardless of
-  // any compile-level assumption. The .length dispatch is now gated on
-  // typeHasStringValueSemantics (which already excludes these brands), so this
-  // guard is a secondary safety net against future callers.
+  return domainOfType(checker, checker.getTypeAtLocation(expr), ctx);
+}
+
+/**
+ * Recursive, union-aware domain resolution. A union resolves to a domain only
+ * when EVERY member independently resolves to one; any member that is a
+ * non-text CEL brand (`Timestamp`/`Duration`/`Bytes`), nullish, or non-string
+ * makes the whole operand domain-unsafe (`undefined`). When all members
+ * resolve, the combined domain is the weaker guarantee — `"bmp"` if any member
+ * is `"bmp"`, else `"ascii"` (so `AsciiString | BmpString` collapses to
+ * `"bmp"`). A bare `string` member resolves to the compile-level
+ * `assumeStringDomain` assertion (which may itself be `undefined`).
+ */
+function domainOfType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  ctx: EmitContext,
+): StringDomain | undefined {
+  if (t.isUnion()) {
+    let sawBmp = false;
+    let sawAscii = false;
+    for (const part of t.types) {
+      const d = domainOfType(checker, part, ctx);
+      if (d === undefined) return undefined; // any unsafe branch → whole unsafe
+      if (d === "bmp") sawBmp = true;
+      else sawAscii = true;
+    }
+    if (sawBmp) return "bmp";
+    if (sawAscii) return "ascii";
+    return undefined; // empty union — defensive
+  }
+  // Non-text CEL brands and nullish members are never text-domain-safe,
+  // regardless of any compile-level assumption.
   if (
     isBrandedType(t, "Timestamp") ||
     isBrandedType(t, "Duration") ||
@@ -7386,9 +7413,20 @@ function stringDomainOf(
   ) {
     return undefined;
   }
+  if (isNullishType(t)) return undefined;
   if (isBrandedType(t, "AsciiString")) return "ascii";
   if (isBrandedType(t, "BmpString")) return "bmp";
-  return ctx.stringDomain; // the compile-level assertion (may be undefined)
+  // Generic type parameter, e.g. `T extends BmpString`.
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return domainOfType(checker, constraint, ctx);
+  }
+  // A bare string-like member adopts the compile-level assertion (may be
+  // undefined); anything non-string is domain-unsafe.
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) {
+    return ctx.stringDomain;
+  }
+  return undefined;
 }
 
 /** Record a deduped string-domain precondition (idempotent per domain value). */
