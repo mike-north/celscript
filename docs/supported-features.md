@@ -666,8 +666,15 @@ env, _ := cel.NewEnv(
     cel.Overload("strings16_length_string",
       []*cel.Type{cel.StringType}, cel.IntType,
       cel.UnaryBinding(func(v ref.Val) ref.Val {
-        s := string(v.(types.String))
-        return types.Int(len(utf16.Encode([]rune(s))))
+        s, ok := v.(types.String)
+        if !ok {
+          return types.NewErr("strings16.length expects a string")
+        }
+        n := 0
+        for _, r := range string(s) {
+          n += utf16.RuneLen(r)
+        }
+        return types.Int(n)
       }),
     ),
   ),

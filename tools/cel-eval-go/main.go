@@ -93,7 +93,15 @@ func strings16LengthOption() cel.EnvOption {
 				if !ok {
 					return types.NewErr("strings16.length expects a string")
 				}
-				return types.Int(len(utf16.Encode([]rune(string(s)))))
+				// UTF-16 code-unit count without intermediate []rune/[]uint16
+				// allocations: utf16.RuneLen is 1 for BMP, 2 for astral. Ranging
+				// a Go string yields U+FFFD (RuneLen 1) for any invalid bytes, so
+				// the sum is always well-defined.
+				n := 0
+				for _, r := range string(s) {
+					n += utf16.RuneLen(r)
+				}
+				return types.Int(n)
 			}),
 		),
 	)
