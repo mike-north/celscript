@@ -21,7 +21,15 @@ import {
 import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
 import { chooseEnabler, packRequiredDiagnostic } from "./packs/dispatch.js";
-import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH } from "./packs/string-capabilities.js";
+import {
+  STRING_ASCII_CASE,
+  STRING_ASCII_EXITS,
+  STRING_ASCII_TRIM,
+  STRING_DOMAIN_EXITS,
+  STRING_INDEXED_OP,
+  STRING_LENGTH,
+  STRING_RELATIONAL,
+} from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
@@ -49,13 +57,10 @@ const STRING_METHOD_MAP: Record<string, string> = {
   endsWith: "endsWith",
   contains: "contains",
   matches: "matches",
-  // `trim` is intentionally excluded: JavaScript trims the ECMA-262
-  // WhiteSpace + LineTerminator set (which includes U+FEFF and excludes
-  // U+0085) while CEL's `trim()` uses Go `unicode.IsSpace` (which excludes
-  // U+FEFF and includes U+0085). The two Unicode whitespace definitions
-  // disagree at boundary code points, so `s.trim()` cannot preserve value
-  // equivalence. The rejection lives alongside the case-mapping guard above
-  // so the diagnostic can name the specific divergence.
+  // `trim` is intentionally excluded from the direct-passthrough map: the JS
+  // and CEL whitespace sets disagree for non-ASCII strings. Instead, an
+  // explicit guard above handles `trim` with ASCII-domain gating — lowers to
+  // CEL `trim()` under an ASCII assertion, rejects with CEL023 otherwise.
   split: "split",
   replace: "replace",
   substring: "substring",
@@ -1797,11 +1802,35 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Arity guard: extra arguments are a structural error regardless of domain.
+      // Must run before the ASCII domain dispatch so AsciiString callers with
+      // spurious locale args (e.g. `toLowerCase("en")`) don't silently lower.
+      if (node.arguments.length !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `\`.${method}()\` takes no arguments in celscript.`,
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      const domain = stringDomainOf(ctx.checker, target, ctx);
+      const enabler = chooseEnabler(STRING_ASCII_CASE, {
+        ...(domain === "ascii" ? { asciiOk: true } : {}),
+        packs: ctx.enabledPacks,
+      });
+      // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+      if (enabler?.kind === "domain-assertion" && domain === "ascii") {
+        recordStringDomainPrecondition(ctx, domain);
+        const celMethod = method === "toLowerCase" ? "lowerAscii" : "upperAscii";
+        return wrap(compose(emit(target, ctx), `.${celMethod}()`), locOf(node));
+      }
       ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          `\`.${method}()\` isn't supported because JavaScript applies Unicode case mapping, but CEL only exposes ASCII case conversion (\`lowerAscii\` / \`upperAscii\`). Normalize or case-fold strings before entering the CEL zone, or compare already-normalized ASCII data.`,
-          node,
+        packRequiredDiagnostic(
+          `\`.${method}()\` (JS Unicode case mapping; CEL has ASCII-only \`lowerAscii\`/\`upperAscii\`)`,
+          STRING_ASCII_EXITS,
+          { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
         ),
       );
       return EMPTY_FRAGMENT;
@@ -1813,10 +1842,10 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
     // `unicode.IsSpace`, which excludes U+FEFF and includes U+0085. The two
     // whitespace sets disagree at those boundary code points, so any string
     // that ends with a BOM or starts with a NEL (and similar) would be
-    // trimmed differently. The receiver-shape check mirrors the case-mapping
-    // rejection above: a non-string-like target gets the broader "no custom
-    // method" diagnostic, while a statically string-like target gets the
-    // targeted Unicode-divergence message.
+    // trimmed differently. Under an ASCII domain assertion the string cannot
+    // contain those non-ASCII boundary code points, so JS and CEL trim are
+    // value-equivalent. BMP is insufficient: BMP strings can contain NBSP,
+    // NEL, and other non-ASCII whitespace where the two sets diverge.
     if (method === "trim") {
       if (!typeHasStringMethodSemantics(ctx.checker, target)) {
         ctx.diagnostics.push(
@@ -1828,11 +1857,34 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      // Arity guard: extra arguments are a structural error regardless of domain.
+      // Must run before the ASCII domain dispatch so AsciiString callers with
+      // spurious arguments (e.g. `trim("x")`) don't silently lower.
+      if (node.arguments.length !== 0) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            "`.trim()` takes no arguments in celscript.",
+            node,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      const trimDomain = stringDomainOf(ctx.checker, target, ctx);
+      const trimEnabler = chooseEnabler(STRING_ASCII_TRIM, {
+        ...(trimDomain === "ascii" ? { asciiOk: true } : {}),
+        packs: ctx.enabledPacks,
+      });
+      // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+      if (trimEnabler?.kind === "domain-assertion" && trimDomain === "ascii") {
+        recordStringDomainPrecondition(ctx, trimDomain);
+        return wrap(compose(emit(target, ctx), ".trim()"), locOf(node));
+      }
       ctx.diagnostics.push(
-        diag(
-          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-          "`.trim()` isn't supported because JavaScript trims the ECMA-262 WhiteSpace + LineTerminator set (which includes U+FEFF and excludes U+0085) while the CEL strings extension `trim()` trims Go's `unicode.IsSpace` set (which excludes U+FEFF and includes U+0085). The two Unicode whitespace definitions disagree at those boundary code points, so lowering `s.trim()` would not preserve value equivalence. Normalize whitespace before entering the CEL zone, or compare against already-trimmed data.",
-          node,
+        packRequiredDiagnostic(
+          "`.trim()` (JS and CEL whitespace sets agree only for ASCII content)",
+          STRING_ASCII_EXITS,
+          { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
         ),
       );
       return EMPTY_FRAGMENT;
@@ -2106,9 +2158,9 @@ function validateStringMethodBounds(
   target: ts.Expression,
   ctx: EmitContext,
 ): boolean {
-  // `.trim()` is rejected by the receiver-shape guard in `emitCall` before
+  // `.trim()` is handled by the domain-gated guard in `emitCall` before
   // this preflight runs (see the `method === "trim"` branch alongside the
-  // case-mapping rejection); no further arity check is needed here.
+  // case-mapping guard); no further arity check is needed here.
 
   if (
     method === "startsWith" ||
@@ -6502,11 +6554,27 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
       // Timestamp / Duration families have native CEL orderings and are
       // unaffected; opaque operands keep the untyped fallback above.
       if (leftFamily === "string") {
+        const leftDomain = stringDomainOf(ctx.checker, node.left, ctx);
+        const rightDomain = stringDomainOf(ctx.checker, node.right, ctx);
+        const enabler = chooseEnabler(STRING_RELATIONAL, {
+          domainOk: leftDomain !== undefined && rightDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+        if (
+          enabler?.kind === "domain-assertion" &&
+          leftDomain !== undefined &&
+          rightDomain !== undefined
+        ) {
+          recordStringDomainPrecondition(ctx, leftDomain);
+          recordStringDomainPrecondition(ctx, rightDomain);
+          return true; // downstream emits the relational operator
+        }
         ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            `Relational operator \`${node.operatorToken.getText()}\` on strings isn't supported because JavaScript orders strings by UTF-16 code unit while CEL orders by Unicode code point. The two diverge for supplementary-plane characters (e.g. emoji), so the TypeScript source and the compiled CEL would evaluate to different values. Compare normalized/ASCII-restricted data, or restructure to avoid ordering raw strings.`,
-            node.operatorToken,
+          packRequiredDiagnostic(
+            `Relational \`${node.operatorToken.getText()}\` on strings (UTF-16 vs code-point ordering)`,
+            STRING_DOMAIN_EXITS,
+            { start: node.operatorToken.getStart(), end: node.operatorToken.getEnd() },
           ),
         );
         return false;

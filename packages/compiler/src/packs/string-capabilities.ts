@@ -28,8 +28,37 @@ export const STRING_INDEXED_OP: Capability = {
   enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
 };
 
+/** String relational ordering (`<`/`<=`/`>`/`>=`): UTF-16-code-unit order in JS,
+ *  code-point order in CEL — equal only for BMP/ASCII operands. BMP-sufficient. */
+export const STRING_RELATIONAL: Capability = {
+  id: "string.relational",
+  label: "relational comparison of strings",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
+};
+
 /** Exit phrases offered when a string capability is rejected (Phase 2: only the
  *  domain-assertion exit; the `advanced-strings` pack exit arrives in Phase 3). */
 export const STRING_DOMAIN_EXITS: readonly string[] = [
   "type the field as `BmpString` / `AsciiString`, or pass the `assumeStringDomain` compile option",
 ];
+
+/** ASCII-strict exit phrase: these ops need the stricter ASCII domain (not BMP). */
+export const STRING_ASCII_EXITS: readonly string[] = [
+  "type the field as `AsciiString`, or pass `assumeStringDomain: \"ascii\"`",
+];
+
+/** ASCII case mapping (`toLowerCase`/`toUpperCase` → `lowerAscii`/`upperAscii`):
+ *  value-equivalent only for ASCII-only strings (no non-A–Z case pairs). */
+export const STRING_ASCII_CASE: Capability = {
+  id: "string.ascii-case",
+  label: "ASCII case conversion",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.asciiOk === true }],
+};
+
+/** ASCII whitespace trim (`trim` → CEL `trim`): the JS and CEL whitespace sets
+ *  agree only for ASCII whitespace. */
+export const STRING_ASCII_TRIM: Capability = {
+  id: "string.ascii-trim",
+  label: "ASCII whitespace trim",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.asciiOk === true }],
+};
