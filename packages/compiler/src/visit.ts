@@ -1825,7 +1825,8 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         ...(domain === "ascii" ? { asciiOk: true } : {}),
         packs: ctx.enabledPacks,
       });
-      // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+      // Note: case mapping has no `advanced-strings` enabler — Unicode case
+      // mapping is deferred to a future Unicode-case pack (spec §90 future work).
       if (enabler?.kind === "domain-assertion" && domain === "ascii") {
         recordStringDomainPrecondition(ctx, domain);
         const celMethod = method === "toLowerCase" ? "lowerAscii" : "upperAscii";
@@ -1880,7 +1881,8 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         ...(trimDomain === "ascii" ? { asciiOk: true } : {}),
         packs: ctx.enabledPacks,
       });
-      // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+      // Note: `.trim()` has no `advanced-strings` enabler — Unicode whitespace
+      // trimming is deferred to a future Unicode-case pack (spec §90 future work).
       if (trimEnabler?.kind === "domain-assertion" && trimDomain === "ascii") {
         recordStringDomainPrecondition(ctx, trimDomain);
         return wrap(compose(emit(target, ctx), ".trim()"), locOf(node));

@@ -58,14 +58,13 @@ const maybeDescribe = wasmAvailable
 //   "a👋b"             — astral emoji (surrogate pair): 4  ← the KEY proof
 //   "👋👋"             — two astral emoji: 4
 //   "\u{10000}\u{10FFFF}" — min/max supplementary code points: 4
-//   "é"                — LATIN SMALL LETTER E + COMBINING ACUTE (NFC, BMP): 2
-//   "é"                — e + COMBINING ACUTE ACCENT (NFD decomposed form): 2
+//   "é"                — NFC precomposed U+00E9 (one BMP code unit): 1
+//   "é"                — NFD decomposed U+0065 U+0301 (two BMP code units): 2
 //   "日本語"             — CJK BMP ideographs: 3
 //
-// The pair "é" / "é" uses the single precomposed U+00E9 vs. the two-code-point
-// NFD form (U+0065 + U+0301). Both are BMP-only, so their .length values
-// differ (2 vs 2 for the strings chosen — actually NFD é has length 2 as well
-// since U+0065 and U+0301 are each one code unit).
+// The NFC ("é", length 1) vs NFD ("é", length 2) pair shows UTF-16 length is
+// sensitive to normalization form. Both are BMP-only. Expected values are
+// derived from native JS `s.length` at test time, never hardcoded.
 // ---------------------------------------------------------------------------
 const STRING_CASES: readonly string[] = [
   "",
