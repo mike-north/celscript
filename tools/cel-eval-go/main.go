@@ -45,6 +45,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/google/cel-go/cel"
@@ -80,6 +81,24 @@ var (
 	pinnedResults = map[uintptr][]byte{}
 )
 
+// strings16LengthOption returns the JavaScript UTF-16 code-unit length of a string
+// (s.length in JS), which differs from CEL size(string) (Unicode code points)
+// for supplementary-plane characters. Part of the `advanced-strings` pack.
+func strings16LengthOption() cel.EnvOption {
+	return cel.Function("strings16.length",
+		cel.Overload("strings16_length_string",
+			[]*cel.Type{cel.StringType}, cel.IntType,
+			cel.UnaryBinding(func(v ref.Val) ref.Val {
+				s, ok := v.(types.String)
+				if !ok {
+					return types.NewErr("strings16.length expects a string")
+				}
+				return types.Int(len(utf16.Encode([]rune(string(s)))))
+			}),
+		),
+	)
+}
+
 // celEnv is a process-singleton environment with the standard library plus
 // the same extensions enabled across compile and eval. Reusing one env per
 // process avoids paying NewEnv cost per compile.
@@ -96,6 +115,7 @@ func getEnv() (*cel.Env, error) {
 		ext.Strings(),
 		ext.Math(),
 		ext.Encoders(),
+		strings16LengthOption(),
 	)
 	if err != nil {
 		return nil, err
