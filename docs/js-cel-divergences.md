@@ -4,7 +4,9 @@ celscript compiles a subset of TypeScript to [Google CEL](https://github.com/goo
 
 Some JavaScript constructs **cannot** preserve that guarantee, because JavaScript and CEL define the operation differently at a level the compiler cannot bridge. Rather than emit CEL that silently computes a different answer, celscript **rejects these forms at compile time** with a targeted diagnostic.
 
-This page documents the divergences that are **inherent** — they are *permanent* parts of the language gap, not features waiting to be built. (For rejections that *may* relax in the future — string UTF-16 indexing, `int`/`double` discipline, etc. — see [`spec/90-future-work.md`](../spec/90-future-work.md), which links the tracking issues.)
+This page documents the divergences that are **inherent** — they are *permanent* parts of the language gap, not features waiting to be built. (For rejections that *may* relax in the future — `int`/`double` discipline, etc. — see [`spec/90-future-work.md`](../spec/90-future-work.md), which links the tracking issues.)
+
+> **String UTF-16 indexing is no longer a permanent rejection.** As of the string base tier (Phase 2), `.length`, `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` lower to base CEL when the operand is statically guaranteed BMP/ASCII — via a `BmpString` / `AsciiString` field type or the `assumeStringDomain` compile option. Without a domain assertion these forms still reject (`PACK_REQUIRED`, `CEL023`). See [`docs/supported-features.md`](./supported-features.md#string-domain-assertions-bmpstring--asciistring--assumestringdomain) for the full rules.
 
 ## How you'll encounter these
 
@@ -177,4 +179,5 @@ There is no rewrite that recovers the `-0` distinction in CEL — if your policy
 - [`spec/00-principles.md`](../spec/00-principles.md) — the value-equivalence principle (P1) these rejections enforce.
 - [`spec/10-subset.md`](../spec/10-subset.md) — the normative accept/reject rules.
 - [`docs/supported-features.md`](./supported-features.md) — the catalog of what *is* supported.
-- [`spec/90-future-work.md`](../spec/90-future-work.md) — rejections that may relax later (string UTF-16 semantics, `int`/`double` discipline), with tracking-issue links. The divergences on *this* page are not on that list — they are inherent.
+- [`spec/90-future-work.md`](../spec/90-future-work.md) — rejections that may relax later (`int`/`double` discipline, etc.), with tracking-issue links. The divergences on *this* page are not on that list — they are inherent.
+- [`docs/supported-features.md § String domain assertions`](./supported-features.md#string-domain-assertions-bmpstring--asciistring--assumestringdomain) — the BMP/ASCII path that unlocks UTF-16-indexed string ops under a domain assertion.

@@ -20,13 +20,15 @@ import {
 } from "./sourcemap.js";
 import { PACK_REGISTRY, resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
+import { chooseEnabler, packRequiredDiagnostic } from "./packs/dispatch.js";
+import { STRING_DOMAIN_EXITS, STRING_INDEXED_OP, STRING_LENGTH } from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
   if (usedPacks.size === 0) return [];
   const resolved = resolvePacks([...usedPacks]);
-  // TODO (Phase 2): once usedPacks is populated by lowerings, a name missing
-  // from PACK_REGISTRY is an internal compiler bug — throw or push an
+  // TODO (Phase 3): once usedPacks is populated by pack lowerings, a name
+  // missing from PACK_REGISTRY is an internal compiler bug — throw or push an
   // INTERNAL_UNHANDLED diagnostic here instead of silently returning [].
   const names = resolved.ok ? [...resolved.enabled] : [...usedPacks];
   return names
@@ -452,11 +454,36 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
         return wrap(compose("size(", target, ")"), locOf(node));
       }
       if (typeHasStringLengthSemantics(ctx.checker, node.expression)) {
+        if (isNonTextCelBrand(ctx.checker, node.expression)) {
+          // Timestamp / Duration / Bytes — branded CEL types, not text strings.
+          // The string-domain assertion has no meaning here; don't suggest it.
+          ctx.diagnostics.push(
+            diag(
+              DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+              "`.length` is not supported on a `Timestamp`, `Duration`, or `Bytes` value — these are branded CEL types, not text strings.",
+              node.name,
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        // Plain string / String / BmpString / AsciiString / generic-string — domain-dispatch path.
+        const domain = stringDomainOf(ctx.checker, node.expression, ctx);
+        const enabler = chooseEnabler(STRING_LENGTH, {
+          domainOk: domain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        if (enabler?.kind === "domain-assertion" && domain !== undefined) {
+          recordStringDomainPrecondition(ctx, domain);
+          return wrap(compose("size(", target, ")"), locOf(node));
+        }
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_LENGTH, handle `enabler?.kind === "pack"` here (emit
+        // `strings16.length(...)` + ctx.usedPacks.add(...)) before rejecting.
         ctx.diagnostics.push(
-          diag(
-            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-            "`string.length` is not supported because JavaScript counts UTF-16 code units, while CEL `size(string)` counts Unicode code points. Use a list length or precompute the string length before passing data to CEL.",
-            node.name,
+          packRequiredDiagnostic(
+            "`s.length` on arbitrary text",
+            STRING_DOMAIN_EXITS,
+            { start: node.name.getStart(), end: node.name.getEnd() },
           ),
         );
         return EMPTY_FRAGMENT;
@@ -1274,6 +1301,29 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
+      {
+        // Domain gate: `.slice()` is UTF-16-indexed in JS but code-point-indexed
+        // in CEL — value-equivalent only under a BMP/ASCII domain assertion.
+        const sliceDomain = stringDomainOf(ctx.checker, target, ctx);
+        const sliceEnabler = chooseEnabler(STRING_INDEXED_OP, {
+          domainOk: sliceDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_INDEXED_OP, handle `sliceEnabler?.kind === "pack"` here
+        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
+        if (!(sliceEnabler?.kind === "domain-assertion" && sliceDomain !== undefined)) {
+          ctx.diagnostics.push(
+            packRequiredDiagnostic(
+              `\`.slice()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+              STRING_DOMAIN_EXITS,
+              { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        recordStringDomainPrecondition(ctx, sliceDomain);
+      }
       if (node.arguments.length === 0) {
         ctx.diagnostics.push(
           diag(
@@ -1802,6 +1852,30 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           ),
         );
         return EMPTY_FRAGMENT;
+      }
+      // Domain gate: index-exposing methods are UTF-16-indexed in JS but
+      // code-point-indexed in CEL — value-equivalent only under a BMP/ASCII
+      // domain assertion. Boolean methods and split are not in this set.
+      if (STRING_INT_INDEX_METHODS.has(method)) {
+        const indexedDomain = stringDomainOf(ctx.checker, target, ctx);
+        const indexedEnabler = chooseEnabler(STRING_INDEXED_OP, {
+          domainOk: indexedDomain !== undefined,
+          packs: ctx.enabledPacks,
+        });
+        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // STRING_INDEXED_OP, handle `indexedEnabler?.kind === "pack"` here
+        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
+        if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
+          ctx.diagnostics.push(
+            packRequiredDiagnostic(
+              `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+              STRING_DOMAIN_EXITS,
+              { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+            ),
+          );
+          return EMPTY_FRAGMENT;
+        }
+        recordStringDomainPrecondition(ctx, indexedDomain);
       }
       if (!validateStringMethodBounds(method, node, target, ctx)) {
         return EMPTY_FRAGMENT;
@@ -6913,7 +6987,7 @@ function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
  */
 function isBrandedType(
   t: ts.Type,
-  brandName: "Timestamp" | "Duration" | "Bytes",
+  brandName: "Timestamp" | "Duration" | "Bytes" | "BmpString" | "AsciiString",
 ): boolean {
   if (t.isUnion()) return t.types.every((b) => isBrandedType(b, brandName));
   // Direct alias reference: `let t: Timestamp = …`.
@@ -7252,6 +7326,118 @@ function emitToStringFragmentNonNull(
 function typeHasSizeLength(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   const t = checker.getTypeAtLocation(expr);
   return typeHasSizeLengthType(checker, t, new Set());
+}
+
+/**
+ * True iff the static type of `expr` is one of the non-text CEL brands:
+ * `Timestamp`, `Duration`, or `Bytes`. These types are structurally
+ * string-assignable (they're all `string & brand`) but semantically unrelated
+ * to text — `.length` on them must never be routed through the string-domain
+ * dispatch path.
+ *
+ * A union is considered a non-text brand only if ALL members are non-text
+ * brands (mirror of how `isBrandedType` walks unions).
+ */
+function isNonTextCelBrand(checker: ts.TypeChecker, expr: ts.Expression): boolean {
+  const t = checker.getTypeAtLocation(expr);
+  return isNonTextCelBrandType(t, checker);
+}
+
+function isNonTextCelBrandType(t: ts.Type, checker: ts.TypeChecker): boolean {
+  if (t.isUnion()) return t.types.every((b) => isNonTextCelBrandType(b, checker));
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return true;
+  }
+  // Check the constraint for generic types (e.g. T extends Timestamp)
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) return isNonTextCelBrandType(constraint, checker);
+  return false;
+}
+
+/**
+ * The statically-known string domain of an operand, if any: a branded
+ * `AsciiString`/`BmpString` type, or the compilation-wide `assumeStringDomain`
+ * assertion. `undefined` means the operand may contain arbitrary text and
+ * UTF-16 string ops cannot be lowered to base CEL.
+ *
+ * Returns `undefined` for `Bytes` operands — even when `assumeStringDomain` is
+ * set, `Bytes.length` counts bytes, not code points, and cannot be lowered via
+ * this path.
+ */
+function stringDomainOf(
+  checker: ts.TypeChecker,
+  expr: ts.Expression,
+  ctx: EmitContext,
+): StringDomain | undefined {
+  return domainOfType(checker, checker.getTypeAtLocation(expr), ctx);
+}
+
+/**
+ * Recursive, union-aware domain resolution. A union resolves to a domain only
+ * when EVERY member independently resolves to one; any member that is a
+ * non-text CEL brand (`Timestamp`/`Duration`/`Bytes`), nullish, or non-string
+ * makes the whole operand domain-unsafe (`undefined`). When all members
+ * resolve, the combined domain is the weaker guarantee — `"bmp"` if any member
+ * is `"bmp"`, else `"ascii"` (so `AsciiString | BmpString` collapses to
+ * `"bmp"`). A bare `string` member resolves to the compile-level
+ * `assumeStringDomain` assertion (which may itself be `undefined`).
+ */
+function domainOfType(
+  checker: ts.TypeChecker,
+  t: ts.Type,
+  ctx: EmitContext,
+): StringDomain | undefined {
+  if (t.isUnion()) {
+    let sawBmp = false;
+    let sawAscii = false;
+    for (const part of t.types) {
+      const d = domainOfType(checker, part, ctx);
+      if (d === undefined) return undefined; // any unsafe branch → whole unsafe
+      if (d === "bmp") sawBmp = true;
+      else sawAscii = true;
+    }
+    if (sawBmp) return "bmp";
+    if (sawAscii) return "ascii";
+    return undefined; // empty union — defensive
+  }
+  // Non-text CEL brands and nullish members are never text-domain-safe,
+  // regardless of any compile-level assumption.
+  if (
+    isBrandedType(t, "Timestamp") ||
+    isBrandedType(t, "Duration") ||
+    isBrandedType(t, "Bytes")
+  ) {
+    return undefined;
+  }
+  if (isNullishType(t)) return undefined;
+  if (isBrandedType(t, "AsciiString")) return "ascii";
+  if (isBrandedType(t, "BmpString")) return "bmp";
+  // Generic type parameter, e.g. `T extends BmpString`.
+  const constraint = checker.getBaseConstraintOfType(t);
+  if (constraint && constraint !== t) {
+    return domainOfType(checker, constraint, ctx);
+  }
+  // A bare string-like member adopts the compile-level assertion (may be
+  // undefined); anything non-string is domain-unsafe.
+  if (checker.isTypeAssignableTo(t, checker.getStringType())) {
+    return ctx.stringDomain;
+  }
+  return undefined;
+}
+
+/** Record a deduped string-domain precondition (idempotent per domain value). */
+function recordStringDomainPrecondition(
+  ctx: EmitContext,
+  domain: StringDomain,
+): void {
+  const detail = `string operands assumed ${domain.toUpperCase()} (UTF-16 == code points)`;
+  if (!ctx.usedPreconditions.some((p) => p.kind === "string-domain" && p.detail === detail)) {
+    ctx.usedPreconditions.push({ kind: "string-domain", detail });
+  }
 }
 
 function typeHasStringLengthSemantics(

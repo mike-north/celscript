@@ -140,6 +140,10 @@ declare module "@mike-north/celscript-core" {
   const __celTimestampBrand: unique symbol;
   const __celDurationBrand: unique symbol;
   const __celBytesBrand: unique symbol;
+  const __celBmpStringBrand: unique symbol;
+  const __celAsciiStringBrand: unique symbol;
+  export type BmpString = string & { readonly [__celBmpStringBrand]: "BmpString" };
+  export type AsciiString = string & { readonly [__celAsciiStringBrand]: "AsciiString" };
   export type Timestamp = string & {
     readonly [__celTimestampBrand]: "Timestamp";
     getFullYear(): number;
