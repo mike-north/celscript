@@ -107,6 +107,232 @@ func strings16LengthOption() cel.EnvOption {
 	)
 }
 
+// utf16Units converts a Go string into a slice of UTF-16 code units.
+// This is the canonical representation for JS-compatible index operations,
+// since JS strings are sequences of UTF-16 code units. Supplementary-plane
+// characters (astral, e.g. 👋 U+1F44B) encode as two units (a surrogate pair).
+// Invalid UTF-8 bytes are replaced with U+FFFD by the []rune conversion, which
+// utf16.Encode then encodes as a single BMP code unit.
+func utf16Units(s string) []uint16 {
+	return utf16.Encode([]rune(s))
+}
+
+// strings16IndexOfOption returns the JavaScript UTF-16 code-unit indexOf host
+// function. It mirrors JS String.prototype.indexOf semantics:
+//
+//   - Search is over UTF-16 code units, so "a👋b".indexOf("b") === 3 (not 2).
+//   - 2-arg form: strings16.indexOf(haystack, needle) — fromIndex defaults to 0.
+//   - 3-arg form: strings16.indexOf(haystack, needle, fromIndex).
+//   - fromIndex is clamped to [0, len(haystack)] (code units).
+//   - Returns -1 when not found; empty needle returns the clamped fromIndex.
+//
+// @see https://tc39.es/ecma262/#sec-string.prototype.indexof
+func strings16IndexOfOption() cel.EnvOption {
+	return cel.Function("strings16.indexOf",
+		// 2-arg overload: (string, string) → int
+		cel.Overload("strings16_indexof_string_string",
+			[]*cel.Type{cel.StringType, cel.StringType},
+			cel.IntType,
+			cel.BinaryBinding(func(lhs, rhs ref.Val) ref.Val {
+				h, ok := lhs.(types.String)
+				if !ok {
+					return types.NewErr("strings16.indexOf: first argument must be a string")
+				}
+				n, ok := rhs.(types.String)
+				if !ok {
+					return types.NewErr("strings16.indexOf: second argument must be a string")
+				}
+				haystack := utf16Units(string(h))
+				needle := utf16Units(string(n))
+				return types.Int(utf16IndexOf(haystack, needle, 0))
+			}),
+		),
+		// 3-arg overload: (string, string, int) → int
+		cel.Overload("strings16_indexof_string_string_int",
+			[]*cel.Type{cel.StringType, cel.StringType, cel.IntType},
+			cel.IntType,
+			cel.FunctionBinding(func(args ...ref.Val) ref.Val {
+				h, ok := args[0].(types.String)
+				if !ok {
+					return types.NewErr("strings16.indexOf: first argument must be a string")
+				}
+				n, ok := args[1].(types.String)
+				if !ok {
+					return types.NewErr("strings16.indexOf: second argument must be a string")
+				}
+				fi, ok := args[2].(types.Int)
+				if !ok {
+					return types.NewErr("strings16.indexOf: third argument (fromIndex) must be an int")
+				}
+				haystack := utf16Units(string(h))
+				needle := utf16Units(string(n))
+				return types.Int(utf16IndexOf(haystack, needle, int(fi)))
+			}),
+		),
+	)
+}
+
+// strings16LastIndexOfOption returns the JavaScript UTF-16 code-unit lastIndexOf
+// host function. It mirrors JS String.prototype.lastIndexOf semantics:
+//
+//   - Search is over UTF-16 code units, so "a👋b".lastIndexOf("b") === 3 (not 2).
+//   - 2-arg form: strings16.lastIndexOf(haystack, needle) — fromIndex defaults to
+//     len(haystack) (JS searches from the end by default).
+//   - 3-arg form: strings16.lastIndexOf(haystack, needle, fromIndex).
+//   - fromIndex is clamped to [0, len(haystack)] (code units).
+//   - Returns -1 when not found; empty needle returns the clamped fromIndex.
+//
+// @see https://tc39.es/ecma262/#sec-string.prototype.lastindexof
+func strings16LastIndexOfOption() cel.EnvOption {
+	return cel.Function("strings16.lastIndexOf",
+		// 2-arg overload: (string, string) → int
+		cel.Overload("strings16_lastindexof_string_string",
+			[]*cel.Type{cel.StringType, cel.StringType},
+			cel.IntType,
+			cel.BinaryBinding(func(lhs, rhs ref.Val) ref.Val {
+				h, ok := lhs.(types.String)
+				if !ok {
+					return types.NewErr("strings16.lastIndexOf: first argument must be a string")
+				}
+				n, ok := rhs.(types.String)
+				if !ok {
+					return types.NewErr("strings16.lastIndexOf: second argument must be a string")
+				}
+				haystack := utf16Units(string(h))
+				needle := utf16Units(string(n))
+				// Default fromIndex for lastIndexOf is len(haystack) (search from end).
+				return types.Int(utf16LastIndexOf(haystack, needle, len(haystack)))
+			}),
+		),
+		// 3-arg overload: (string, string, int) → int
+		cel.Overload("strings16_lastindexof_string_string_int",
+			[]*cel.Type{cel.StringType, cel.StringType, cel.IntType},
+			cel.IntType,
+			cel.FunctionBinding(func(args ...ref.Val) ref.Val {
+				h, ok := args[0].(types.String)
+				if !ok {
+					return types.NewErr("strings16.lastIndexOf: first argument must be a string")
+				}
+				n, ok := args[1].(types.String)
+				if !ok {
+					return types.NewErr("strings16.lastIndexOf: second argument must be a string")
+				}
+				fi, ok := args[2].(types.Int)
+				if !ok {
+					return types.NewErr("strings16.lastIndexOf: third argument (fromIndex) must be an int")
+				}
+				haystack := utf16Units(string(h))
+				needle := utf16Units(string(n))
+				return types.Int(utf16LastIndexOf(haystack, needle, int(fi)))
+			}),
+		),
+	)
+}
+
+// utf16IndexOf implements JS String.prototype.indexOf semantics over []uint16.
+//
+// JS spec (simplified):
+//  1. Clamp fromIndex to [0, len(haystack)].
+//  2. For each position i from fromIndex to len(haystack)-len(needle):
+//     if haystack[i:i+len(needle)] == needle, return i.
+//  3. Empty needle: return the clamped fromIndex immediately.
+//  4. Return -1 if not found.
+//
+// @see https://tc39.es/ecma262/#sec-string.prototype.indexof
+func utf16IndexOf(haystack, needle []uint16, fromIndex int) int {
+	hLen := len(haystack)
+	nLen := len(needle)
+
+	// Clamp fromIndex to [0, hLen] per JS spec.
+	if fromIndex < 0 {
+		fromIndex = 0
+	}
+	if fromIndex > hLen {
+		fromIndex = hLen
+	}
+
+	// Empty needle: JS returns the clamped fromIndex.
+	// e.g. "abc".indexOf("", 5) === 3 (clamped), "abc".indexOf("", 2) === 2.
+	if nLen == 0 {
+		return fromIndex
+	}
+
+	// A non-empty needle cannot match if haystack is too short.
+	if nLen > hLen {
+		return -1
+	}
+
+	for i := fromIndex; i <= hLen-nLen; i++ {
+		match := true
+		for j := 0; j < nLen; j++ {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+// utf16LastIndexOf implements JS String.prototype.lastIndexOf semantics over []uint16.
+//
+// JS spec (simplified):
+//  1. Clamp fromIndex to [0, len(haystack)] — the caller passes len(haystack) as
+//     the default (representing JS +Infinity clamped to len).
+//  2. For each position i from min(fromIndex, len(haystack)-len(needle)) down to 0:
+//     if haystack[i:i+len(needle)] == needle, return i.
+//  3. Empty needle: return the clamped fromIndex immediately.
+//  4. Return -1 if not found.
+//
+// @see https://tc39.es/ecma262/#sec-string.prototype.lastindexof
+func utf16LastIndexOf(haystack, needle []uint16, fromIndex int) int {
+	hLen := len(haystack)
+	nLen := len(needle)
+
+	// Clamp fromIndex to [0, hLen] per JS spec.
+	if fromIndex < 0 {
+		fromIndex = 0
+	}
+	if fromIndex > hLen {
+		fromIndex = hLen
+	}
+
+	// Empty needle: JS returns the clamped fromIndex.
+	// e.g. "abc".lastIndexOf("") === 3 (len), "abc".lastIndexOf("", 1) === 1.
+	if nLen == 0 {
+		return fromIndex
+	}
+
+	// A non-empty needle cannot match if haystack is too short.
+	if nLen > hLen {
+		return -1
+	}
+
+	// The last position where a match of length nLen can start is hLen-nLen.
+	// We also cap at fromIndex (the JS spec searches backward from fromIndex).
+	start := hLen - nLen
+	if fromIndex < start {
+		start = fromIndex
+	}
+
+	for i := start; i >= 0; i-- {
+		match := true
+		for j := 0; j < nLen; j++ {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 // celEnv is a process-singleton environment with the standard library plus
 // the same extensions enabled across compile and eval. Reusing one env per
 // process avoids paying NewEnv cost per compile.
@@ -124,6 +350,8 @@ func getEnv() (*cel.Env, error) {
 		ext.Math(),
 		ext.Encoders(),
 		strings16LengthOption(),
+		strings16IndexOfOption(),
+		strings16LastIndexOfOption(),
 	)
 	if err != nil {
 		return nil, err
