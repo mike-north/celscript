@@ -66,6 +66,29 @@ export const STRING_ASCII_TRIM: Capability = {
 };
 
 /**
+ * Return exit phrases for packs (not yet enabled) that could enable
+ * `capabilityId`. Derived from `PACK_REGISTRY` at call time so it stays
+ * accurate as packs are added in future phases. Only packs NOT already in
+ * `enabledPacks` are listed — no point advertising something that's on.
+ *
+ * Used to augment `packRequiredDiagnostic` exit lists on a per-capability
+ * basis so that advanced-strings is only advertised at `.length` (the only
+ * capability it enables in Phase 3a), never at index-method or relational
+ * sites (which it does not yet enable).
+ */
+export function packExitsFor(capabilityId: string, enabledPacks: ReadonlySet<string>): string[] {
+  const exits: string[] = [];
+  for (const descriptor of PACK_REGISTRY.values()) {
+    if (descriptor.enables.includes(capabilityId) && !enabledPacks.has(descriptor.name)) {
+      exits.push(
+        `enable the \`${descriptor.name}\` pack (\`packs: ["${descriptor.name}"]\`) to accept arbitrary text`,
+      );
+    }
+  }
+  return exits;
+}
+
+/**
  * Return `cap` with a `pack` enabler appended for each enabled pack whose
  * descriptor lists `cap.id` in its `enables` array. This is the
  * registry→dispatch bridge: `PackDescriptor.enables: CapabilityId[]` becomes

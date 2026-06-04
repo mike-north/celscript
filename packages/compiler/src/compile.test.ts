@@ -8355,13 +8355,27 @@ describe("compile — advanced-strings pack: .length (Phase 3a)", () => {
     expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
   });
 
-  it("still rejects .length with no pack and no domain assertion (CEL023)", () => {
-    // Backward-compat: withPackEnablers appends nothing when no pack is enabled,
-    // so behavior is identical to before — CEL023 PACK_REQUIRED is still emitted.
+  it("still rejects .length with no pack and no domain assertion (CEL023), and mentions advanced-strings as an exit", () => {
+    // withPackEnablers appends nothing when no pack is enabled (backward-compat),
+    // but packExitsFor advertises the unenabled advanced-strings pack in the
+    // rejection message because it enables "string.length".
     const r = compile(
       `import { expr } from "@mike-north/celscript-core";\nexport default expr<{ s: string }>((ctx) => ctx.s.length);`,
     );
-    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).toMatch(/advanced-strings/);
+  });
+
+  it("index-method rejection (substring, no domain, no pack) does NOT mention advanced-strings (it does not enable STRING_INDEXED_OP in Phase 3a)", () => {
+    // advanced-strings only enables "string.length" in 3a. packExitsFor("string.indexed-op", ...)
+    // returns [] — so no pack name leaks into the index-method rejection message.
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr<{ s: string }>((ctx) => ctx.s.substring(0, 5));`,
+    );
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).not.toMatch(/advanced-strings/);
   });
 
   it("prefers the base domain-assertion path over the pack when a domain is asserted (size(), no requiredPacks)", () => {

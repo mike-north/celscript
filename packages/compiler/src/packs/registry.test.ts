@@ -116,7 +116,7 @@ describe("validateRegistry — build-time invariants", () => {
     expect(() => { validateRegistry(m); }).not.toThrow();
   });
 
-  it("the real PACK_REGISTRY is valid (empty in Phase 1)", () => {
+  it("the real PACK_REGISTRY passes validateRegistry", () => {
     expect(() => { validateRegistry(PACK_REGISTRY); }).not.toThrow();
   });
 });

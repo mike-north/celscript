@@ -29,6 +29,7 @@ import {
   STRING_INDEXED_OP,
   STRING_LENGTH,
   STRING_RELATIONAL,
+  packExitsFor,
   withPackEnablers,
 } from "./packs/string-capabilities.js";
 
@@ -36,9 +37,10 @@ import {
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
   if (usedPacks.size === 0) return [];
   const resolved = resolvePacks([...usedPacks]);
-  // TODO (Phase 3): once usedPacks is populated by pack lowerings, a name
-  // missing from PACK_REGISTRY is an internal compiler bug — throw or push an
-  // INTERNAL_UNHANDLED diagnostic here instead of silently returning [].
+  // TODO (Phase 3b): once ALL pack-lowering sites are wired (index-op, relational,
+  // etc.), a name missing from PACK_REGISTRY here is an internal compiler bug —
+  // replace the defensive [...usedPacks] fallback with a throw or INTERNAL_UNHANDLED
+  // diagnostic. For now the fallback is still reachable via test fixtures.
   const names = resolved.ok ? [...resolved.enabled] : [...usedPacks];
   return names
     .map((name) => PACK_REGISTRY.get(name))
@@ -490,7 +492,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
         ctx.diagnostics.push(
           packRequiredDiagnostic(
             "`s.length` on arbitrary text",
-            STRING_DOMAIN_EXITS,
+            [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_LENGTH.id, ctx.enabledPacks)],
             { start: node.name.getStart(), end: node.name.getEnd() },
           ),
         );
@@ -1317,14 +1319,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           domainOk: sliceDomain !== undefined,
           packs: ctx.enabledPacks,
         });
-        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // TODO (Phase 3b): when `advanced-strings` adds a `pack` enabler to
         // STRING_INDEXED_OP, handle `sliceEnabler?.kind === "pack"` here
         // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
         if (!(sliceEnabler?.kind === "domain-assertion" && sliceDomain !== undefined)) {
           ctx.diagnostics.push(
             packRequiredDiagnostic(
               `\`.slice()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
-              STRING_DOMAIN_EXITS,
+              [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_INDEXED_OP.id, ctx.enabledPacks)],
               { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
             ),
           );
@@ -1917,14 +1919,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           domainOk: indexedDomain !== undefined,
           packs: ctx.enabledPacks,
         });
-        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
+        // TODO (Phase 3b): when `advanced-strings` adds a `pack` enabler to
         // STRING_INDEXED_OP, handle `indexedEnabler?.kind === "pack"` here
         // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
         if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
           ctx.diagnostics.push(
             packRequiredDiagnostic(
               `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
-              STRING_DOMAIN_EXITS,
+              [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_INDEXED_OP.id, ctx.enabledPacks)],
               { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
             ),
           );
@@ -6563,7 +6565,7 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
           domainOk: leftDomain !== undefined && rightDomain !== undefined,
           packs: ctx.enabledPacks,
         });
-        // TODO (Phase 3): handle a `pack` enabler (advanced-strings) here too.
+        // TODO (Phase 3b): handle a `pack` enabler for string relational here.
         if (
           enabler?.kind === "domain-assertion" &&
           leftDomain !== undefined &&
@@ -6576,7 +6578,7 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
         ctx.diagnostics.push(
           packRequiredDiagnostic(
             `Relational \`${node.operatorToken.getText()}\` on strings (UTF-16 vs code-point ordering)`,
-            STRING_DOMAIN_EXITS,
+            [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_RELATIONAL.id, ctx.enabledPacks)],
             { start: node.operatorToken.getStart(), end: node.operatorToken.getEnd() },
           ),
         );
