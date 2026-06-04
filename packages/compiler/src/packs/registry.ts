@@ -2,15 +2,34 @@
  * The extension-pack registry: the canonical map of pack name -> descriptor,
  * transitive dependency resolution, and build-time validation.
  *
- * Phase 1 ships ZERO real packs. PACK_REGISTRY is empty; real packs are added
- * in later phases. The machinery is exercised by unit tests using fixtures.
- *
  * @see docs/superpowers/specs/2026-06-01-extension-packs-framework-design.md §2.4
  */
 import type { PackDescriptor } from "./types.js";
 
-/** Name -> descriptor. Empty in Phase 1. */
-export const PACK_REGISTRY: ReadonlyMap<string, PackDescriptor> = new Map();
+const ADVANCED_STRINGS: PackDescriptor = {
+  name: "advanced-strings",
+  version: "1.0.0",
+  celNamespace: "strings16",
+  summary: "UTF-16-indexed string operations on arbitrary text (no BMP/ASCII assertion).",
+  dependsOn: [],
+  providedFns: [
+    {
+      celName: "strings16.length",
+      params: ["string"],
+      returns: "int",
+      semantics: "JS s.length — UTF-16 code-unit count.",
+    },
+  ],
+  enables: ["string.length"],
+  docsMatrix: [
+    { capability: "string.length", unlocks: ["`s.length` on arbitrary/astral text"] },
+  ],
+};
+
+/** Name -> descriptor. */
+export const PACK_REGISTRY: ReadonlyMap<string, PackDescriptor> = new Map([
+  [ADVANCED_STRINGS.name, ADVANCED_STRINGS],
+]);
 
 export type ResolveResult =
   | { readonly ok: true; readonly enabled: ReadonlySet<string> }

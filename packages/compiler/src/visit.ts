@@ -29,6 +29,7 @@ import {
   STRING_INDEXED_OP,
   STRING_LENGTH,
   STRING_RELATIONAL,
+  withPackEnablers,
 } from "./packs/string-capabilities.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
@@ -473,7 +474,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
         }
         // Plain string / String / BmpString / AsciiString / generic-string — domain-dispatch path.
         const domain = stringDomainOf(ctx.checker, node.expression, ctx);
-        const enabler = chooseEnabler(STRING_LENGTH, {
+        const enabler = chooseEnabler(withPackEnablers(STRING_LENGTH, ctx.enabledPacks), {
           domainOk: domain !== undefined,
           packs: ctx.enabledPacks,
         });
@@ -481,9 +482,11 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
           recordStringDomainPrecondition(ctx, domain);
           return wrap(compose("size(", target, ")"), locOf(node));
         }
-        // TODO (Phase 3): when `advanced-strings` adds a `pack` enabler to
-        // STRING_LENGTH, handle `enabler?.kind === "pack"` here (emit
-        // `strings16.length(...)` + ctx.usedPacks.add(...)) before rejecting.
+        if (enabler?.kind === "pack") {
+          ctx.usedPacks.add(enabler.packName);
+          const celNamespace = PACK_REGISTRY.get(enabler.packName)?.celNamespace ?? enabler.packName;
+          return wrap(compose(celNamespace, ".length(", target, ")"), locOf(node));
+        }
         ctx.diagnostics.push(
           packRequiredDiagnostic(
             "`s.length` on arbitrary text",

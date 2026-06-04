@@ -8338,3 +8338,51 @@ describe("compile — #98 ASCII case/trim (Phase 2b)", () => {
     expect(r.zones[0]?.cel).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Phase 3a — advanced-strings pack: .length lowering
+// ---------------------------------------------------------------------------
+
+describe("compile — advanced-strings pack: .length (Phase 3a)", () => {
+  it("lowers .length on a plain string to strings16.length when advanced-strings is enabled (no domain assertion)", () => {
+    // Hand-derived from pack descriptor: advanced-strings enables "string.length",
+    // celNamespace = "strings16" → emits strings16.length(s).
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr<{ s: string }>((ctx) => ctx.s.length);`,
+      { packs: ["advanced-strings"] },
+    );
+    expect(r.zones[0]?.cel).toBe("strings16.length(s)");
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  it("still rejects .length with no pack and no domain assertion (CEL023)", () => {
+    // Backward-compat: withPackEnablers appends nothing when no pack is enabled,
+    // so behavior is identical to before — CEL023 PACK_REQUIRED is still emitted.
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr<{ s: string }>((ctx) => ctx.s.length);`,
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+  });
+
+  it("prefers the base domain-assertion path over the pack when a domain is asserted (size(), no requiredPacks)", () => {
+    // Preference order: domain-assertion enabler is earlier than pack enabler.
+    // Even with advanced-strings enabled, a BMP-asserted domain resolves via
+    // the domain-assertion branch → size() with zero requiredPacks.
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr<{ s: string }>((ctx) => ctx.s.length);`,
+      { packs: ["advanced-strings"], assumeStringDomain: "bmp" },
+    );
+    expect(r.zones[0]?.cel).toBe("size(s)");
+    expect(r.zones[0]?.requiredPacks.length).toBe(0);
+  });
+
+  it("Timestamp/Bytes .length still reject regardless of advanced-strings (non-text brand)", () => {
+    // The non-text brand guard fires before domain dispatch, so the pack enabler
+    // never gets a chance — DISALLOWED_SYNTAX is emitted, not PACK_REQUIRED.
+    const r = compile(
+      `import { expr, type Bytes } from "@mike-north/celscript-core";\nexport default expr<{ b: Bytes }>((ctx) => ctx.b.length);`,
+      { packs: ["advanced-strings"] },
+    );
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+});
