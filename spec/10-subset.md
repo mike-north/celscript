@@ -84,8 +84,9 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Property access `obj.field` | Supported | passes through |
 | Element access `obj[i]` | Supported with constraints | passes through for list and map receivers; statically absent or optional tuple slots MUST reject because JavaScript reads `undefined` but CEL list indexing can fail. **Integer-valued literal list index** emits as CEL `int` (int-required slot rule) — `arr[0]` compiles unchanged. **Dynamic list index** (`arr[ctx.n]` where `n` is a `number` / `double`) MUST reject with `CEL001 DISALLOWED_SYNTAX` — CEL `index_list` is `(list, int)` and there is no `(list, double)` overload; use `arr[int(ctx.n)]` (`int()` rounds HALF_UP). `Math.floor(x)` does **not** qualify as a dynamic int index (it returns a CEL `double`). Element access on a statically string-like receiver MUST reject because CEL has no `<string>[<int>]` overload — JavaScript indexes a string by UTF-16 code unit while CEL's `_[_]` operator is defined only for lists and maps; use `.charAt(i)` from the CEL strings extension. Element access on a statically string-key map receiver (e.g. `Record<string, T>` or `{[k: string]: T}`) MUST reject when the index is statically a *known* non-string type (numeric, boolean, etc.); opaque `any` / `unknown` indexes are allowed and keep the untyped lowering. JavaScript coerces property keys through `ToPropertyKey` (`record[0]` looks up `record["0"]`) but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. |
 | `.length` on array / tuple / list-like values | Supported | rewrites to `size(x)` |
-| `.length` on a statically string-like value with a domain assertion | Supported — `size(<S>)` | the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`), or a plain `string` under `assumeStringDomain: "bmp" \| "ascii"`. Records a `string-domain` precondition. See [§ 10.4](#104-method-calls). |
-| `.length` on a statically string-like value **without** a domain assertion | **Rejected** — `PACK_REQUIRED` (`CEL023`) | JavaScript counts UTF-16 code units, but CEL `size(string)` counts Unicode code points. Assert the domain via `BmpString`/`AsciiString` or `assumeStringDomain`. |
+| `.length` on a statically string-like value with a domain assertion | Supported — `size(<S>)` | the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`), or a plain `string` under `assumeStringDomain: "bmp" \| "ascii"`. Records a `string-domain` precondition. See [§ 10.4](#104-method-calls). Domain assertions take precedence over pack-based lowering. |
+| `.length` on a plain `string` with the `advanced-strings` pack enabled | Supported — `strings16.length(s)` | lowers to the `strings16.length` host function (UTF-16 code-unit count, matching JavaScript) when `compile(src, { packs: ["advanced-strings"] })` is used. No domain assertion required. The compiled zone records `advanced-strings` in `requiredPacks`; the CEL host must register `strings16.length`. Domain assertions take precedence — if both are active, the domain-assertion path fires and lowers to `size()`. This is the first pack requiring host registration; see [§ 10.8](#108-extension-packs). Partially addresses [#89](https://github.com/mike-north/celscript/issues/89). |
+| `.length` on a statically string-like value **without** a domain assertion **and without the `advanced-strings` pack** | **Rejected** — `PACK_REQUIRED` (`CEL023`) | JavaScript counts UTF-16 code units, but CEL `size(string)` counts Unicode code points. Either assert the domain via `BmpString`/`AsciiString` or `assumeStringDomain`, or enable the `advanced-strings` pack. |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | `m` must be statically map/object-shaped or opaque; rewrites to `size(m)` |
 | `Object.keys(m).{some,every,includes}(…)` | Supported (P3 pattern lift) | `m` must be statically map/object-shaped or opaque; `.some` / `.every` rewrite to `m.{exists,all}(k, …)` and their predicate callbacks must return statically boolean or opaque values; `.includes(k)` rewrites to `k in m` when `k` is statically string-typed or opaque |
 | `Object.keys(m)` standalone | **Rejected** — no CEL primitive | emits `CEL003 NON_WHITELISTED_CALL` with hint at the supported idioms above |
@@ -408,6 +409,40 @@ Forms whose defining property can't survive CEL. Each is rejected with a specifi
 | `Date`, `Map`, `Set`, `WeakMap`, `WeakSet`, `Promise`, `Proxy`, `Reflect`, `Symbol` constructors and methods | `DISALLOWED_SYNTAX` / `NON_WHITELISTED_CALL` | (no replacement in v0.1) |
 | `JSON.parse`, `JSON.stringify`, `parseInt`, `parseFloat`, `isFinite`, `isNaN`, `eval`, `Function` constructor, `console.*`, `globalThis` | `NON_WHITELISTED_CALL` | (no replacement — host concerns) |
 | `enum`, `namespace`, decorators (`@dec`) | TS parser rejects in module scope, or compiler emits `DISALLOWED_SYNTAX` at use site | Unioned string literal types + typed context field; functions in your harness |
+
+## 10.8 Extension packs
+
+Extension packs are opt-in capabilities that unlock forms which cannot lower to base CEL without registering custom host functions. A conforming implementation MUST:
+
+1. Accept pack names via a `packs` option on `compile()`.
+2. Validate that every named pack is a registered pack descriptor — unknown pack names MUST emit `PACK_REQUIRED` with a message naming the unknown pack.
+3. Bridge pack descriptors to capabilities: for each enabled pack whose descriptor lists `cap.id` in `enables`, append a `pack` enabler to that capability AFTER all base and domain-assertion enablers (preserving preference order: base → domain-assertion → pack).
+4. When a pack enabler is chosen, record the pack name in the zone's `requiredPacks` array.
+
+### `advanced-strings` (shipped — 2026-06-03)
+
+The `advanced-strings` pack provides UTF-16-indexed string operations via the `strings16` CEL namespace. This is the first pack whose lowered output requires host-function registration (P2 restatement — see [§ 00-principles.md](./00-principles.md)).
+
+**Pack descriptor:**
+- `name`: `"advanced-strings"`
+- `celNamespace`: `"strings16"`
+- `enables`: `["string.length"]`
+
+**Capabilities unlocked:**
+
+| Capability | Lowering | Condition |
+|---|---|---|
+| `string.length` | `strings16.length(s)` | Pack enabled; no domain assertion active (domain assertion takes precedence and lowers to `size()`) |
+
+**Host registration requirement.** A conforming CEL host MUST register:
+
+```
+strings16.length(string) → int
+```
+
+where the implementation returns the number of UTF-16 code units (equivalent to JavaScript `s.length`). For supplementary-plane characters, this equals 2 per code point. The celscript Go/wasm evaluator registers this function automatically.
+
+Phase 3b will extend the pack with additional `strings16.*` methods.
 
 ## Cross-references
 

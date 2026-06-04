@@ -57,7 +57,8 @@ Symbols:
 | `obj["field"]`, `arr[0]` | `obj["field"]`, `arr[0]` | bracket access on list and map receivers. **Integer-valued literal list index** emits as CEL `int` (int-required slot) — `arr[0]` compiles unchanged. **Dynamic list index** (`arr[ctx.n]` where `n` is a `number`) is rejected — CEL `index_list` takes `(list, int)`, not `(list, double)`. Use `arr[int(ctx.n)]`; `Math.floor(x)` does not qualify (it returns `double`). Statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail. 🆕 element access on a statically string-like receiver (`s[i]`) is rejected because CEL has no `<string>[<int>]` overload — JS indexes by UTF-16 code unit while CEL's `_[_]` operator is defined only for lists and maps; use `.charAt(i)` (CEL strings extension) instead. 🆕 a statically *known* non-string index (numeric, boolean, etc.) on a string-key map receiver — `Record<string, T>` or `{[k: string]: T}` — is also rejected because JS coerces property keys (`record[0]` → `record["0"]`) while CEL `map[int]` against a string-keyed map errors at evaluation time; use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. Opaque (`any` / `unknown`) keys are allowed and keep the untyped lowering, so `record[anyKey]` is not rejected. |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected |
 | `arr.length`, `tuple.length`, `list.length` | `size(arr)` | array/tuple/list-like receivers only. `.length` on a statically **string-like** receiver requires a domain assertion (see below). |
-| 🆕 `(ctx.name as BmpString).length`, `.length` on a `BmpString`/`AsciiString` field | `size(name)` | lowers to `size()` when the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`) or a plain `string` under the `assumeStringDomain: "bmp" \| "ascii"` compile option. The compiled zone records a `string-domain` entry in `assumedPreconditions`. Without a domain assertion, `.length` on a plain `string` receiver rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points; they agree only when all code points are ≤ U+FFFF (BMP). |
+| 🆕 `(ctx.name as BmpString).length`, `.length` on a `BmpString`/`AsciiString` field | `size(name)` | lowers to `size()` when the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`) or a plain `string` under the `assumeStringDomain: "bmp" \| "ascii"` compile option. The compiled zone records a `string-domain` entry in `assumedPreconditions`. Without a domain assertion and without the `advanced-strings` pack, `.length` on a plain `string` receiver rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points; they agree only when all code points are ≤ U+FFFF (BMP). |
+| 🆕 `.length` on a plain `string` with `advanced-strings` pack enabled | `strings16.length(s)` | lowers to the `strings16.length` host function (UTF-16 code-unit count, matching JavaScript) when `compile(src, { packs: ["advanced-strings"] })` is used. No domain assertion required — value-equivalent to JS `.length` for all text including astral / supplementary-plane characters (e.g. `"a👋b".length === 4`). The compiled zone records `requiredPacks: [{ name: "advanced-strings" }]`; the CEL host must register `strings16.length`. Domain assertions take precedence: if both a domain assertion and `advanced-strings` are active, `.length` still lowers to `size()` (the cheaper base form). See [Extension packs](#extension-packs). |
 
 ## Array methods (macros)
 
@@ -636,6 +637,54 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 
 ---
 
+## Extension packs
+
+Extension packs unlock string operations on arbitrary text (including astral / supplementary-plane characters) that cannot lower to base CEL without host cooperation. Enable a pack by passing its name to the `packs` compile option:
+
+```ts
+import { compile } from "@mike-north/celscript-compiler";
+
+const result = compile(src, { packs: ["advanced-strings"] });
+```
+
+When a lowering fires via a pack, the compiled zone records the pack name in `requiredPacks`. The CEL host must register the corresponding host functions — celscript's own Go/wasm evaluator does this automatically.
+
+### `advanced-strings`
+
+Registers the `strings16.*` function namespace in the CEL host, providing UTF-16-indexed string operations. These are value-equivalent to JavaScript for all text including astral characters (where CEL's built-in `size(string)` and index-based methods diverge from JavaScript's UTF-16 model).
+
+| Capability unlocked | CEL form | Notes |
+|---|---|---|
+| `.length` on any `string` | `strings16.length(s)` | UTF-16 code-unit count — matches JavaScript `s.length` for all text including astral characters (e.g. `"a👋b".length === 4`). Domain assertions take precedence: if a domain assertion is also active, `.length` still lowers to `size()`. |
+
+**Host registration requirement:** a conforming CEL host must register `strings16.length(string) → int`. The celscript Go/wasm evaluator registers this function automatically when loaded. For custom cel-go environments:
+
+```go
+env, _ := cel.NewEnv(
+  // ...standard extensions...
+  cel.Function("strings16.length",
+    cel.Overload("strings16_length_string",
+      []*cel.Type{cel.StringType}, cel.IntType,
+      cel.UnaryBinding(func(v ref.Val) ref.Val {
+        s, ok := v.(types.String)
+        if !ok {
+          return types.NewErr("strings16.length expects a string")
+        }
+        n := 0
+        for _, r := range string(s) {
+          n += utf16.RuneLen(r)
+        }
+        return types.Int(n)
+      }),
+    ),
+  ),
+)
+```
+
+Phase 3b will add the remaining `strings16.*` methods: `codeUnitSlice`, `indexOf`, `lastIndexOf`, `split`, and others.
+
+---
+
 ## CEL runtime requirements
 
 The compiled CEL relies on three standard extension libraries being enabled on the host:
@@ -655,6 +704,8 @@ env, _ := cel.NewEnv(
 )
 ```
 
+Zones compiled with extension packs additionally require the pack's host functions (see [Extension packs](#extension-packs) above).
+
 ---
 
 ## Change log
@@ -663,6 +714,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-06-03 | `advanced-strings` pack — `strings16.length` ([#89](https://github.com/mike-north/celscript/issues/89) partial) | First extension pack with host functions. Enabling `compile(src, { packs: ["advanced-strings"] })` lowers `s.length` on a plain `string` to `strings16.length(s)` — UTF-16 code-unit count, value-equivalent to JavaScript `.length` for all text including astral / supplementary-plane characters (emoji, etc.). No BMP/ASCII domain assertion required. The compiled zone declares `advanced-strings` in `requiredPacks`; a conforming CEL host must register `strings16.length`. Without the pack (and without a domain assertion), `s.length` continues to reject with `PACK_REQUIRED` (`CEL023`). This is the first pack whose output requires host registration (P2 restatement from the extension-packs design is now active for zones that opt in). Partially addresses [#89](https://github.com/mike-north/celscript/issues/89) — remaining `strings16.*` methods follow in Phase 3b. |
 | 2026-06-03 | String base tier follow-up (Phase 2b) | **String relational ordering** (`<`/`<=`/`>`/`>=`): now lowers to CEL when both operands are statically BMP or ASCII (a `BmpString`/`AsciiString` field or `assumeStringDomain`). For BMP, UTF-16 code-unit order equals Unicode code-point order. Without both operands meeting the assertion, rejects with `PACK_REQUIRED` (`CEL023`). The zone records a `string-domain` precondition (deduped per domain value). **`toLowerCase`/`toUpperCase`/`trim`**: now lower to `lowerAscii()`/`upperAscii()`/`trim()` under a **stricter ASCII assertion** (`AsciiString` field or `assumeStringDomain: "ascii"`) — BMP is insufficient because JS does full-Unicode case mapping and whitespace trimming. Without an ASCII assertion, rejects with `PACK_REQUIRED` (`CEL023`). Extra arguments to these methods always reject with `DISALLOWED_SYNTAX`. Closes the ASCII portion of [#98](https://github.com/mike-north/celscript/issues/98). Both additions are purely additive unlocks of previously-rejected forms. |
 | 2026-06-01 | String base tier (Phase 2) | New `BmpString` / `AsciiString` refinement types (exported from `@mike-north/celscript-core`) and the `assumeStringDomain: "ascii" \| "bmp"` compile option let UTF-16-indexed string APIs lower to base CEL when the operand is statically guaranteed BMP/ASCII (where UTF-16 code units equal Unicode code points). **`.length`** lowers to `size()` under a domain assertion; without one it rejects with `PACK_REQUIRED` (`CEL023`). **Tightening (P1 correctness):** `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` previously lowered on a plain `string` but are UTF-16-vs-code-point divergent for astral text. They now **require** a domain assertion and reject without one (`CEL023`). Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. When a domain-asserted string op fires, the zone records a `string-domain` entry in `assumedPreconditions`. Structural rejections (reversed `substring` bounds, negative `slice` indices, etc.) are unchanged. String relational ordering (`<`/`>`) and ASCII `toLowerCase`/`toUpperCase`/`trim` remain deferred. |
 | 2026-05-31 | Value-equivalence gap sweep (G0–G6) | **G0** — `int()`/`uint()` JS reference now rounds half-away-from-zero (matching compiled `int(math.round(x))`); the spec already stated HALF_UP and the core reference implementation is now consistent. **G1** — `for-in` over a union-with-array-branch receiver rejected (JS yields index strings, CEL iterates values); `for-in` over a nullable/undefinable receiver rejected (JS no-op vs CEL runtime error); `in` over a union-with-array-branch receiver rejected (`CEL009`). **G2** — dynamic `number` arguments to `.charAt`, `.indexOf`/`.lastIndexOf` offset, `.substring`/`.slice` bounds now require `int(...)` wrapping (`uint(...)` is not accepted in string positions — CEL string functions have int-only overloads). **G3** — int-domain operands in `+`/`-`/`*`: an integer-literal sibling emits as CEL `int` (not `double`) so overloads match; mixing an int-domain operand with a non-integer-valued `double` is rejected; `/` always coerces int-domain operands via `double(...)`. **G4** — template `${null}` and `String(null)` emit `"null"` rather than calling CEL `string(null)` (which has no overload); `T\|null` slots emit `(v == null ? "null" : string(v))`. **G5** — `String(x)` and template `${x}` where `x` is a dynamic `number`/`double` are rejected (JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge; use `String(int(x))` for integer-decimal formatting). **G6** — `s.indexOf("", offset)` / `s.lastIndexOf("", offset)` with a static empty-search string and an explicit offset are rejected (JS clamps to length; CEL does not). See [`docs/js-cel-divergences.md`](./js-cel-divergences.md) for the residual `Array.includes(NaN)` and runtime `-0` cases (documented, not rejected). |

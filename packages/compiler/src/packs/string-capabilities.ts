@@ -1,15 +1,17 @@
 /**
- * Compiler-resident capability definitions for the string base tier (Phase 2).
+ * Compiler-resident capability definitions for the string base tier (Phase 2),
+ * plus the registry→dispatch assembly bridge added in Phase 3.
  *
  * Capabilities are consulted via the Phase 1 `chooseEnabler` dispatch. The
  * emitter (visit.ts) computes an `EnablerEnv` from the operand's static domain
  * + the enabled packs, picks the first applicable enabler, and acts on its
  * kind. `dispatch.ts` stays pure (no `ts.Node` coupling); lowering lives in
- * the emitter. No `pack` enabler exists yet — `advanced-strings` is Phase 3.
+ * the emitter.
  *
  * @see docs/superpowers/specs/2026-06-01-extension-packs-framework-design.md §5.2
  */
-import type { Capability } from "./dispatch.js";
+import { PACK_REGISTRY } from "./registry.js";
+import type { Capability, Enabler } from "./dispatch.js";
 
 /** `.length` on a string: base CEL `size()` is value-equivalent only when the
  *  operand is statically BMP/ASCII (so UTF-16 units == code points). */
@@ -62,3 +64,49 @@ export const STRING_ASCII_TRIM: Capability = {
   label: "ASCII whitespace trim",
   enablers: [{ kind: "domain-assertion", applies: (env) => env.asciiOk === true }],
 };
+
+/**
+ * Return exit phrases for packs (not yet enabled) that could enable
+ * `capabilityId`. Derived from `PACK_REGISTRY` at call time so it stays
+ * accurate as packs are added in future phases. Only packs NOT already in
+ * `enabledPacks` are listed — no point advertising something that's on.
+ *
+ * Used to augment `packRequiredDiagnostic` exit lists on a per-capability
+ * basis so that advanced-strings is only advertised at `.length` (the only
+ * capability it enables in Phase 3a), never at index-method or relational
+ * sites (which it does not yet enable).
+ */
+export function packExitsFor(capabilityId: string, enabledPacks: ReadonlySet<string>): string[] {
+  const exits: string[] = [];
+  for (const descriptor of PACK_REGISTRY.values()) {
+    if (descriptor.enables.includes(capabilityId) && !enabledPacks.has(descriptor.name)) {
+      exits.push(
+        `enable the \`${descriptor.name}\` pack (\`packs: ["${descriptor.name}"]\`) to accept arbitrary text`,
+      );
+    }
+  }
+  return exits;
+}
+
+/**
+ * Return `cap` with a `pack` enabler appended for each enabled pack whose
+ * descriptor lists `cap.id` in its `enables` array. This is the
+ * registry→dispatch bridge: `PackDescriptor.enables: CapabilityId[]` becomes
+ * `pack` Enablers on the capability, consulted by `chooseEnabler` after the
+ * base/domain enablers, preserving preference order:
+ *   base-conditional → domain-assertion → pack
+ *
+ * If no enabled pack declares the capability, the original capability object
+ * is returned unchanged (zero-allocation fast path).
+ */
+export function withPackEnablers(cap: Capability, enabledPacks: ReadonlySet<string>): Capability {
+  const packEnablers: Enabler[] = [];
+  for (const name of enabledPacks) {
+    const descriptor = PACK_REGISTRY.get(name);
+    if (descriptor?.enables.includes(cap.id) === true) {
+      packEnablers.push({ kind: "pack", packName: name, applies: (env) => env.packs.has(name) });
+    }
+  }
+  if (packEnablers.length === 0) return cap;
+  return { ...cap, enablers: [...cap.enablers, ...packEnablers] };
+}
