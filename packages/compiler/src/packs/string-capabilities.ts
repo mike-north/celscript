@@ -21,12 +21,43 @@ export const STRING_LENGTH: Capability = {
   enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
 };
 
-/** The index-exposing string methods (substring/slice/charAt/indexOf/lastIndexOf):
- *  UTF-16-indexed in JS, code-point-indexed in CEL, so value-equivalent only when
- *  the operand is statically BMP/ASCII. */
+/**
+ * The slice-returning index methods (`substring` / `slice` / `charAt`): UTF-16-indexed
+ * in JS, code-point-indexed in CEL. Value-equivalent only under a BMP/ASCII domain
+ * assertion — they **cannot** be pack-enabled.
+ *
+ * Why the pack wall: JS `substring`/`slice`/`charAt` can cut between a surrogate pair
+ * and return a lone-surrogate string (e.g. `"a👋b".substring(0,2)` → `"a\uD83D"`).
+ * Lone surrogates are not valid Unicode scalar values and have no valid CEL string
+ * representation, so a `strings16.*` host fn that matches JS semantics on such inputs
+ * cannot satisfy the P1 value-equivalence contract. This distinguishes them from
+ * `indexOf`/`lastIndexOf`, which return an int index (always representable) and are
+ * therefore split into `STRING_INDEX_QUERY`.
+ *
+ * @see docs/superpowers/specs/2026-06-01-extension-packs-framework-design.md §5.3
+ * @see docs/superpowers/plans/2026-06-03-advanced-strings-3b.md §"The P1 constraint"
+ */
 export const STRING_INDEXED_OP: Capability = {
   id: "string.indexed-op",
-  label: "UTF-16-indexed string method",
+  label: "UTF-16-indexed slice-returning string method (substring/slice/charAt)",
+  enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
+};
+
+/**
+ * `indexOf` / `lastIndexOf` on arbitrary text: these return a **UTF-16 code-unit
+ * index** (an int), not a substring, so the result is always a valid CEL int —
+ * there is no lone-surrogate representability problem. This makes them pack-enable-able
+ * via `strings16.indexOf` / `strings16.lastIndexOf` host functions that implement
+ * JS UTF-16 code-unit indexing semantics.
+ *
+ * Contrast with `STRING_INDEXED_OP` (`substring`/`slice`/`charAt`): those are
+ * slice-returning and remain domain-assertion-only (lone-surrogate wall).
+ *
+ * @see docs/superpowers/plans/2026-06-03-advanced-strings-3b.md §"The P1 constraint"
+ */
+export const STRING_INDEX_QUERY: Capability = {
+  id: "string.index-query",
+  label: "UTF-16 index query (indexOf/lastIndexOf)",
   enablers: [{ kind: "domain-assertion", applies: (env) => env.domainOk === true }],
 };
 
@@ -72,9 +103,13 @@ export const STRING_ASCII_TRIM: Capability = {
  * `enabledPacks` are listed — no point advertising something that's on.
  *
  * Used to augment `packRequiredDiagnostic` exit lists on a per-capability
- * basis so that advanced-strings is only advertised at `.length` (the only
- * capability it enables in Phase 3a), never at index-method or relational
- * sites (which it does not yet enable).
+ * basis so that advanced-strings is only advertised at sites whose capability
+ * it enables (`.length` → `string.length`; `indexOf`/`lastIndexOf` →
+ * `string.index-query`). It is deliberately NOT advertised at the slice-returning
+ * method sites (`STRING_INDEXED_OP` / `string.indexed-op`) because those cannot
+ * be pack-enabled due to the lone-surrogate representability wall, nor at the
+ * relational site (`STRING_RELATIONAL` / `string.relational`) by prior design
+ * decision.
  */
 export function packExitsFor(capabilityId: string, enabledPacks: ReadonlySet<string>): string[] {
   const exits: string[] = [];

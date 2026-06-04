@@ -9,7 +9,15 @@
 /** A CEL type name as it appears in a pack function signature, e.g. "string", "int", "list<string>". */
 export type CelType = string;
 
-/** A function a pack provides; the host must register it, the JS reference impl must match it. */
+/**
+ * A function a pack provides; the host must register it, the JS reference impl must match it.
+ *
+ * TODO: `params` is a flat list and cannot express optional or variadic arities.
+ * `strings16.indexOf`/`strings16.lastIndexOf` each have a 3-arg `fromIndex` overload
+ * that is only documented in `semantics` prose.  A future revision should add
+ * `optionalParams`/`variadicParam` fields (or a discriminated union) so multi-arity
+ * host fns are structurally expressible without relying on prose comments.
+ */
 export interface PackFn {
   /** Dotted name as emitted in CEL, e.g. "strings16.length". */
   readonly celName: string;
