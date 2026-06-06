@@ -276,25 +276,23 @@ JavaScript treats strings as sequences of UTF-16 code units and applies Unicode 
 
 | Concern | Today's status | Unlock tracking |
 |---|---|---|
-| **UTF-16 indexing & position** — JS counts/indexes by UTF-16 code unit; CEL by code point | **Partially addressed.** `s.length` on arbitrary text now lowers via the `advanced-strings` pack (shipped 2026-06-03; see [§ 10.8 Extension packs](./10-subset.md#108-extension-packs)). Remaining: `s[i]`, string relational ordering `<`/`<=`/`>`/`>=` on arbitrary text, and position-based methods without domain assertions (`.substring`, `.slice`, `.charAt`, `.indexOf`, `.lastIndexOf` on plain strings — these still require a BMP/ASCII domain assertion). | [#89](https://github.com/mike-north/celscript/issues/89) — Phase 3b will add `strings16.codeUnitSlice`, `strings16.indexOf`, `strings16.lastIndexOf`, `strings16.split` to the pack, covering the remaining index-based methods. `for-of` / `for-in` over a string and element indexing `s[i]` remain outside scope for now. |
+| **UTF-16 indexing & position** — JS counts/indexes by UTF-16 code unit; CEL by code point | **Partially addressed.** `s.length` (Phase 3a, 2026-06-03) and `s.indexOf` / `s.lastIndexOf` (Phase 3b, 2026-06-03 via the `advanced-strings` pack `string.index-query` capability) now lower on arbitrary text. Remaining: `s[i]` element indexing and `for-of` / `for-in` over strings remain out of scope. String relational ordering `<`/`<=`/`>`/`>=` is intentionally domain-only by prior decision. `.substring`, `.slice`, and `.charAt` are intentionally domain-only by design (lone-surrogate wall — they return a substring that can be a lone surrogate, which has no valid CEL string representation, so they cannot be pack-enabled). See [§ 10.8 Extension packs](./10-subset.md#108-extension-packs) and [§ 90.8](#908-extension-packs--phase-3b-strings16-completion). | [#89](https://github.com/mike-north/celscript/issues/89) |
 | **Unicode transformation algorithms** — JS whitespace set / case mapping differ from CEL/Go | **Partially addressed.** `toLowerCase`/`toUpperCase`/`trim` lower via the ASCII assertion (shipped Phase 2b, 2026-06-03). Remaining: full-Unicode (non-ASCII) case mapping and whitespace trimming. | [#98](https://github.com/mike-north/celscript/issues/98) — a future Unicode-case pack would register the JS-equivalent transformation functions as host functions, matching the `advanced-strings` pattern. |
 
 The ASCII/BMP-restricted refined-type path (domain assertions) and the extension-pack path are now both active for different operations; the domain-assertion path is cheaper (no host registration) and preferred when the domain is statically provable, while the pack path covers arbitrary text at the cost of host registration.
 
 ## 90.8 Extension packs — Phase 3b (`strings16.*` completion)
 
-**Status: planned.** Phase 3a shipped `strings16.length` (2026-06-03). Phase 3b will complete the `advanced-strings` pack with the remaining UTF-16-indexed primitives:
+Phase 3a shipped `strings16.length` (2026-06-03). Phase 3b shipped `strings16.indexOf` / `strings16.lastIndexOf` (2026-06-03) via the new `string.index-query` capability in the `advanced-strings` pack. The table below records what shipped, what is intentionally not being done, and what is genuinely deferred.
 
-| JS method | `strings16.*` form | Notes |
+| JS method | Status | Notes |
 |---|---|---|
-| `s.substring(start, end?)` on arbitrary text | `strings16.codeUnitSlice(s, start, end?)` | UTF-16-indexed slice; the current domain-assertion path lowers to `s.substring(…)` (code-point indexed) and stays preferred when the assertion is active. |
-| `s.slice(start, end?)` on arbitrary text | same — `codeUnitSlice` | negative indices still reject |
-| `s.charAt(i)` on arbitrary text | `strings16.charAt(s, i)` | returns the UTF-16 code unit at index i as a one- or two-code-unit string |
-| `s.indexOf(sub)` / `s.indexOf(sub, from)` | `strings16.indexOf(s, sub)` / `strings16.indexOf(s, sub, from)` | |
-| `s.lastIndexOf(sub)` / `s.lastIndexOf(sub, from)` | `strings16.lastIndexOf(s, sub)` / `strings16.lastIndexOf(s, sub, from)` | |
-| `s.split(sep)` | `strings16.split(s, sep)` | splits by UTF-16 boundaries; the current base `.split(sep)` (code-point indexed) remains for BMP-only text |
+| `s.indexOf(sub)` / `s.indexOf(sub, from)` | **Shipped** (Phase 3b, 2026-06-03) | `strings16.indexOf(s, sub)` / `strings16.indexOf(s, sub, from)` — UTF-16 code-unit semantics; enabled via `string.index-query` capability. |
+| `s.lastIndexOf(sub)` / `s.lastIndexOf(sub, from)` | **Shipped** (Phase 3b, 2026-06-03) | `strings16.lastIndexOf(s, sub)` / `strings16.lastIndexOf(s, sub, from)` — same. |
+| `s.substring(start, end?)` / `s.slice(start, end?)` / `s.charAt(i)` on arbitrary text | **Intentionally not pack-enabled (by design)** | These methods return a substring, which on astral text can be a lone surrogate. A lone surrogate is not a valid Unicode scalar value and has no valid CEL string representation — a `strings16.codeUnitSlice` or `strings16.charAt` host function cannot be value-equivalent to JS on such inputs (returning U+FFFD or erroring both violate P1). They remain BMP/ASCII-domain-only. This is not deferred work; it is a permanent design boundary. |
+| `s.split("")` (empty-separator, code-unit splitting) | **Deferred (minor)** | Non-empty-separator `split` already works on arbitrary text. Empty-separator code-unit splitting is a niche case; deferred. |
 
-The P2 restatement (host functions required for pack output) is already active from Phase 3a — Phase 3b extends it to additional methods without new design work.
+String relational ordering (`<`/`<=`/`>`/`>=`) on arbitrary text is intentionally domain-only by a prior design decision (not tracked here).
 
 ## Cross-references
 
