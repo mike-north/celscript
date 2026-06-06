@@ -19,10 +19,28 @@ const ADVANCED_STRINGS: PackDescriptor = {
       returns: "int",
       semantics: "JS s.length — UTF-16 code-unit count.",
     },
+    {
+      celName: "strings16.indexOf",
+      params: ["string", "string"],
+      returns: "int",
+      semantics:
+        "JS s.indexOf(search[, fromIndex]) — UTF-16 code-unit index of first occurrence of search in s, or -1 if not found. Optional UTF-16 code-unit fromIndex (clamped to [0, len]; defaults to 0).",
+    },
+    {
+      celName: "strings16.lastIndexOf",
+      params: ["string", "string"],
+      returns: "int",
+      semantics:
+        "JS s.lastIndexOf(search[, fromIndex]) — UTF-16 code-unit index of last occurrence of search in s, or -1 if not found. Optional UTF-16 code-unit fromIndex (clamped to [0, len]; default searches from the end).",
+    },
   ],
-  enables: ["string.length"],
+  enables: ["string.length", "string.index-query"],
   docsMatrix: [
     { capability: "string.length", unlocks: ["`s.length` on arbitrary/astral text"] },
+    {
+      capability: "string.index-query",
+      unlocks: ["`s.indexOf`/`s.lastIndexOf` on arbitrary/astral text (UTF-16 indices)"],
+    },
   ],
 };
 

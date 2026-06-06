@@ -123,13 +123,14 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | `String(x)` where `x` is a dynamic `number` / `double` (not an integer-valued literal and not wrapped in `int(...)` / `uint(...)`) | `CEL001 DISALLOWED_SYNTAX` — JavaScript `Number::toString` (ECMA-262 `Number::toString` algorithm) and CEL `string(double)` / Go `strconv.FormatFloat` diverge for large/small/scientific-notation numbers, `Infinity`, and `-0`. Use `String(int(x))` if integer semantics suffice — `string(int)` matches JS decimal formatting. |
 | `Number(x)`, or `Boolean(x)` where `x` is outside the statically safe operand set listed above | `CEL001 DISALLOWED_SYNTAX` — JavaScript constructor casts perform broad coercion, while CEL casts are typed runtime conversions |
 | String `.substr` | `CEL001 DISALLOWED_SYNTAX` — deprecated in JS, redirect to `.substring` or `.slice` |
-| String `.substring()`, `.slice()`, `.charAt()`, `.indexOf()`, `.lastIndexOf()` on a plain `string` without a domain assertion | `PACK_REQUIRED` (`CEL023`) — JavaScript indexes these methods by UTF-16 code unit while CEL indexes by Unicode code point; they diverge for astral characters. Assert the domain via a `BmpString` / `AsciiString` field type or the `assumeStringDomain` compile option. Once a domain assertion is present, the structural rejection rules below still apply. |
+| String `.substring()`, `.slice()`, `.charAt()` on a plain `string` without a domain assertion | `PACK_REQUIRED` (`CEL023`) — JavaScript indexes these methods by UTF-16 code unit while CEL indexes by Unicode code point; they diverge for astral characters. Assert the domain via a `BmpString` / `AsciiString` field type or the `assumeStringDomain` compile option. These methods are **not** pack-enabled — they return a substring, which on astral text can be a lone surrogate (no valid CEL string representation; lone-surrogate wall); they remain BMP/ASCII-domain-only. |
+| String `.indexOf()`, `.lastIndexOf()` on a plain `string` without a domain assertion **and** without the `advanced-strings` pack | `PACK_REQUIRED` (`CEL023`) — JavaScript indexes by UTF-16 code unit while CEL indexes by Unicode code point; they diverge for astral characters. Unlock by asserting a BMP/ASCII domain (lowers to base CEL method, records a `string-domain` precondition) **or** by enabling the `advanced-strings` pack (lowers to `strings16.indexOf` / `strings16.lastIndexOf` with UTF-16 semantics on arbitrary text). With a domain assertion active, the pack path is bypassed. |
 | String `.substring()` with no start index, extra arguments, a statically negative/fractional bound, statically reversed bounds, or string literal bounds that exceed the receiver length or cross an astral-code-point boundary | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/clamps/coerces/ignores/swaps bounds and indexes UTF-16 code units, while CEL requires explicit ordered non-negative character bounds |
 | String `.substring()`, `.slice()`, `.charAt()` with a dynamic (non-literal) `number` argument that is not wrapped in `int(...)` | `CEL001 DISALLOWED_SYNTAX` — CEL strings-extension overloads for index/bound arguments require `int`; a bare `number`/`double` (e.g. `ctx.n: number`) has no matching overload. Wrap in `int(ctx.n)`. `uint(...)` is NOT accepted in string index positions (CEL string functions have `int`-only overloads, unlike list indexing) |
 | String `.charAt()` with no index, extra arguments, a statically negative/fractional index, or a string literal index at/outside the receiver length or at an astral code point | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults to `0`, ignores extras, coerces fractions, returns `""`, or returns UTF-16 code units, while CEL requires exactly one valid character index |
 | String `.indexOf()` / `.lastIndexOf()` with no search string, extra arguments, or a statically negative/fractional offset | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/clamps offsets, while CEL requires an explicit search string and integer non-negative offset |
 | String `.indexOf(P, F)` / `.lastIndexOf(P, F)` with a dynamic (non-literal) `number` offset that is not wrapped in `int(...)` | `CEL001 DISALLOWED_SYNTAX` — same int-only overload requirement; wrap in `int(ctx.offset)` |
-| String `.indexOf("", F)` / `.lastIndexOf("", F)` where the search string is a static empty-string literal and an offset `F` is provided | `CEL001 DISALLOWED_SYNTAX` — JavaScript clamps the offset to the string length when searching for `""` (e.g. `"hello".indexOf("",10)` → `5`), while CEL returns the unclamped offset (`10`). Static empty-search without an offset continues to be accepted (both JS and CEL return `0` / `0`). |
+| String `.indexOf("", F)` / `.lastIndexOf("", F)` where the search string is a static empty-string literal and an offset `F` is provided, **without the `advanced-strings` pack** | `CEL001 DISALLOWED_SYNTAX` — JavaScript clamps the offset to the string length when searching for `""` (e.g. `"hello".indexOf("",10)` → `5`), while base CEL returns the unclamped offset (`10`). Static empty-search without an offset continues to be accepted (both JS and CEL return `0` / `0`). **With the `advanced-strings` pack**, `strings16.indexOf` / `strings16.lastIndexOf` clamp the offset exactly as JS does, so this form is accepted and lowers normally. |
 | String `.split()` without a statically known non-empty string-literal separator, with extra arguments, or with any explicit limit other than literal `0` | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores arguments, applies `ToUint32` to limits, truncates positive limits, and splits `""` by UTF-16 code units, while CEL uses different limit/Unicode semantics |
 | String `.replace()` without exactly two arguments, with a statically non-string search argument, or without a statically safe replacement literal | `CEL001 DISALLOWED_SYNTAX` — JavaScript coerces missing/non-string arguments, ignores extras, and expands `$` replacement tokens, while CEL requires string arguments, treats replacements literally, and treats a third argument as a replacement limit |
 | String `.slice()` with no start index, extra arguments, statically negative/fractional index, statically reversed bounds, or string literal bounds that exceed the receiver length or cross an astral-code-point boundary | `CEL001 DISALLOWED_SYNTAX` — JavaScript defaults/coerces/ignores/clamps arguments and indexes UTF-16 code units, but CEL `substring` requires explicit ordered non-negative character indices |
@@ -426,23 +427,26 @@ The `advanced-strings` pack provides UTF-16-indexed string operations via the `s
 **Pack descriptor:**
 - `name`: `"advanced-strings"`
 - `celNamespace`: `"strings16"`
-- `enables`: `["string.length"]`
+- `enables`: `["string.length", "string.index-query"]`
 
 **Capabilities unlocked:**
 
 | Capability | Lowering | Condition |
 |---|---|---|
 | `string.length` | `strings16.length(s)` | Pack enabled; no domain assertion active (domain assertion takes precedence and lowers to `size()`) |
+| `string.index-query` | `strings16.indexOf(s, sub[, from])` / `strings16.lastIndexOf(s, sub[, from])` | Pack enabled; no domain assertion active (domain assertion takes precedence and lowers to the base CEL method) |
 
 **Host registration requirement.** A conforming CEL host MUST register:
 
 ```
 strings16.length(string) → int
+strings16.indexOf(string, string) → int
+strings16.indexOf(string, string, int) → int
+strings16.lastIndexOf(string, string) → int
+strings16.lastIndexOf(string, string, int) → int
 ```
 
-where the implementation returns the number of UTF-16 code units (equivalent to JavaScript `s.length`). For supplementary-plane characters, this equals 2 per code point. The celscript Go/wasm evaluator registers this function automatically.
-
-Phase 3b will extend the pack with additional `strings16.*` methods.
+where each implementation uses UTF-16 code-unit semantics (equivalent to the corresponding JavaScript method). For supplementary-plane characters, code-unit indices differ from Unicode code-point indices. The celscript Go/wasm evaluator registers these functions automatically.
 
 ## Cross-references
 

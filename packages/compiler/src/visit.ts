@@ -26,6 +26,7 @@ import {
   STRING_ASCII_EXITS,
   STRING_ASCII_TRIM,
   STRING_DOMAIN_EXITS,
+  STRING_INDEX_QUERY,
   STRING_INDEXED_OP,
   STRING_LENGTH,
   STRING_RELATIONAL,
@@ -37,10 +38,15 @@ import {
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
   if (usedPacks.size === 0) return [];
   const resolved = resolvePacks([...usedPacks]);
-  // TODO (Phase 3b): once ALL pack-lowering sites are wired (index-op, relational,
-  // etc.), a name missing from PACK_REGISTRY here is an internal compiler bug —
-  // replace the defensive [...usedPacks] fallback with a throw or INTERNAL_UNHANDLED
-  // diagnostic. For now the fallback is still reachable via test fixtures.
+  // Phase 3b status: `string.index-query` (indexOf/lastIndexOf) is now pack-wired.
+  // Remaining intentionally-unwired sites:
+  //   - `string.indexed-op` (substring/slice/charAt): slice-returning, cannot be
+  //     pack-enabled due to the lone-surrogate representability wall (see plan
+  //     §"The P1 constraint" and string-capabilities.ts STRING_INDEXED_OP).
+  //   - `string.relational`: intentionally domain-assertion-only by prior design
+  //     decision (a future strings16.compare pack capability could lift it; not now).
+  // Once truly no site is unreachable, replace the defensive [...usedPacks] fallback
+  // with a throw or INTERNAL_UNHANDLED diagnostic. For now leave it as is.
   const names = resolved.ok ? [...resolved.enabled] : [...usedPacks];
   return names
     .map((name) => PACK_REGISTRY.get(name))
@@ -1319,9 +1325,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           domainOk: sliceDomain !== undefined,
           packs: ctx.enabledPacks,
         });
-        // TODO (Phase 3b): when `advanced-strings` adds a `pack` enabler to
-        // STRING_INDEXED_OP, handle `sliceEnabler?.kind === "pack"` here
-        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
+        // `.slice()` is slice-returning and cannot be pack-enabled. JS
+        // `slice`/`substring`/`charAt` can cut between a surrogate pair and return
+        // a lone-surrogate string (e.g. `"a👋b".slice(0,2)` → `"a\uD83D"`). Lone
+        // surrogates have no valid CEL string representation, so no pack host fn can
+        // be value-equivalent to JS on such inputs — a permanent domain-only wall.
+        // `indexOf`/`lastIndexOf` (return an int, always representable) are wired to
+        // the pack via `STRING_INDEX_QUERY`; this site is intentionally not.
+        // See plan §"The P1 constraint" and string-capabilities.ts STRING_INDEXED_OP.
         if (!(sliceEnabler?.kind === "domain-assertion" && sliceDomain !== undefined)) {
           ctx.diagnostics.push(
             packRequiredDiagnostic(
@@ -1917,24 +1928,102 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       // domain assertion. Boolean methods and split are not in this set.
       if (STRING_INT_INDEX_METHODS.has(method)) {
         const indexedDomain = stringDomainOf(ctx.checker, target, ctx);
-        const indexedEnabler = chooseEnabler(STRING_INDEXED_OP, {
-          domainOk: indexedDomain !== undefined,
-          packs: ctx.enabledPacks,
-        });
-        // TODO (Phase 3b): when `advanced-strings` adds a `pack` enabler to
-        // STRING_INDEXED_OP, handle `indexedEnabler?.kind === "pack"` here
-        // (emit `strings16.*` + ctx.usedPacks.add(...)) before rejecting.
-        if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
-          ctx.diagnostics.push(
-            packRequiredDiagnostic(
-              `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
-              [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_INDEXED_OP.id, ctx.enabledPacks)],
-              { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
-            ),
+
+        if (STRING_INDEX_QUERY_METHODS.has(method)) {
+          // `indexOf` / `lastIndexOf`: return an int index (always a valid CEL int —
+          // no lone-surrogate representability issue), so they CAN be pack-enabled.
+          // Use STRING_INDEX_QUERY which carries both domain-assertion and pack enablers.
+          const indexQueryEnabler = chooseEnabler(
+            withPackEnablers(STRING_INDEX_QUERY, ctx.enabledPacks),
+            { domainOk: indexedDomain !== undefined, packs: ctx.enabledPacks },
           );
-          return EMPTY_FRAGMENT;
+          if (indexQueryEnabler?.kind === "domain-assertion" && indexedDomain !== undefined) {
+            // Domain path: base-CEL method form, record the precondition. Falls through
+            // to the shared validateStringMethodBounds + arg-emit code below.
+            recordStringDomainPrecondition(ctx, indexedDomain);
+          } else if (indexQueryEnabler?.kind === "pack") {
+            // Pack path: emit function form `strings16.<method>(target, args…)`,
+            // mirroring the strings16.length lowering at the .length site.
+            // Arg validation (validateStringMethodBounds) and int-coercion still apply —
+            // the pack changes indexing semantics, NOT argument typing. Pass
+            // indexQueryPackPath=true so the G6 empty-search-plus-offset rejection is
+            // suppressed: strings16.* clamp the offset just as JS does (no divergence here).
+            if (!validateStringMethodBounds(method, node, target, ctx, true)) {
+              return EMPTY_FRAGMENT;
+            }
+            const argFrags: Fragment[] = [];
+            for (const arg of node.arguments) {
+              if (ts.isArrowFunction(arg)) {
+                ctx.diagnostics.push(
+                  diag(
+                    DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+                    `\`.${method}()\` takes value arguments, not a callback.`,
+                    arg,
+                  ),
+                );
+                return EMPTY_FRAGMENT;
+              }
+              // Mirror the shared-path int-unwrap gate (~2046): method-gated so
+              // only indexOf/lastIndexOf arguments are unwrapped (not search strings).
+              const isIntIndexArg =
+                STRING_INT_INDEX_METHODS.has(method) && isIntOrUintCallExpr(arg);
+              const emitArg = isIntIndexArg ? unwrapTransparentExpression(arg) : arg;
+              argFrags.push(emit(emitArg, ctx));
+            }
+            ctx.usedPacks.add(indexQueryEnabler.packName);
+            const celNamespace =
+              PACK_REGISTRY.get(indexQueryEnabler.packName)?.celNamespace ??
+              indexQueryEnabler.packName;
+            const targetCel = emit(target, ctx);
+            // Function form: receiver becomes the first argument, matching how
+            // strings16.length(s) is emitted rather than s.length().
+            return wrap(
+              compose(
+                celNamespace,
+                `.${method}(`,
+                joinArgs([targetCel, ...argFrags]),
+                ")",
+              ),
+              locOf(node),
+            );
+          } else {
+            ctx.diagnostics.push(
+              packRequiredDiagnostic(
+                `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+                [
+                  ...STRING_DOMAIN_EXITS,
+                  ...packExitsFor(STRING_INDEX_QUERY.id, ctx.enabledPacks),
+                ],
+                { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+              ),
+            );
+            return EMPTY_FRAGMENT;
+          }
+        } else {
+          // `substring` / `charAt`: slice-returning, cannot be pack-enabled.
+          // JS `substring`/`charAt` can produce lone-surrogate strings when the input
+          // contains astral characters (e.g. `"a👋b".substring(0,2)` → `"a\uD83D"`).
+          // Lone surrogates have no valid CEL string representation, so no pack host fn
+          // can be value-equivalent to JS on such inputs — a permanent domain-only wall.
+          // `packExitsFor(STRING_INDEXED_OP.id, …)` returns [] because no pack enables
+          // this capability, so the diagnostic will not advertise advanced-strings.
+          // See STRING_INDEXED_OP in string-capabilities.ts and plan §"The P1 constraint".
+          const indexedEnabler = chooseEnabler(STRING_INDEXED_OP, {
+            domainOk: indexedDomain !== undefined,
+            packs: ctx.enabledPacks,
+          });
+          if (!(indexedEnabler?.kind === "domain-assertion" && indexedDomain !== undefined)) {
+            ctx.diagnostics.push(
+              packRequiredDiagnostic(
+                `\`.${method}()\` on arbitrary text (UTF-16 indexing diverges from CEL code points)`,
+                [...STRING_DOMAIN_EXITS, ...packExitsFor(STRING_INDEXED_OP.id, ctx.enabledPacks)],
+                { start: node.expression.name.getStart(), end: node.expression.name.getEnd() },
+              ),
+            );
+            return EMPTY_FRAGMENT;
+          }
+          recordStringDomainPrecondition(ctx, indexedDomain);
         }
-        recordStringDomainPrecondition(ctx, indexedDomain);
       }
       if (!validateStringMethodBounds(method, node, target, ctx)) {
         return EMPTY_FRAGMENT;
@@ -2164,6 +2253,17 @@ function validateStringMethodBounds(
   node: ts.CallExpression,
   target: ts.Expression,
   ctx: EmitContext,
+  /**
+   * When `true`, the caller is the index-query **pack** path (strings16.*),
+   * not the base-CEL domain-assertion path. The pack's `strings16.indexOf` /
+   * `strings16.lastIndexOf` host fns replicate JS clamping semantics exactly
+   * (verified: `strings16.indexOf("hello","",10)` → 5), so the G6 rejection
+   * (empty-search-plus-offset diverges on base CEL) must NOT fire on the pack
+   * path — that form is correctly lowered here. All other checks (arity,
+   * validateStringValueArgument, validateStringIndexArgument) still apply
+   * because the pack changes indexing semantics, not argument typing.
+   */
+  indexQueryPackPath = false,
 ): boolean {
   // `.trim()` is handled by the domain-gated guard in `emitCall` before
   // this preflight runs (see the `method === "trim"` branch alongside the
@@ -2332,11 +2432,15 @@ function validateStringMethodBounds(
     }
     const [, offset] = node.arguments;
     // G6: when the search string is a static empty-string literal AND an offset is
-    // present, the JS and CEL behaviors diverge: JavaScript clamps the offset to the
-    // string length (`"hello".indexOf("", 10)` → `5`), while CEL (cel-go) returns the
-    // offset unchanged (`10`). Reject this form to preserve value equivalence.
-    // The no-offset form (`s.indexOf("")`) is fine — both return 0 / string length.
-    if (search && offset && staticStringLiteralValue(search) === "") {
+    // present, the JS and base-CEL behaviors diverge: JavaScript clamps the offset
+    // to the string length (`"hello".indexOf("", 10)` → `5`), while CEL (cel-go)
+    // returns the offset unchanged (`10`). Reject this form on the base-CEL
+    // (domain-assertion) path to preserve value equivalence.
+    //
+    // On the pack path (`indexQueryPackPath = true`) this check is skipped because
+    // `strings16.indexOf`/`strings16.lastIndexOf` replicate JS clamping semantics
+    // exactly — the divergence that G6 guards against does not exist there.
+    if (!indexQueryPackPath && search && offset && staticStringLiteralValue(search) === "") {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
@@ -3089,6 +3193,14 @@ const STRING_INT_INDEX_METHODS: ReadonlySet<string> = new Set([
   "indexOf",
   "lastIndexOf",
 ]);
+
+// The subset of STRING_INT_INDEX_METHODS that return a UTF-16 code-unit *index*
+// (an int — always a valid CEL int, no representability issue). These can be
+// pack-enabled via `strings16.indexOf` / `strings16.lastIndexOf`.
+// The slice-returning methods (substring/slice/charAt) are NOT here because they
+// cannot be pack-enabled: see STRING_INDEXED_OP in string-capabilities.ts and
+// the lone-surrogate wall in plan §"The P1 constraint".
+const STRING_INDEX_QUERY_METHODS: ReadonlySet<string> = new Set(["indexOf", "lastIndexOf"]);
 
 function isTransparentNumericParent(node: ts.Node): boolean {
   if (
@@ -6567,7 +6679,10 @@ function validateRelationalComparison(node: ts.BinaryExpression, ctx: EmitContex
           domainOk: leftDomain !== undefined && rightDomain !== undefined,
           packs: ctx.enabledPacks,
         });
-        // TODO (Phase 3b): handle a `pack` enabler for string relational here.
+        // Relational ordering is intentionally domain-assertion-only by prior design
+        // decision. A future `strings16.compare` pack capability could lift this; that
+        // is explicitly out of scope for Phase 3b. No pack enabler is appended to
+        // STRING_RELATIONAL, so withPackEnablers is not called here.
         if (
           enabler?.kind === "domain-assertion" &&
           leftDomain !== undefined &&

@@ -8400,3 +8400,268 @@ describe("compile — advanced-strings pack: .length (Phase 3a)", () => {
     expect(r.zones[0]?.cel).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Phase 3b — advanced-strings pack: indexOf / lastIndexOf lowering
+// ---------------------------------------------------------------------------
+
+describe("compile — advanced-strings pack: indexOf/lastIndexOf (Phase 3b)", () => {
+  // --- Pack path: plain string (no domain) + advanced-strings enabled ---
+
+  it("lowers s.indexOf(x) on a plain string to strings16.indexOf(s, x) when advanced-strings is enabled", () => {
+    // Hand-derived: receiver → first arg, method name preserved, celNamespace = "strings16".
+    // strings16.indexOf(s, "x") — function form, no base-CEL method form.
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("x")', ["advanced-strings"]);
+    expect(r.zones[0]?.cel).toBe('strings16.indexOf(s, "x")');
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  it("lowers s.lastIndexOf(x) on a plain string to strings16.lastIndexOf(s, x)", () => {
+    // Hand-derived: same pattern as indexOf.
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.lastIndexOf("x")',
+      ["advanced-strings"],
+    );
+    expect(r.zones[0]?.cel).toBe('strings16.lastIndexOf(s, "x")');
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  it("lowers s.lastIndexOf(x, n) with a fromIndex to strings16.lastIndexOf(s, x, n)", () => {
+    // Hand-derived: three-argument form; fromIndex is an int literal so no int() wrapper.
+    // strings16.lastIndexOf(s, "x", 5)
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.lastIndexOf("x", 5)',
+      ["advanced-strings"],
+    );
+    expect(r.zones[0]?.cel).toBe('strings16.lastIndexOf(s, "x", 5)');
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  it("lowers s.indexOf(x, n) with a fromIndex to strings16.indexOf(s, x, n)", () => {
+    // Hand-derived: strings16.indexOf(s, "y", 3)
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.indexOf("y", 3)',
+      ["advanced-strings"],
+    );
+    expect(r.zones[0]?.cel).toBe('strings16.indexOf(s, "y", 3)');
+  });
+
+  it("includes advanced-strings in requiredPacks manifest when indexOf is lowered via the pack", () => {
+    // Verifies the usedPacks → packRequirementsFor pipeline.
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("x")', ["advanced-strings"]);
+    const rp = r.zones[0]?.requiredPacks ?? [];
+    expect(rp.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  // --- Regression: domain path still intact without the pack ---
+
+  it("domain path: s.indexOf(x) on a BmpString still lowers to base-CEL s.indexOf(x) + records precondition (no pack)", () => {
+    // This is the regression guard: the domain-assertion path must not be broken
+    // by the capability split. Without the pack, a BmpString domain still resolves.
+    // Hand-derived: base-CEL method form, no function form.
+    const r = compileTypedWithBrands("{ s: BmpString }", 'ctx.s.indexOf("x")');
+    expect(r.zones[0]?.cel).toBe('s.indexOf("x")');
+    expect(r.zones[0]?.requiredPacks.length).toBe(0);
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("domain path: s.lastIndexOf(x) on a plain string under assumeStringDomain still lowers to base-CEL method form", () => {
+    // The domain-assertion enabler fires before the pack enabler; even with the pack
+    // enabled, BMP/ASCII domain assertion produces the cheaper base-CEL form.
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.lastIndexOf("x")', undefined, "bmp");
+    expect(r.zones[0]?.cel).toBe('s.lastIndexOf("x")');
+    expect(r.zones[0]?.assumedPreconditions.some((p) => p.kind === "string-domain")).toBe(true);
+  });
+
+  it("prefers domain-assertion over pack even when advanced-strings is enabled (indexOf, BmpString)", () => {
+    // Preference order: domain-assertion fires before pack. A BmpString with the pack
+    // enabled must still lower to base-CEL method form (no strings16 prefix, no requiredPacks).
+    const r = compileTypedWithBrands("{ s: BmpString }", 'ctx.s.indexOf("x")', ["advanced-strings"]);
+    expect(r.zones[0]?.cel).toBe('s.indexOf("x")');
+    expect(r.zones[0]?.requiredPacks.length).toBe(0);
+  });
+
+  // --- Negative: indexOf/lastIndexOf still rejected with no pack, no domain ---
+
+  it("indexOf on a plain string with no domain and no pack still rejects (CEL023) and mentions advanced-strings", () => {
+    // Without the pack or a domain, the diagnostic now advertises advanced-strings as an exit
+    // (because advanced-strings enables "string.index-query").
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("x")');
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d?.message).toMatch(/advanced-strings/);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("lastIndexOf on a plain string with no domain and no pack still rejects (CEL023) and mentions advanced-strings", () => {
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.lastIndexOf("x")');
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d).toBeDefined();
+    expect(d?.message).toMatch(/advanced-strings/);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // --- Negative (the wall): slice-returning ops reject even with advanced-strings ---
+
+  it("substring on a plain string STILL rejects (CEL023) even with advanced-strings enabled", () => {
+    // The lone-surrogate wall: substring is slice-returning and cannot be pack-enabled.
+    // STRING_INDEXED_OP is not in advanced-strings.enables, so packExitsFor returns []
+    // and the diagnostic does NOT advertise advanced-strings.
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      "ctx.s.substring(0, 2)",
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    // advanced-strings must NOT appear in the exit — it does not enable STRING_INDEXED_OP.
+    expect(d?.message).not.toMatch(/advanced-strings/);
+  });
+
+  it("slice on a plain string STILL rejects (CEL023) even with advanced-strings enabled", () => {
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      "ctx.s.slice(0, 2)",
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d?.message).not.toMatch(/advanced-strings/);
+  });
+
+  it("charAt on a plain string STILL rejects (CEL023) even with advanced-strings enabled", () => {
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.charAt(0)", ["advanced-strings"]);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.PACK_REQUIRED)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.PACK_REQUIRED);
+    expect(d?.message).not.toMatch(/advanced-strings/);
+  });
+
+  // --- Negative: arg typing unchanged under the pack ---
+
+  it("rejects indexOf with a non-int dynamic fromIndex even when advanced-strings is enabled", () => {
+    // Arg typing is unchanged by the pack; a dynamic number must be wrapped in int().
+    // The domain gate fires before arg validation, so this tests that the pack path
+    // also preserves the fromIndex int() requirement from validateStringMethodBounds.
+    const r = compileTypedWithBrands(
+      "{ s: string; n: number }",
+      'ctx.s.indexOf("x", ctx.n)',
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects lastIndexOf with a non-int dynamic fromIndex even when advanced-strings is enabled", () => {
+    const r = compileTypedWithBrands(
+      "{ s: string; n: number }",
+      'ctx.s.lastIndexOf("x", ctx.n)',
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects indexOf with a missing search string even when advanced-strings is enabled", () => {
+    // validateStringMethodBounds still enforces minimum arity.
+    const r = compileTypedWithBrands("{ s: string }", "ctx.s.indexOf()", ["advanced-strings"]);
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // Strengthen: the non-int fromIndex rejection is for the int() reason, not something else.
+
+  it("rejects indexOf with non-int fromIndex: diagnostic references int() requirement and no strings16 is emitted", () => {
+    // Hand-derived: validateStringIndexArgument fires and says "fromIndex position requires an
+    // integer … Wrap in `int(...)`". The result must be null (rejection) so strings16.indexOf
+    // was NOT emitted — the rejection is specifically for argument typing, not a different gate.
+    const r = compileTypedWithBrands(
+      "{ s: string; n: number }",
+      'ctx.s.indexOf("x", ctx.n)',
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    // The message must reference the int() requirement: it says "requires an integer"
+    // and "Wrap in `int(...)`" — match on "int(" which is in the "int(...)" suggestion.
+    expect(d?.message).toMatch(/int\(/);
+    // No CEL was emitted — strings16.indexOf was NOT lowered.
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects lastIndexOf with non-int fromIndex: diagnostic references int() requirement and no strings16 is emitted", () => {
+    const r = compileTypedWithBrands(
+      "{ s: string; n: number }",
+      'ctx.s.lastIndexOf("x", ctx.n)',
+      ["advanced-strings"],
+    );
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    // Same: the message says "requires an integer" and mentions "int(...)" as the fix.
+    expect(d?.message).toMatch(/int\(/);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  // --- Finding 1 fix: empty-search + offset is now ACCEPTED on the pack path ---
+
+  it("POSITIVE (Finding 1): s.indexOf('', 5) with advanced-strings lowers to strings16.indexOf(s, '', 5)", () => {
+    // Hand-derived: strings16.indexOf replicates JS clamping semantics, so
+    // `s.indexOf("", 5)` → `strings16.indexOf(s, "", 5)`.
+    // The G6 rejection (base-CEL diverges) must NOT fire on the pack path.
+    // Expected CEL: strings16.indexOf(s, "", 5)
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.indexOf("", 5)',
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toBe('strings16.indexOf(s, "", 5)');
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  it("POSITIVE (Finding 1): s.lastIndexOf('', 5) with advanced-strings lowers to strings16.lastIndexOf(s, '', 5)", () => {
+    // Hand-derived: same semantics as indexOf but reversed search direction.
+    // strings16.lastIndexOf replicates JS clamping, so G6 does not apply.
+    // Expected CEL: strings16.lastIndexOf(s, "", 5)
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.lastIndexOf("", 5)',
+      ["advanced-strings"],
+    );
+    expect(r.diagnostics).toHaveLength(0);
+    expect(r.zones[0]?.cel).toBe('strings16.lastIndexOf(s, "", 5)');
+    expect(r.zones[0]?.requiredPacks.some((p) => p.name === "advanced-strings")).toBe(true);
+  });
+
+  // --- Regression: G6 skip is pack-scoped, not global ---
+
+  it("REGRESSION (Finding 1): s.indexOf('', 5) WITHOUT the pack but under BMP domain is still rejected (G6 base-CEL divergence)", () => {
+    // Without the pack, base CEL indexOf("", offset) diverges from JS (no clamping).
+    // The G6 rejection must still fire on the domain-assertion (base-CEL) path.
+    const r = compileTypedWithBrands("{ s: string }", 'ctx.s.indexOf("", 5)', undefined, "bmp");
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    // Message must reference the clamping divergence (G6 check), not some other rejection.
+    expect(d?.message).toMatch(/clamp/);
+    expect(d?.message).toMatch(/CEL/);
+  });
+
+  it("REGRESSION (Finding 1): s.lastIndexOf('', 5) WITHOUT the pack but under BMP domain is still rejected (G6 base-CEL divergence)", () => {
+    const r = compileTypedWithBrands(
+      "{ s: string }",
+      'ctx.s.lastIndexOf("", 5)',
+      undefined,
+      "bmp",
+    );
+    expect(r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+    const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+    expect(d?.message).toMatch(/clamp/);
+    expect(d?.message).toMatch(/CEL/);
+  });
+});
