@@ -54,7 +54,7 @@ if (result.diagnostics.some((d) => d.severity === "error")) {
 | `fileName` | `string` | `"/input.ts"` | Synthetic filename used in diagnostics |
 | `host` | `"auto" \| "node" \| "browser"` | `"auto"` | Compiler host: `"node"` wraps `ts.createCompilerHost` (full `lib.es*.d.ts`); `"browser"` uses a minimal synthetic lib (Array, ReadonlyArray, Record); `"auto"` detects from `ts.sys` |
 | `additionalFiles` | `Record<string, string>` | — | In-memory source files keyed by absolute virtual path; used for `celFn` helpers and in-browser playgrounds |
-| `packs` | `string[]` | `[]` | Extension pack names the target CEL runtime registers (e.g. `["strings16"]`) |
+| `packs` | `string[]` | `[]` | Extension pack names the target CEL runtime registers (e.g. `["advanced-strings"]`, which enables the `strings16.*` host functions) |
 | `assumeStringDomain` | `"bmp" \| "ascii"` | — | Assert all string context values are BMP/ASCII; unlocks `.length`, `.substring`, etc. |
 
 ### `CompileResult`
@@ -119,9 +119,9 @@ const result = compile(zoneSource, {
 ### Checking required runtime extensions
 
 ```ts
-const result = compile(source, { packs: ["strings16"] });
+const result = compile(source, { packs: ["advanced-strings"] });
 for (const pack of result.zones[0]?.requiredPacks ?? []) {
-  console.log(pack.name); // e.g. "strings16"
+  console.log(pack.name); // e.g. "advanced-strings"
 }
 ```
 

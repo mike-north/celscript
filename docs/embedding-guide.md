@@ -198,10 +198,10 @@ func NewEnv(vars ...cel.EnvOption) (*cel.Env, error) {
 
 ### Checking required packs at compile time
 
-If your runtime has extension packs beyond the base three (e.g. `strings16` for Unicode-aware string operations), declare them in the `packs` compile option:
+If your runtime has extension packs beyond the base three (e.g. `advanced-strings`, which registers the `strings16.*` host functions for JS-compatible UTF-16 string operations), declare them in the `packs` compile option:
 
 ```ts
-const result = compile(source, { packs: ["strings16"] });
+const result = compile(source, { packs: ["advanced-strings"] });
 ```
 
 The compiler will emit a `CEL023 PACK_REQUIRED` diagnostic for any operation that requires a pack the author didn't request. Inspect `zone.requiredPacks` to understand what your emitted CEL depends on:
