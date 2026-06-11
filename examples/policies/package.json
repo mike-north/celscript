@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-example-policies",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Sample celscript policies used as fixtures and demo content",
   "type": "module",

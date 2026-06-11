@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-analyzer",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Extracts the outer decision tree from a celscript zone for visualization",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",

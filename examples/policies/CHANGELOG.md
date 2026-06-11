@@ -1,0 +1,11 @@
+# @mike-north/celscript-example-policies
+
+## 0.0.1
+
+### Patch Changes
+
+- Updated dependencies [a3b5fc3]
+- Updated dependencies [d93d805]
+- Updated dependencies [6ae786d]
+- Updated dependencies [e830bb5]
+  - @mike-north/celscript-core@0.1.0
