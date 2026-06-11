@@ -9344,6 +9344,13 @@ function tryFoldTailRecursion(
       }
       substitutions.set(paramSymbol, callable);
     } else {
+      // The value slot becomes a cel.bind name wrapped around the folded
+      // macro — same identifier rules as every other binding name. The
+      // helper's parameter lives in another file, so anchor at the call-
+      // site argument.
+      if (!validateCelBindingName(slot.name, `helper \`${helper.name}\` parameter`, arg, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       valueBindings.push({ name: slot.name, source: arg });
     }
   }
@@ -9558,6 +9565,14 @@ function inlineSubstitutedFunctionParam(
           p,
         ),
       );
+      return EMPTY_FRAGMENT;
+    }
+    // The predicate's parameter becomes a cel.bind name inside the folded
+    // macro — same identifier rules as every other binding name. An inline
+    // arrow's parameter lives in the zone, so the anchor is directly
+    // actionable; a helper-by-name predicate anchors at its parameter and
+    // the fold's diagnostic rewrite hoists it to the call site.
+    if (!validateCelBindingName(p.name.text, "inlined predicate parameter", p.name, ctx)) {
       return EMPTY_FRAGMENT;
     }
     paramBindings.push({ name: p.name.text, source: a });

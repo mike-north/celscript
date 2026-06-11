@@ -9010,3 +9010,72 @@ describe("compile — CEL identifier grammar for binding names and context field
     );
   });
 });
+
+describe("compile — tail-call fold parameter names obey the CEL identifier rules", () => {
+  // The fold path binds extra value-typed helper parameters and inlined
+  // predicate-arrow parameters as cel.bind names without going through the
+  // regular helper-parameter validation (regression: a value param named
+  // `loop` emitted `cel.bind(loop, limit, …)` — unparseable CEL).
+  const FOLD_VALUE_HELPER =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const anyAbove = celFn((xs: number[], loop: number): boolean => {\n` +
+    `  if (xs.length === 0) return false;\n` +
+    `  const [head, ...tail] = xs;\n` +
+    `  if (head > loop) return true;\n` +
+    `  return anyAbove(tail, loop);\n` +
+    `});`;
+  const FOLD_PRED_HELPER =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const anyMatching = celFn((xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+    `  if (xs.length === 0) return false;\n` +
+    `  const [head, ...tail] = xs;\n` +
+    `  if (pred(head)) return true;\n` +
+    `  return anyMatching(tail, pred);\n` +
+    `});`;
+
+  it("rejects value-typed extra parameters named with CEL reserved words", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyAbove } from "./helpers";\n` +
+        `export type Ctx = { items: number[]; limit: number };\n` +
+        `export default expr<Ctx>((ctx) => anyAbove(ctx.items, ctx.limit));`,
+      { additionalFiles: { "/helpers.ts": FOLD_VALUE_HELPER } },
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects inlined predicate-arrow parameters named with CEL reserved words", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyMatching } from "./helpers";\n` +
+        `export type Ctx = { items: number[] };\n` +
+        `export default expr<Ctx>((ctx) => anyMatching(ctx.items, (loop: number) => loop > 1));`,
+      { additionalFiles: { "/helpers.ts": FOLD_PRED_HELPER } },
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects fold parameter names outside the CEL identifier grammar", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyMatching } from "./helpers";\n` +
+        `export type Ctx = { items: number[] };\n` +
+        `export default expr<Ctx>((ctx) => anyMatching(ctx.items, ($x: number) => $x > 1));`,
+      { additionalFiles: { "/helpers.ts": FOLD_PRED_HELPER } },
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+});
