@@ -3,7 +3,7 @@ import { isInsideExprZone } from "../utils/is-cel-zone.js";
 
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
-    `https://github.com/celscript/celscript/blob/main/packages/eslint-plugin/docs/rules/${name}.md`,
+    `https://github.com/mike-north/celscript/blob/main/packages/eslint-plugin/docs/rules/${name}.md`,
 );
 
 const INT64_MAX = 9223372036854775807n; // 2^63 - 1
