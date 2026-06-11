@@ -269,6 +269,19 @@ interface EmitContext {
    */
   inliningStack?: Set<string>;
   /**
+   * Trivial-argument substitutions for celFn parameters: param name → the
+   * argument's emitted CEL text plus the call-site argument's source
+   * location, as a stack per name (nested helpers may reuse a parameter
+   * name). Consulted by identifier emission AFTER `boundIdentifiers` — a
+   * bound name always wins, so any inner construct that rebinds the name
+   * (macro callback, const, nested helper bind) masks the substitution
+   * automatically. The stored location attributes every substituted
+   * occurrence to the call-site argument: sourcemaps serve runtime-error
+   * attribution, and the substituted text IS the argument's value source.
+   * Populated lazily.
+   */
+  bindingAliases?: Map<string, { cel: string; loc: SourceLocation }[]>;
+  /**
    * Function-typed celFn parameter substitutions for Phase 2 of the
    * tail-call recursion fold (issue #3). When the macro predicate
    * contains a call to a function-typed helper parameter (`pred(head)`
@@ -420,6 +433,13 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
   if (ts.isIdentifier(node)) {
     if (ctx.boundIdentifiers.has(node.text)) {
       return frag(node.text, locOf(node));
+    }
+    // Trivial-argument substitution for celFn parameters. Checked AFTER
+    // boundIdentifiers so any rebinding of the name masks the alias.
+    const aliasStack = ctx.bindingAliases?.get(node.text);
+    const aliasTarget = aliasStack?.[aliasStack.length - 1];
+    if (aliasTarget !== undefined) {
+      return frag(aliasTarget.cel, aliasTarget.loc);
     }
     if (node.text === ctx.contextParamName) {
       ctx.diagnostics.push(
@@ -4507,6 +4527,16 @@ function emitWithBindingsAround(
   try {
     const inner = emitWithBindingsAround(rest, bodyEmitter, ctx);
     if (inner === null) return null;
+    // Identity-bind elision: when the initializer's emitted CEL is exactly
+    // the bound name, the bind would shadow that name with its own value —
+    // the wrapper adds nothing. This is the shape every context destructure
+    // produces (`const { user } = ctx` → init strips to `user`), as well as
+    // same-name const aliases and same-name IIFE/helper arguments. Body
+    // references resolve to the same outer entity either way, so eliding
+    // is value-preserving.
+    if (init.cel === first.name) {
+      return inner;
+    }
     // Synthesized cel.bind scaffolding — name `__tN` and the call itself
     // have no user-typed counterpart, so emit as `lit`. The init
     // fragment retains its own attribution, and the whole binding is
@@ -5215,11 +5245,25 @@ function emitIIFE(
   }
 
   const body = arrow.body;
-  const result = emitWithBindingsAround(
+  let result = emitWithBindingsAround(
     bindings,
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
     ctx
   );
+  // The TS call was atomic; if the lowering produced a bare non-atomic
+  // body (identity-elided binds / substituted parameters) whose loosest
+  // top-level operator binds no tighter than the surrounding context,
+  // parenthesize to preserve the source's grouping (regression:
+  // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
+  if (result !== null) {
+    const contextTier = callSiteContextTier(call);
+    if (contextTier !== null) {
+      const bodyTier = celLoosestTopLevelTier(result.cel);
+      if (bodyTier !== null && bodyTier <= contextTier) {
+        result = compose("(", result, ")");
+      }
+    }
+  }
   return result ?? EMPTY_FRAGMENT;
 }
 
@@ -6457,6 +6501,139 @@ function validateStaticRightShiftSign(
     ),
   );
   return false;
+}
+
+/**
+ * CEL precedence tier of the loosest top-level operator in `cel`
+ * (bracket-depth-0, outside string literals), or null when the text is
+ * atomic (identifier, member chain, call, index, literal). Tiers follow
+ * the CEL grammar: 0 ternary, 1 `||`, 2 `&&`, 3 relations (`==` `!=` `<`
+ * `<=` `>` `>=` `in`), 4 additive, 5 multiplicative. The emitter always
+ * spaces binary/ternary operators, so a depth-0 scan over space-delimited
+ * tokens is exact for our own output.
+ */
+function celLoosestTopLevelTier(cel: string): number | null {
+  if (isFullyWrapped(cel)) return null;
+  let depth = 0;
+  let inString = false;
+  let loosest: number | null = null;
+  const tierOf = (tok: string): number | null => {
+    switch (tok) {
+      case "?":
+      case ":":
+        return 0;
+      case "||":
+        return 1;
+      case "&&":
+        return 2;
+      case "==":
+      case "!=":
+      case "<":
+      case "<=":
+      case ">":
+      case ">=":
+      case "in":
+        return 3;
+      case "+":
+      case "-":
+        return 4;
+      case "*":
+      case "/":
+      case "%":
+        return 5;
+      default:
+        return null;
+    }
+  };
+  let token = "";
+  let prevWasSpace = true;
+  for (let i = 0; i <= cel.length; i++) {
+    const c = i < cel.length ? cel[i] : " ";
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      token = "";
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") {
+      depth++;
+      token = "";
+      continue;
+    }
+    if (c === ")" || c === "]" || c === "}") {
+      depth--;
+      token = "";
+      continue;
+    }
+    if (c === " ") {
+      if (depth === 0 && !prevWasSpace && token !== "") {
+        const t = tierOf(token);
+        if (t !== null && (loosest === null || t < loosest)) loosest = t;
+      }
+      token = "";
+      prevWasSpace = true;
+      continue;
+    }
+    prevWasSpace = false;
+    if (depth === 0) token += c ?? "";
+  }
+  return loosest;
+}
+
+/**
+ * CEL precedence tier the call's surrounding context imposes, or null when
+ * the position is delimited (zone top, call argument, list element, map
+ * value, ternary branch, …) and any body is safe bare. Walks up through
+ * type-only wrappers; an author-written parenthesized expression emits its
+ * own parens, so it also returns null.
+ */
+function callSiteContextTier(call: ts.CallExpression): number | null {
+  let node: ts.Node = call;
+  let parent = node.parent;
+  while (ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) {
+    node = parent;
+    parent = node.parent;
+  }
+  if (ts.isParenthesizedExpression(parent)) return null;
+  if (ts.isBinaryExpression(parent)) {
+    switch (parent.operatorToken.kind) {
+      case ts.SyntaxKind.BarBarToken:
+        return 1;
+      case ts.SyntaxKind.AmpersandAmpersandToken:
+        return 2;
+      case ts.SyntaxKind.EqualsEqualsEqualsToken:
+      case ts.SyntaxKind.ExclamationEqualsEqualsToken:
+      case ts.SyntaxKind.EqualsEqualsToken:
+      case ts.SyntaxKind.ExclamationEqualsToken:
+      case ts.SyntaxKind.LessThanToken:
+      case ts.SyntaxKind.LessThanEqualsToken:
+      case ts.SyntaxKind.GreaterThanToken:
+      case ts.SyntaxKind.GreaterThanEqualsToken:
+      case ts.SyntaxKind.InKeyword:
+        return 3;
+      case ts.SyntaxKind.PlusToken:
+      case ts.SyntaxKind.MinusToken:
+        return 4;
+      default:
+        // Multiplicative, bitwise (lowered to math.* calls), and anything
+        // else: treat as the tightest binary tier.
+        return 5;
+    }
+  }
+  // Unary operators and member/index receivers bind tighter than any
+  // binary operator — any non-atomic body needs parens.
+  if (ts.isPrefixUnaryExpression(parent)) return 6;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return 6;
+  if (ts.isElementAccessExpression(parent) && parent.expression === node) return 6;
+  // Ternary: branches are delimited (`?`/`:` bound the body; the false
+  // branch absorbs right-associatively), but a ternary-shaped body in the
+  // CONDITION would re-associate.
+  if (ts.isConditionalExpression(parent) && parent.condition === node) return 0;
+  return null;
 }
 
 function freshBindName(ctx: EmitContext): string {
@@ -8562,8 +8739,11 @@ function tryInlineCelFnCall(
 
   // Build cel.bind bindings: each helper parameter is bound to the
   // corresponding call-site argument. `emitWithBindingsAround` handles the
-  // recursive emit of the body with each bound name visible.
+  // recursive emit of the body with each bound name visible. Trivial
+  // arguments are substituted instead of bound (see below); their names
+  // are tracked so the alias stack unwinds after the body emit.
   const bindings: ConstBinding[] = [];
+  const aliasedParams: string[] = [];
   for (let i = 0; i < helper.arrow.parameters.length; i++) {
     const p = helper.arrow.parameters[i];
     const a = call.arguments[i];
@@ -8590,6 +8770,24 @@ function tryInlineCelFnCall(
         ),
       );
       return EMPTY_FRAGMENT;
+    }
+    // Trivial-argument substitution: when the call-site argument is a
+    // trivial expression (identifier / static member chain — re-evaluation
+    // is free in side-effect-free CEL), substitute the parameter references
+    // for the argument's emitted text instead of binding. Always wrapping
+    // in cel.bind is a code-size choice, never a correctness requirement
+    // (spec § celFn inlining). The argument is emitted HERE, in the caller
+    // scope, before any of this helper's parameters are bound. Parameter
+    // names are validated above even when substituted so the authoring
+    // rule doesn't depend on the call site.
+    if (isTrivialReceiverExpression(a)) {
+      const argFrag = emit(a, ctx);
+      ctx.bindingAliases ??= new Map();
+      const aliasStack = ctx.bindingAliases.get(p.name.text) ?? [];
+      aliasStack.push({ cel: argFrag.cel, loc: locOf(a) });
+      ctx.bindingAliases.set(p.name.text, aliasStack);
+      aliasedParams.push(p.name.text);
+      continue;
     }
     bindings.push({ name: p.name.text, source: a });
   }
@@ -8619,6 +8817,13 @@ function tryInlineCelFnCall(
     );
   } finally {
     stack.delete(helper.identity);
+    for (const name of aliasedParams) {
+      const aliasStack = ctx.bindingAliases?.get(name);
+      aliasStack?.pop();
+      if (aliasStack?.length === 0) {
+        ctx.bindingAliases?.delete(name);
+      }
+    }
   }
 
   // Rewrite any body-level diagnostics so they point at the call site and
@@ -8652,6 +8857,20 @@ function tryInlineCelFnCall(
     });
   }
 
+  // The TS call was atomic; if the lowering produced a bare non-atomic
+  // body (identity-elided binds / substituted parameters) whose loosest
+  // top-level operator binds no tighter than the surrounding context,
+  // parenthesize to preserve the source's grouping (regression:
+  // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
+  if (result !== null) {
+    const contextTier = callSiteContextTier(call);
+    if (contextTier !== null) {
+      const bodyTier = celLoosestTopLevelTier(result.cel);
+      if (bodyTier !== null && bodyTier <= contextTier) {
+        result = compose("(", result, ")");
+      }
+    }
+  }
   return result ?? EMPTY_FRAGMENT;
 }
 
@@ -9543,6 +9762,7 @@ function inlineSubstitutedFunctionParam(
   // The arrow's parameters must be plain identifiers — the call-site
   // resolver only accepts inlineable arrows, so this is a sanity check.
   const paramBindings: ConstBinding[] = [];
+  const aliasedParams: string[] = [];
   if (arrow.parameters.length !== call.arguments.length) {
     ctx.diagnostics.push(
       diag(
@@ -9575,6 +9795,20 @@ function inlineSubstitutedFunctionParam(
     if (!validateCelBindingName(p.name.text, "inlined predicate parameter", p.name, ctx)) {
       return EMPTY_FRAGMENT;
     }
+    // Trivial-argument substitution, mirroring tryInlineCelFnCall: the
+    // predicate is typically called as `pred(head)`, so the argument is
+    // the macro variable — substituting it drops the inner cel.bind
+    // entirely (`items.exists(head, head > 2)` instead of
+    // `items.exists(head, cel.bind(n, head, n > 2))`).
+    if (isTrivialReceiverExpression(a)) {
+      const argFrag = emit(a, ctx);
+      ctx.bindingAliases ??= new Map();
+      const aliasStack = ctx.bindingAliases.get(p.name.text) ?? [];
+      aliasStack.push({ cel: argFrag.cel, loc: locOf(a) });
+      ctx.bindingAliases.set(p.name.text, aliasStack);
+      aliasedParams.push(p.name.text);
+      continue;
+    }
     paramBindings.push({ name: p.name.text, source: a });
   }
 
@@ -9590,7 +9824,7 @@ function inlineSubstitutedFunctionParam(
   const bodySaveLen = ctx.diagnostics.length;
   ctx.sources.set(arrowFile.fileName, arrowFile.text);
   reserveAuthorBindNames(arrowFile, ctx);
-  const result = emitWithBindingsAround(
+  let result = emitWithBindingsAround(
     paramBindings,
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
     ctx,
@@ -9623,6 +9857,28 @@ function inlineSubstitutedFunctionParam(
     }
   }
 
+  for (const name of aliasedParams) {
+    const aliasStack = ctx.bindingAliases?.get(name);
+    aliasStack?.pop();
+    if (aliasStack?.length === 0) {
+      ctx.bindingAliases?.delete(name);
+    }
+  }
+
+  // The TS call was atomic; if the lowering produced a bare non-atomic
+  // body (identity-elided binds / substituted parameters) whose loosest
+  // top-level operator binds no tighter than the surrounding context,
+  // parenthesize to preserve the source's grouping (regression:
+  // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
+  if (result !== null) {
+    const contextTier = callSiteContextTier(call);
+    if (contextTier !== null) {
+      const bodyTier = celLoosestTopLevelTier(result.cel);
+      if (bodyTier !== null && bodyTier <= contextTier) {
+        result = compose("(", result, ")");
+      }
+    }
+  }
   return result ?? EMPTY_FRAGMENT;
 }
 // ---------------------------------------------------------------------------

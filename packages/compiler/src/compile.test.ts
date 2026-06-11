@@ -4405,7 +4405,7 @@ describe("compile — switch lift, fallthrough case clauses (#2)", () => {
             `}`,
         ),
       ).toBe(
-        'cel.bind(action, action, (action == "read" || action == "list") ? true : false)',
+        '(action == "read" || action == "list") ? true : false',
       );
     });
   });
@@ -4553,7 +4553,7 @@ describe("compile — destructuring bindings (#8)", () => {
           `  const { user, req } = ctx;\n  return user.role === "admin" && req.method === "GET";`
         )
       ).toBe(
-        'cel.bind(user, user, cel.bind(req, req, user.role == "admin" && req.method == "GET"))'
+        'user.role == "admin" && req.method == "GET"'
       );
     });
 
@@ -4987,7 +4987,7 @@ export default expr<Ctx>((ctx) => {
             `  for (const item of items) { if (item === 0) return true; }\n` +
             `  return false;`
         )
-      ).toBe("cel.bind(items, items, items.exists(item, item == 0))");
+      ).toBe("items.exists(item, item == 0)");
     });
 
     it("destructuring inside a macro callback body works", () => {
@@ -5051,7 +5051,7 @@ describe("compile — celFn helpers (#4)", () => {
             `);`,
         },
       });
-      expect(cel).toBe('cel.bind(u, user, u.role == "admin")');
+      expect(cel).toBe('user.role == "admin"');
     });
 
     it("inlines a multi-parameter helper", () => {
@@ -5070,7 +5070,7 @@ describe("compile — celFn helpers (#4)", () => {
         },
       });
       expect(cel).toBe(
-        "cel.bind(v, val, cel.bind(lo, lo, cel.bind(hi, hi, v >= lo && v <= hi)))",
+        "val >= lo && val <= hi",
       );
     });
 
@@ -5092,7 +5092,7 @@ describe("compile — celFn helpers (#4)", () => {
         },
       });
       expect(cel).toBe(
-        'cel.bind(u, user, u.role == "admin") && req.method == "GET"',
+        'user.role == "admin" && req.method == "GET"',
       );
     });
 
@@ -5115,7 +5115,7 @@ describe("compile — celFn helpers (#4)", () => {
         },
       });
       expect(cel).toBe(
-        'cel.bind(u, user, u.role == "admin") || cel.bind(u, user, u.age >= 18)',
+        'user.role == "admin" || user.age >= 18',
       );
     });
 
@@ -5137,7 +5137,7 @@ describe("compile — celFn helpers (#4)", () => {
         },
       });
       expect(cel).toBe(
-        'cel.bind(u, user, cel.bind(u, u, u.role == "admin") || cel.bind(u, u, u.role == "editor"))',
+        'user.role == "admin" || user.role == "editor"',
       );
     });
 
@@ -5159,7 +5159,7 @@ describe("compile — celFn helpers (#4)", () => {
             `);`,
         },
       });
-      expect(cel).toBe('cel.bind(u, user, u.role == "admin")');
+      expect(cel).toBe('user.role == "admin"');
     });
   });
 
@@ -5747,7 +5747,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
         },
       });
       expect(cel).toBe(
-        `cel.bind(target, target, roles.exists(head, head == target))`,
+        `roles.exists(head, head == target)`,
       );
     });
 
@@ -5795,7 +5795,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(cel).toBe(`cel.bind(u, user, u.role == "admin")`);
+      expect(cel).toBe(`user.role == "admin"`);
     });
 
     // ---------------- regression guards from PR #15 review ----------------
@@ -5827,7 +5827,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(cel).toBe(`cel.bind(items, items, items.exists(i, i.active))`);
+      expect(cel).toBe(`items.exists(i, i.active)`);
     });
 
     it("CEL020: helper with a self-call inside the predicate arm is rejected (not silently folded)", () => {
@@ -6001,7 +6001,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
         },
       });
       expect(cel).toBe(
-        `cel.bind(rs, roles, rs.exists(head, head == "admin"))`,
+        `roles.exists(head, head == "admin")`,
       );
     });
   });
@@ -6036,9 +6036,9 @@ describe("compile — tail-call recursion fold (#3)", () => {
       });
       // The function-typed `predicate` parameter is substituted at the
       // call site with the inline arrow `(n) => n.kind === "leaf"`. Inside
-      // the macro callback `predicate(head)` inlines as `cel.bind(n, head, n.kind == "leaf")`.
+      // the macro callback `predicate(head)` inlines as `head.kind == "leaf"`.
       expect(cel).toBe(
-        `items.exists(head, cel.bind(n, head, n.kind == "leaf"))`,
+        `items.exists(head, head.kind == "leaf")`,
       );
     });
 
@@ -6071,7 +6071,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // isLeaf's body uses its parameter name `n`, which gets cel.bind'd
       // to `head` exactly like the literal-arrow case.
       expect(cel).toBe(
-        `items.exists(head, cel.bind(n, head, n.kind == "leaf"))`,
+        `items.exists(head, head.kind == "leaf")`,
       );
     });
 
@@ -6100,7 +6100,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // .all shape with !-unwrap: the inlined predicate becomes the
       // natural .all body without an outer negation.
       expect(cel).toBe(
-        `items.all(head, cel.bind(n, head, n.active))`,
+        `items.all(head, head.active)`,
       );
     });
 
@@ -6134,7 +6134,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // macro call. Inside the macro callback, the inlined predicate
       // `(n, t) => n.score > t` binds n → head and t → threshold.
       expect(cel).toBe(
-        `cel.bind(threshold, threshold, items.exists(head, cel.bind(n, head, cel.bind(t, threshold, n.score > t))))`,
+        `items.exists(head, head.score > threshold)`,
       );
     });
 
@@ -6161,7 +6161,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+      expect(cel).toBe(`xs.exists(head, head > 0)`);
     });
 
     it("CEL013: passing a non-inlineable value as a function-typed argument is rejected", () => {
@@ -6272,7 +6272,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
       // the bound expression could be wrongly classified — but symbol-
       // keyed lookup picks up only `pred`, which is the only thing
       // called as a function.
-      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+      expect(cel).toBe(`xs.exists(head, head > 0)`);
     });
 
     it("call-site arrow wrapped in parens is unwrapped (#16 review #2)", () => {
@@ -6297,7 +6297,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+      expect(cel).toBe(`xs.exists(head, head > 0)`);
     });
 
     it("call-site celFn identifier wrapped in `as` cast is unwrapped (#16 review #2)", () => {
@@ -6324,7 +6324,7 @@ describe("compile — tail-call recursion fold (#3)", () => {
             `);`,
         },
       });
-      expect(cel).toBe(`xs.exists(head, cel.bind(n, head, n > 0))`);
+      expect(cel).toBe(`xs.exists(head, head > 0)`);
     });
 
     it("celFn-helper-by-name body errors are routed through helper-diagnostic rewriting (#16 review #3)", () => {
@@ -8839,7 +8839,7 @@ describe("compile — synthetic bind names avoid user identifiers", () => {
       return r.zones[0].cel;
     })();
     expect(cel).toBe(
-      'cel.bind(inp, u, cel.bind(__t1, "d", cel.bind(__t2, inp.x, __t2 == null ? __t1 : (__t2.y == null ? __t1 : __t2.y))))',
+      'cel.bind(__t1, "d", cel.bind(__t2, u.x, __t2 == null ? __t1 : (__t2.y == null ? __t1 : __t2.y)))',
     );
   });
 });
@@ -9077,5 +9077,155 @@ describe("compile — tail-call fold parameter names obey the CEL identifier rul
       ),
     ).toBe(true);
     expect(r.zones[0]?.cel).toBeNull();
+  });
+});
+
+describe("compile — identity-bind elision (cel.bind(N, N, body) → body)", () => {
+  // A binding whose emitted initializer is exactly the bound name shadows
+  // that name with its own value — the wrapper adds nothing. This is the
+  // shape every context destructure produces (`const { user } = ctx` →
+  // init strips to `user`), so eliding it removes the noise prefix from
+  // every destructured zone.
+  it("elides context-destructure self-binds", () => {
+    expect(
+      celOfTyped(
+        "{ user: { role: string }; req: { method: string } }",
+        '{ const { user, req } = ctx; return user.role === "admin" && req.method === "GET"; }',
+      ),
+    ).toBe('user.role == "admin" && req.method == "GET"');
+  });
+  it("elides same-name const aliases of context fields", () => {
+    expect(
+      celOfTyped("{ user: { role: string } }", '{ const user = ctx.user; return user.role === "x"; }'),
+    ).toBe('user.role == "x"');
+  });
+  it("elides same-name IIFE parameter binds", () => {
+    expect(
+      celOfTyped("{ user: { role: string } }", '((user) => user.role === "x")(ctx.user)'),
+    ).toBe('user.role == "x"');
+  });
+  it("keeps the bind when the name differs from the initializer", () => {
+    expect(
+      celOfTyped("{ user: { role: string } }", '{ const u = ctx.user; return u.role === "x"; }'),
+    ).toBe('cel.bind(u, user, u.role == "x")');
+    expect(
+      celOfTyped("{ user: { role: string } }", '{ const { user: u } = ctx; return u.role === "x"; }'),
+    ).toBe('cel.bind(u, user, u.role == "x")');
+  });
+});
+
+describe("compile — celFn trivial-argument substitution", () => {
+  // Always wrapping helper params in cel.bind is a code-size choice, never
+  // a correctness requirement (spec § celFn inlining). When the call-site
+  // argument is a trivial expression — re-evaluation is free in
+  // side-effect-free CEL — substituting the parameter references for the
+  // argument text reads like the source and drops the bind.
+  const IS_ADMIN =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const isAdmin = celFn((u: { role: string }) => u.role === "admin");`;
+
+  function zoneWith(body: string, helpers: Record<string, string>): string {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { isAdmin } from "./h";\n` +
+        `type Ctx = { user: { role: string }; a: { role: string }; b: { role: string }; flag: boolean };\n` +
+        `export default expr<Ctx>((ctx) => ${body});`,
+      { additionalFiles: helpers },
+    );
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  it("substitutes a trivial argument instead of binding", () => {
+    expect(zoneWith("isAdmin(ctx.user)", { "/h.ts": IS_ADMIN })).toBe('user.role == "admin"');
+  });
+  it("substitutes independently at each call site", () => {
+    expect(zoneWith("isAdmin(ctx.a) || isAdmin(ctx.b)", { "/h.ts": IS_ADMIN })).toBe(
+      'a.role == "admin" || b.role == "admin"',
+    );
+  });
+  it("substitutes a parameter used more than once", () => {
+    const helpers = {
+      "/h.ts":
+        `import { celFn } from "@mike-north/celscript-core";\n` +
+        `export const isAdmin = celFn((u: { role: string }) => u.role === "admin" || u.role === "root");`,
+    };
+    expect(zoneWith("isAdmin(ctx.user)", helpers)).toBe(
+      'user.role == "admin" || user.role == "root"',
+    );
+  });
+  it("keeps the bind for non-trivial arguments", () => {
+    expect(zoneWith("isAdmin(ctx.flag ? ctx.a : ctx.b)", { "/h.ts": IS_ADMIN })).toBe(
+      'cel.bind(u, flag ? a : b, u.role == "admin")',
+    );
+  });
+  it("inner bindings of the same name mask the substitution", () => {
+    // The macro callback rebinds `v`; references inside the callback must
+    // resolve to the macro variable, not the substituted argument.
+    const helpers = {
+      "/h.ts":
+        `import { celFn } from "@mike-north/celscript-core";\n` +
+        `export const f = celFn((v: string, xs: string[]) => xs.some((v: string) => v === "x") || v === "y");`,
+    };
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { f } from "./h";\n` +
+        `type Ctx = { s: string; items: string[] };\n` +
+        `export default expr<Ctx>((ctx) => f(ctx.s, ctx.items));`,
+      { additionalFiles: helpers },
+    );
+    expect(r.zones[0]?.cel).toBe('items.exists(v, v == "x") || s == "y"');
+  });
+});
+
+describe("compile — substituted/elided bodies are parenthesized in operand position", () => {
+  // A cel.bind(...) call is atomic in CEL precedence; the body that
+  // substitution or identity-elision puts in its place may not be. When
+  // the call sat in an operand position (under &&, !, etc.), the bare
+  // body would regroup — `isElevated(u) && c` with body `a || b` emitted
+  // `a || b && c`, which CEL parses as `a || (b && c)`.
+  const IS_ELEVATED =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const isElevated = celFn((u: { role: string }) => u.role === "admin" || u.role === "editor");`;
+
+  function compileZone(body: string) {
+    return compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { isElevated } from "./h";\n` +
+        `type Ctx = { user: { role: string }; req: { method: string }; flag: boolean };\n` +
+        `export default expr<Ctx>((ctx) => ${body});`,
+      { additionalFiles: { "/h.ts": IS_ELEVATED } },
+    );
+  }
+
+  it("parenthesizes a substituted helper body under && (regression: emitted a || b && c)", () => {
+    expect(compileZone('isElevated(ctx.user) && ctx.req.method === "GET"').zones[0]?.cel).toBe(
+      '(user.role == "admin" || user.role == "editor") && req.method == "GET"',
+    );
+  });
+
+  it("parenthesizes a substituted helper body under prefix !", () => {
+    expect(compileZone("!isElevated(ctx.user)").zones[0]?.cel).toBe(
+      '!(user.role == "admin" || user.role == "editor")',
+    );
+  });
+
+  it("keeps the bare body when the call is the whole zone expression", () => {
+    expect(compileZone("isElevated(ctx.user)").zones[0]?.cel).toBe(
+      'user.role == "admin" || user.role == "editor"',
+    );
+  });
+
+  it("parenthesizes an identity-elided IIFE body in operand position", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `type Ctx = { user: { role: string }; flag: boolean };\n` +
+        `export default expr<Ctx>((ctx) => ((user) => user.role === "a" || user.role === "b")(ctx.user) && ctx.flag);`,
+    );
+    expect(r.zones[0]?.cel).toBe('(user.role == "a" || user.role == "b") && flag');
   });
 });

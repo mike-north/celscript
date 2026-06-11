@@ -270,31 +270,27 @@ describe("sourcemap — cross-file celFn helper inlining", () => {
     });
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error(`compile failed: ${JSON.stringify(result.diagnostics)}`);
-    expect(zone.cel).toBe("cel.bind(n, x, n > 100)");
+    // The trivial argument `ctx.x` is substituted for the parameter, so
+    // the helper inlines without a bind.
+    expect(zone.cel).toBe("x > 100");
 
-    // The helper body span "n > 100" in CEL must map to the corresponding
-    // text in the HELPER file, not the zone file. Pick the ">" offset
-    // (CEL "n > 100" → > is at body+2) — that's only covered by the
-    // BinaryExpression wrap over the whole helper body, not by any leaf.
-    const bodyStart = zone.cel.indexOf("n > 100");
+    // The helper body span "x > 100" in CEL must map to the corresponding
+    // "n > 100" text in the HELPER file. Pick the ">" offset (CEL body+2)
+    // — that's only covered by the BinaryExpression wrap over the whole
+    // helper body, not by any leaf.
     const helperBodyOffset = helperFile.indexOf("n > 100");
-    const e = lookup(zone.sourceMap, bodyStart + 2); // ">" — only the BinaryExpression wrap covers this
+    const e = lookup(zone.sourceMap, 2); // ">" — only the BinaryExpression wrap covers this
     expect(e.ts.file).toBe("/helpers.ts");
     expect(e.ts.start).toBe(helperBodyOffset);
     expect(e.ts.end).toBe(helperBodyOffset + "n > 100".length);
 
-    // The leaf "n" identifier (CEL body+0) maps to the leaf in helper file.
-    const eN = lookup(zone.sourceMap, bodyStart);
-    expect(eN.ts.file).toBe("/helpers.ts");
-    expect(eN.ts.start).toBe(helperBodyOffset);
-    expect(eN.ts.end).toBe(helperBodyOffset + 1);
-
-    // The argument `x` (lowered from `ctx.x` at the call site) must still
-    // map to the ZONE file.
-    const argPos = zone.cel.indexOf("x, n");
-    const eArg = lookup(zone.sourceMap, argPos);
+    // The substituted occurrence `x` (CEL offset 0) maps to the call-site
+    // argument `ctx.x` in the ZONE file — sourcemaps serve runtime-error
+    // attribution, and the substituted text is the argument's value source.
+    const eArg = lookup(zone.sourceMap, 0);
     expect(eArg.ts.file).toBe("/input.ts");
-    expect(eArg.ts.start).toBe(zoneSource.indexOf(".x)") + 1);
+    expect(eArg.ts.start).toBe(zoneSource.indexOf("ctx.x"));
+    expect(eArg.ts.end).toBe(zoneSource.indexOf("ctx.x") + "ctx.x".length);
 
     // Both files appear in `sources`, lexicographically sorted.
     expect(zone.sourceMap.sources).toEqual(["/helpers.ts", "/input.ts"]);
