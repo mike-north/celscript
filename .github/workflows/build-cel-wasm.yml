@@ -149,14 +149,15 @@ jobs:
 
       # Build workspace packages that the conformance suites depend on
       # (@mike-north/celscript-compiler → @mike-north/celscript-core).
-      # Using turbo filter so we get the full dependency chain in one
-      # command; `--no-cache` is intentional — this is a fresh checkout.
+      # The turbo `...` filter builds the full dependency chain in one
+      # command; this is a fresh checkout, so turbo's local cache is
+      # empty and everything builds from source.
       - name: Build workspace dependencies
         run: pnpm exec turbo run build --filter=@mike-north/celscript-compiler... --concurrency=4
 
-      # Download the WASM artifact built by the `build` job into the exact
-      # path the tests expect. actions/download-artifact@v4 restores into a
-      # named sub-directory by default, so we rename it into place.
+      # Download the WASM artifact built by the `build` job into a staging
+      # directory; the next step locates the files inside it and copies
+      # them into packages/cel-eval-wasm/dist/ where the tests expect them.
       - name: Download WASM artifact
         uses: actions/download-artifact@v4
         with:
