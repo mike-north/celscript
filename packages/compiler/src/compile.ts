@@ -195,7 +195,12 @@ const SYNTHETIC_LIB_PATH = "/__celscript_minimal_lib__.d.ts";
  *
  * Keep this in sync with the subset surface (spec/10-subset.md): a typed
  * method that compiles under the Node host but produces `CEL022 TS2339`
- * under the browser host means a declaration is missing here. The demo's
+ * under the browser host means a declaration is missing here. The converse
+ * also holds — do NOT declare members the Node host's real lib lacks
+ * (e.g. `.contains` / `.matches`, which are CEL method spellings, not JS
+ * String methods): both hosts reject them on typed receivers today, and
+ * declaring them only here would make the browser *more* permissive than
+ * Node. The demo's
  * browser-host template suite (apps/demo/lib/templates.test.ts) guards
  * this end to end.
  */
@@ -255,6 +260,7 @@ interface String {
   lastIndexOf(searchString: string, position?: number): number;
   toLowerCase(): string;
   toUpperCase(): string;
+  concat(...strings: string[]): string;
 }
 interface ArrayConstructor {
   isArray(arg: unknown): arg is unknown[];
