@@ -109,7 +109,10 @@ export function analyze(source: string): AnalyzeResult {
       kind: "binding",
       id: nextId(counter),
       name: b.name,
-      value: renderExpr(b.value, zone.contextParamName),
+      value:
+        typeof b.value === "string"
+          ? b.value
+          : renderExpr(b.value, zone.contextParamName),
       body: tree,
     };
   }
@@ -124,16 +127,27 @@ export function analyze(source: string): AnalyzeResult {
  * Either form can carry leading `const` declarations from the block body
  * — those wrap the result in a chain of binding scopes.
  */
+/**
+ * A leading binding's value is either the initializer expression (plain
+ * `const x = EXPR`) or a pre-rendered string (destructured bindings, whose
+ * per-name value — `user.role`, `items[0]`, `user.role ?? "guest"` — has no
+ * single source AST node).
+ */
+interface LeadingBinding {
+  name: string;
+  value: ts.Expression | string;
+}
+
 type ZoneBody =
   | {
       readonly kind: "expr";
       readonly expr: ts.Expression;
-      readonly leadingBindings: readonly { name: string; value: ts.Expression }[];
+      readonly leadingBindings: readonly LeadingBinding[];
     }
   | {
       readonly kind: "switch";
       readonly switch: ts.SwitchStatement;
-      readonly leadingBindings: readonly { name: string; value: ts.Expression }[];
+      readonly leadingBindings: readonly LeadingBinding[];
     };
 
 interface ZoneInfo {
@@ -152,11 +166,101 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
     const [param] = arg.parameters;
     const paramName = param && ts.isIdentifier(param.name) ? param.name.text : undefined;
     const body: ZoneBody | null = ts.isBlock(arg.body)
-      ? zoneBodyFromBlock(arg.body)
+      ? zoneBodyFromBlock(arg.body, paramName)
       : { kind: "expr", expr: arg.body, leadingBindings: [] };
     if (body) {
       return { body, contextParamName: paramName };
     }
+  }
+  return null;
+}
+
+/**
+ * Expand one `const` declaration into leading-binding entries.
+ *
+ *  - `const x = EXPR`                → one entry carrying the initializer.
+ *  - `const { a, b } = ctx`          → NO entries — the demo's synthesized
+ *    zones open with this context destructure so authors write bare names;
+ *    the aliases are ambient scope, not decision structure. (Rename or
+ *    default still produces an entry so the alias is visible.)
+ *  - `const { a, b: c = D } = EXPR`  → one entry per name with a rendered
+ *    value (`<recv>.a`, `<recv>.b ?? <D>`).
+ *  - `const [x, , y] = EXPR`         → indexed entries (`<recv>[0]`, `<recv>[2]`).
+ *
+ * Returns null (no visualizable zone) for rest, nested, or computed-key
+ * patterns — mirroring the compiler's destructuring limits.
+ */
+function bindingsFromConstDecl(
+  d: ts.VariableDeclaration,
+  ctxName: string | undefined,
+): LeadingBinding[] | null {
+  if (!d.initializer) return null;
+  if (ts.isIdentifier(d.name)) {
+    return [{ name: d.name.text, value: d.initializer }];
+  }
+  const receiverIsCtx =
+    ctxName !== undefined &&
+    ts.isIdentifier(d.initializer) &&
+    d.initializer.text === ctxName;
+  if (ts.isObjectBindingPattern(d.name)) {
+    const out: LeadingBinding[] = [];
+    for (const el of d.name.elements) {
+      if (el.dotDotDotToken) return null;
+      if (!ts.isIdentifier(el.name)) return null; // nested pattern
+      let key: string;
+      if (el.propertyName) {
+        if (
+          !ts.isIdentifier(el.propertyName) &&
+          !ts.isStringLiteralLike(el.propertyName)
+        ) {
+          return null; // computed key
+        }
+        key = el.propertyName.text;
+      } else {
+        key = el.name.text;
+      }
+      // Context destructure: the names ARE the top-level context fields the
+      // emitter strips to. A plain alias adds no information; render only
+      // renames/defaults.
+      //
+      // Non-identifier keys (`"weird-key"`) render with bracket access —
+      // `obj.weird-key` reads as subtraction — matching the compiler's
+      // member/key handling.
+      const dotSafe = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+      const base = receiverIsCtx
+        ? key
+        : dotSafe
+          ? `${renderExpr(d.initializer, ctxName)}.${key}`
+          : `${renderExpr(d.initializer, ctxName)}[${JSON.stringify(key)}]`;
+      const isPlainCtxAlias = receiverIsCtx && !el.propertyName && !el.initializer;
+      if (isPlainCtxAlias) continue;
+      out.push({
+        name: el.name.text,
+        value: el.initializer
+          ? `${base} ?? ${renderExpr(el.initializer, ctxName)}`
+          : base,
+      });
+    }
+    return out;
+  }
+  if (ts.isArrayBindingPattern(d.name)) {
+    if (receiverIsCtx) return null; // compiler rejects array destructure from ctx
+    const recv = renderExpr(d.initializer, ctxName);
+    const out: LeadingBinding[] = [];
+    for (let i = 0; i < d.name.elements.length; i++) {
+      const el = d.name.elements[i];
+      if (!el || ts.isOmittedExpression(el)) continue;
+      if (el.dotDotDotToken) return null;
+      if (!ts.isIdentifier(el.name)) return null;
+      const base = `${recv}[${String(i)}]`;
+      out.push({
+        name: el.name.text,
+        value: el.initializer
+          ? `${base} ?? ${renderExpr(el.initializer, ctxName)}`
+          : base,
+      });
+    }
+    return out;
   }
   return null;
 }
@@ -168,20 +272,22 @@ function findFirstZone(sf: ts.SourceFile): ZoneInfo | null {
  * trailing expression, so a block-bodied arrow with `const x = …; return
  * …;` renders the binding scope explicitly instead of hiding it.
  */
-function zoneBodyFromBlock(block: ts.Block): ZoneBody | null {
+function zoneBodyFromBlock(block: ts.Block, ctxName: string | undefined): ZoneBody | null {
   const stmts = block.statements;
   const last = stmts[stmts.length - 1];
   if (!last) return null;
 
-  const bindings: { name: string; value: ts.Expression }[] = [];
+  const bindings: LeadingBinding[] = [];
   for (let i = 0; i < stmts.length - 1; i++) {
     const s = stmts[i];
     if (!s || !ts.isVariableStatement(s)) return null;
     if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
     if (s.declarationList.declarations.length !== 1) return null;
     const d = s.declarationList.declarations[0];
-    if (!d || !ts.isIdentifier(d.name) || !d.initializer) return null;
-    bindings.push({ name: d.name.text, value: d.initializer });
+    if (!d) return null;
+    const expanded = bindingsFromConstDecl(d, ctxName);
+    if (!expanded) return null;
+    bindings.push(...expanded);
   }
 
   if (ts.isReturnStatement(last) && last.expression) {

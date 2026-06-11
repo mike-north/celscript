@@ -249,3 +249,93 @@ describe("analyze — IIFE expands into a binding scope", () => {
     expect(t.body.body.kind).toBe("leaf");
   });
 });
+
+describe("analyze — destructuring const declarations (demo synthesized-zone shape)", () => {
+  // The demo's synthesizeZone always opens block bodies with
+  // `const { user, req, … } = ctx;` so authors write bare names. The
+  // analyzer must see through that shell (regression: every typed demo
+  // snippet rendered "No zone to visualize").
+
+  function analyzeBlock(block: string): ReturnType<typeof analyze> {
+    return analyze(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${block}\n});`,
+    );
+  }
+
+  it("treats a context destructure as transparent aliases (no binding nodes)", () => {
+    const r = analyzeBlock(
+      `  const { user, roles } = ctx;\n  return user.role === "admin" || user.age >= 18;`,
+    );
+    expect(r.zoneCount).toBe(1);
+    expect(r.tree?.kind).toBe("branch");
+    if (r.tree?.kind !== "branch") return;
+    expect(r.tree.condition).toBe('user.role === "admin"');
+  });
+
+  it("expands a non-context object destructure into binding scopes", () => {
+    const r = analyzeBlock(
+      `  const { role } = ctx.user;\n  return role === "a" ? 1 : 2;`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.name).toBe("role");
+    expect(r.tree.value).toBe("user.role");
+    expect(r.tree.body.kind).toBe("branch");
+  });
+
+  it("renders rename and default in the binding value", () => {
+    const r = analyzeBlock(
+      `  const { role: r = "guest" } = ctx.user;\n  return r === "a" ? 1 : 2;`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.name).toBe("r");
+    expect(r.tree.value).toBe('user.role ?? "guest"');
+  });
+
+  it("expands an array destructure into indexed binding scopes", () => {
+    const r = analyzeBlock(
+      `  const [first, , third] = ctx.items;\n  return first === third ? 1 : 2;`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.name).toBe("first");
+    expect(r.tree.value).toBe("items[0]");
+    expect(r.tree.body.kind).toBe("binding");
+    if (r.tree.body.kind !== "binding") return;
+    expect(r.tree.body.name).toBe("third");
+    expect(r.tree.body.value).toBe("items[2]");
+  });
+
+  it("still bails (no tree) on rest patterns", () => {
+    const r = analyzeBlock(
+      `  const { a, ...rest } = ctx.obj;\n  return a === 1 ? 1 : 2;`,
+    );
+    expect(r.tree).toBeNull();
+  });
+});
+
+describe("analyze — non-identifier destructure keys render with bracket access", () => {
+  // `const { "weird-key": v } = ctx.obj` previously rendered the binding
+  // value as `obj.weird-key`, which reads as subtraction. Non-identifier
+  // keys must render with bracket access, matching the compiler's member
+  // and key handling.
+  it("renders string-literal keys that are not identifiers as obj[\"key\"]", () => {
+    const r = analyze(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { "weird-key": v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.name).toBe("v");
+    expect(r.tree.value).toBe('obj["weird-key"]');
+  });
+
+  it("renders identifier keys with dot access (unchanged)", () => {
+    const r = analyze(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { role: v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.value).toBe("obj.role");
+  });
+});
