@@ -225,3 +225,68 @@ describe("new diagnostic template error codes", () => {
     expect(errors.some((d) => d.code === "CEL001")).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Browser host — the Playground compiles in the browser, where the compiler
+// uses its synthetic minimal lib instead of the real lib.es5.d.ts. Every
+// valid template must compile there too; a template that passes under the
+// Node host but fails under the browser host means the synthetic lib is
+// missing a surface the subset supports (regression: the default RBAC
+// template failed on page load with CEL022 "Property 'some' does not exist
+// on type 'string[]'").
+// ---------------------------------------------------------------------------
+
+describe("valid templates compile without errors under the browser host", () => {
+  const validTemplates = TEMPLATES.filter((t) => t.kind === "valid");
+
+  for (const tmpl of validTemplates) {
+    it(`${tmpl.id}: "${tmpl.name}"`, () => {
+      const t = TEMPLATES.find((x) => x.id === tmpl.id);
+      if (!t) throw new Error("unreachable");
+      const zone = synthesizeZone({ context: t.context, body: t.body, mode: t.mode });
+      const result = compile(zone.source, { host: "browser" });
+      const errors = result.diagnostics.filter((d) => d.severity === "error");
+      expect(
+        errors,
+        `Template "${tmpl.id}" failed under the browser host: ${errors
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      ).toHaveLength(0);
+      expect(result.zones[0]?.cel, `Template "${tmpl.id}" produced no CEL under the browser host`).toBeTruthy();
+    });
+  }
+});
+
+describe("browser host matches the Node host for typed string-method dispatch", () => {
+  // The synthetic browser lib must mirror the Node host's real lib exactly:
+  // a method missing here makes the playground reject valid snippets
+  // (regression: typed `.concat` compiled under Node but hit CEL022 in the
+  // browser), while a method declared here that the real lib lacks would
+  // make the browser MORE permissive than Node.
+  function bothHosts(body: string) {
+    const source =
+      `import { expr } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { s: string; items: string[] };\n` +
+      `export default expr<Ctx>((ctx) => ${body});`;
+    return {
+      node: compile(source, { host: "node" }),
+      browser: compile(source, { host: "browser" }),
+    };
+  }
+
+  it("typed string .concat compiles identically under both hosts", () => {
+    const { node, browser } = bothHosts('ctx.s.concat("x") === "ax"');
+    expect(node.zones[0]?.cel).toBe('s + "x" == "ax"');
+    expect(browser.zones[0]?.cel).toBe(node.zones[0]?.cel);
+  });
+
+  it("typed .contains/.matches reject identically under both hosts (real lib.es5 lacks them too)", () => {
+    for (const body of ['ctx.s.contains("x")', 'ctx.s.matches("^a")']) {
+      const { node, browser } = bothHosts(body);
+      expect(node.zones[0]?.cel).toBeNull();
+      expect(browser.zones[0]?.cel).toBeNull();
+      expect(node.diagnostics.some((d) => d.code === "CEL022")).toBe(true);
+      expect(browser.diagnostics.some((d) => d.code === "CEL022")).toBe(true);
+    }
+  });
+});
