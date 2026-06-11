@@ -222,7 +222,16 @@ function bindingsFromConstDecl(
       // Context destructure: the names ARE the top-level context fields the
       // emitter strips to. A plain alias adds no information; render only
       // renames/defaults.
-      const base = receiverIsCtx ? key : `${renderExpr(d.initializer, ctxName)}.${key}`;
+      //
+      // Non-identifier keys (`"weird-key"`) render with bracket access —
+      // `obj.weird-key` reads as subtraction — matching the compiler's
+      // member/key handling.
+      const dotSafe = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+      const base = receiverIsCtx
+        ? key
+        : dotSafe
+          ? `${renderExpr(d.initializer, ctxName)}.${key}`
+          : `${renderExpr(d.initializer, ctxName)}[${JSON.stringify(key)}]`;
       const isPlainCtxAlias = receiverIsCtx && !el.propertyName && !el.initializer;
       if (isPlainCtxAlias) continue;
       out.push({

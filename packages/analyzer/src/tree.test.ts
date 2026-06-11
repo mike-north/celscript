@@ -314,3 +314,28 @@ describe("analyze — destructuring const declarations (demo synthesized-zone sh
     expect(r.tree).toBeNull();
   });
 });
+
+describe("analyze — non-identifier destructure keys render with bracket access", () => {
+  // `const { "weird-key": v } = ctx.obj` previously rendered the binding
+  // value as `obj.weird-key`, which reads as subtraction. Non-identifier
+  // keys must render with bracket access, matching the compiler's member
+  // and key handling.
+  it("renders string-literal keys that are not identifiers as obj[\"key\"]", () => {
+    const r = analyze(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { "weird-key": v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.name).toBe("v");
+    expect(r.tree.value).toBe('obj["weird-key"]');
+  });
+
+  it("renders identifier keys with dot access (unchanged)", () => {
+    const r = analyze(
+      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { role: v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+    );
+    expect(r.tree?.kind).toBe("binding");
+    if (r.tree?.kind !== "binding") return;
+    expect(r.tree.value).toBe("obj.role");
+  });
+});
