@@ -7,6 +7,12 @@
 # (currently ~22 MB raw / ~4.1 MB gzipped with cel-go v0.28.1 + Go 1.24).
 # If a future cel-go release pushes us over either limit, this workflow
 # fails fast and the offender gets visibility on the PR.
+#
+# The `conformance` job runs the differential conformance suites in
+# packages/cel-eval-wasm/src/*.test.ts against the freshly built WASM. These
+# suites compile TypeScript expressions to CEL and evaluate them in the real
+# cel-go/WASM runtime, comparing against JS semantics. They are the strongest
+# correctness guarantee in the repo — compiler changes MUST trigger them.
 name: build-cel-wasm
 
 on:
@@ -15,11 +21,15 @@ on:
     paths:
       - "tools/cel-eval-go/**"
       - "packages/cel-eval-wasm/**"
+      - "packages/compiler/**"
+      - "packages/core/**"
       - ".github/workflows/build-cel-wasm.yml"
   pull_request:
     paths:
       - "tools/cel-eval-go/**"
       - "packages/cel-eval-wasm/**"
+      - "packages/compiler/**"
+      - "packages/core/**"
       - ".github/workflows/build-cel-wasm.yml"
 
 concurrency:
@@ -108,3 +118,87 @@ jobs:
             packages/cel-eval-wasm/dist/wasm_exec.js
           if-no-files-found: error
           retention-days: 14
+
+  conformance:
+    name: conformance tests
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The repo's packageManager field pins pnpm to 10.32.1. Using
+      # corepack instead of pnpm/action-setup keeps the source of truth
+      # in package.json — bumping pnpm in the repo just works in CI.
+      - name: Enable corepack (pnpm)
+        run: |
+          corepack enable
+          corepack prepare --activate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # Matches `"engines": { "node": ">=20" }`. Node 22 is the
+          # current LTS line; pin the major so renovate-style bumps are
+          # explicit.
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Build workspace packages that the conformance suites depend on
+      # (@mike-north/celscript-compiler → @mike-north/celscript-core).
+      # The turbo `...` filter builds the full dependency chain in one
+      # command; this is a fresh checkout, so turbo's local cache is
+      # empty and everything builds from source.
+      - name: Build workspace dependencies
+        run: pnpm exec turbo run build --filter=@mike-north/celscript-compiler... --concurrency=4
+
+      # Download the WASM artifact built by the `build` job into a staging
+      # directory; the next step locates the files inside it and copies
+      # them into packages/cel-eval-wasm/dist/ where the tests expect them.
+      - name: Download WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cel-eval-wasm
+          # Restore into a staging dir; we merge into the real dist/ below.
+          path: cel-eval-wasm-artifact
+
+      # upload-artifact@v4 roots the artifact at the least common ancestor of
+      # the uploaded paths, so the files land at the artifact root (not under
+      # packages/…). Locate them wherever they were restored so this step is
+      # robust to either layout.
+      - name: Stage WASM artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p packages/cel-eval-wasm/dist
+          WASM_SRC=$(find cel-eval-wasm-artifact -name cel-eval.wasm -type f | head -1)
+          EXEC_SRC=$(find cel-eval-wasm-artifact -name wasm_exec.js -type f | head -1)
+          if [ -z "$WASM_SRC" ] || [ -z "$EXEC_SRC" ]; then
+            echo "::error::WASM artifact contents not found under cel-eval-wasm-artifact/"
+            find cel-eval-wasm-artifact -type f | head -20
+            exit 1
+          fi
+          cp "$WASM_SRC" packages/cel-eval-wasm/dist/cel-eval.wasm
+          cp "$EXEC_SRC" packages/cel-eval-wasm/dist/wasm_exec.js
+
+      # Hard gate: if the WASM files are absent the conformance suites would
+      # silently skip rather than fail. Fail loudly here so a misconfigured
+      # artifact download doesn't produce a green-but-untested run.
+      - name: Assert WASM artifacts are present
+        run: |
+          set -euo pipefail
+          if [ ! -f packages/cel-eval-wasm/dist/cel-eval.wasm ]; then
+            echo "::error::packages/cel-eval-wasm/dist/cel-eval.wasm is missing — conformance suites would skip silently. Check the WASM artifact upload/download steps."
+            exit 1
+          fi
+          if [ ! -f packages/cel-eval-wasm/dist/wasm_exec.js ]; then
+            echo "::error::packages/cel-eval-wasm/dist/wasm_exec.js is missing — conformance suites would skip silently. Check the WASM artifact upload/download steps."
+            exit 1
+          fi
+          echo "WASM artifacts confirmed present:"
+          ls -lh packages/cel-eval-wasm/dist/cel-eval.wasm packages/cel-eval-wasm/dist/wasm_exec.js
+
+      - name: Run conformance tests
+        run: pnpm --filter @mike-north/celscript-cel-eval-wasm test
