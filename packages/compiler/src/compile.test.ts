@@ -9229,3 +9229,28 @@ describe("compile — substituted/elided bodies are parenthesized in operand pos
     expect(r.zones[0]?.cel).toBe('(user.role == "a" || user.role == "b") && flag');
   });
 });
+
+describe("compile — operand parenthesization sees through angle-bracket type assertions", () => {
+  // `<T>expr` is the third type-only wrapper the emitter strips (alongside
+  // `as` and `satisfies`); the context-tier walk must unwrap it too, or
+  // `<boolean>isElevated(ctx.user) && flag` re-introduces the regrouping
+  // this lowering otherwise prevents.
+  it("parenthesizes a substituted body under && through `<T>` assertions", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { isElevated } from "./h";\n` +
+        `type Ctx = { user: { role: string }; flag: boolean };\n` +
+        `export default expr<Ctx>((ctx) => <boolean>isElevated(ctx.user) && ctx.flag);`,
+      {
+        additionalFiles: {
+          "/h.ts":
+            `import { celFn } from "@mike-north/celscript-core";\n` +
+            `export const isElevated = celFn((u: { role: string }) => u.role === "admin" || u.role === "editor");`,
+        },
+      },
+    );
+    expect(r.zones[0]?.cel).toBe(
+      '(user.role == "admin" || user.role == "editor") && flag',
+    );
+  });
+});

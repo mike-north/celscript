@@ -6594,7 +6594,11 @@ function celLoosestTopLevelTier(cel: string): number | null {
 function callSiteContextTier(call: ts.CallExpression): number | null {
   let node: ts.Node = call;
   let parent = node.parent;
-  while (ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) {
+  while (
+    ts.isAsExpression(parent) ||
+    ts.isSatisfiesExpression(parent) ||
+    ts.isTypeAssertionExpression(parent)
+  ) {
     node = parent;
     parent = node.parent;
   }
