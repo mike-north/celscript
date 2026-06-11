@@ -55,6 +55,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Exponent `1e6`, `0.5e-2` | Supported | TS pre-normalizes to expanded decimal |
 | BigInt `1n` | **Inherently rejected** — P4 | CEL `int` is signed 64-bit, no arbitrary-precision; use `int("…")` |
 | String literal (single or double quoted) | Supported | re-emitted with double quotes |
+| String/template text containing a **lone UTF-16 surrogate** (`"a\uD800b"`) | **Inherently rejected** — P4, emits `CEL001` | JS strings are UTF-16 code-unit sequences, so a lone surrogate is a legal JS value; CEL strings are Unicode code-point sequences and cannot represent it (cel-go rejects the escape with "invalid unicode code point" at parse time). Applies to plain string literals, template literal text parts, object-literal keys, and `switch` case labels. Paired surrogates (full astral code points, e.g. emoji) remain supported. |
 | Template literal without interpolation | Supported | emitted as a plain string literal |
 | Template literal with interpolation `` `head${x}tail` `` | Supported with limitation | every interpolation operand MUST be type-`string`/`boolean`/`null` or `any`/`unknown`, OR a statically integer-valued `number` (integer-valued literal, or `int()`/`uint()`-wrapped). `undefined`/`void`, list, or map operands MUST emit `CEL005 TEMPLATE_INTERPOLATION` (P5 + P1). A dynamic `number`/`double` operand (not statically integer-valued) MUST reject with `CEL005 TEMPLATE_INTERPOLATION` (G5 — JS `Number::toString` and CEL `string(double)` diverge; wrap in `int(...)` if integer semantics suffice). `null`-typed or `T\|null` interpolation operands are accepted: a statically `null`-typed slot emits the literal `"null"` and a `T\|null` slot emits `(v == null ? "null" : string(v))` — avoiding a CEL runtime error from `string(null)` while matching JS `String(null)` → `"null"`. |
 | Tagged template `` tag`…` `` | **Inherently rejected** — P4 | user-defined tag function at runtime has no CEL form |
@@ -183,6 +184,17 @@ A conforming implementation MUST resolve identifier references in this order:
 
 Any other identifier reference MUST emit `CEL007 UNBOUND_IDENTIFIER`.
 
+#### CEL reserved words
+
+CEL's grammar reserves `as break const continue else false for function if import in let loop namespace null package return true var void while` — these cannot appear as CEL identifiers or as `.field` selector tokens. Most are also reserved in TypeScript module code, but `as`, `loop`, and `namespace` are legal TS binding names, so a conforming implementation MUST handle them explicitly rather than emit CEL that fails to parse:
+
+1. **Binding names** — a `const` name, destructured binding name, IIFE parameter, macro callback parameter, `for-of`/`for-in` loop variable, `celFn` helper parameter, or tail-call-fold list head whose name is a CEL reserved word MUST reject with `CEL024 RESERVED_CEL_IDENTIFIER` and a rename suggestion. (These names are emitted verbatim as `cel.bind` names or macro iteration variables, where a reserved word is a parse error.)
+2. **Context fields** — `ctx.loop` / `ctx["loop"]` where the field name is a CEL reserved word MUST reject with `CEL024`. A context field becomes a *top-level* CEL identifier, which has no index-access spelling, so the field is unreferenceable from CEL entirely; the fix is renaming the field in the Context type and host environment.
+3. **Member access on non-root receivers** — `obj.loop` MUST lower to the value-equivalent index form `obj["loop"]` (see [`20-lowering.md` § 20.3](./20-lowering.md#203-member-access-and-structures)). This is an accept-with-rewrite, not a rejection (P3).
+4. **`has()` lift** — the `'k' in obj` → `has(obj.k)` lift MUST NOT fire when `k` is a reserved word or not a valid CEL identifier; the form lowers to plain `"k" in obj` membership instead.
+
+`__tN`-shaped identifiers (e.g. `__t1`) remain fully supported author names: the implementation MUST allocate its synthetic bind names around them (see [`20-lowering.md` § conventions](./20-lowering.md)) rather than reject or capture them.
+
 ## Out-of-shape limitations
 
 The forms in this section are *part of* the supported subset but have shape constraints. Violating the constraint is a compile error, not a P4 rejection.
@@ -213,7 +225,7 @@ A `switch` statement MUST satisfy ALL of the following:
 |---|---|
 | Discriminator | Any expression. When the discriminator is the literal `true`, case labels MAY be arbitrary statically boolean or opaque expressions (rule-chain mode); otherwise case labels MUST be literals (string, number, boolean, null, or a unary-minus on a numeric literal). |
 | Each case body | Exactly `return EXPR;` (a `{ return EXPR; }` block is equivalent). |
-| Return result family | Every returned expression MUST share one known CEL value family after ignoring `null`-only arms; mixed string/number/boolean/list/map/brand result families are rejected because the lift emits a CEL ternary chain with one result type. |
+| Return result family | Every returned expression MUST share one known CEL value family after ignoring `null`-only arms; mixed string/number/boolean/list/map/brand result families are rejected because the lift emits a CEL ternary chain with one result type. A **null-only arm** is a case (or default) whose single `return` expression is the literal `null`. Arms returning any non-null value — including a variable or expression that could evaluate to null at runtime — are not null-only and count toward the family check. Example: `case "n": return null;` is a null-only arm (ignored); `case "a": return "apple";` and `default: return "other";` are both string-family (compatible) — so the switch compiles. If `case "a"` returned `1` instead (number family), the check would fail because `string` and `number` are incompatible after discarding the null arm. |
 | Default clause | Required. The chain of ternaries needs a terminal fallback. |
 | Multiple defaults | Forbidden. |
 | Pure fallthrough | **Supported**: a contiguous run of empty `case` clauses collapses onto the next non-empty arm (`case L1: case L2: return E;`). The lift ORs the per-label equality tests together. See [`20-lowering.md` § Switch lift](./20-lowering.md#switch-lift--literal-discriminator). Fallthrough where the run terminates in `default` (rather than a labelled arm with a body) MUST emit `UNREACHABLE_CASE_FALLTHROUGH` (`CEL015`) — `default` already covers the labels. |
@@ -226,7 +238,7 @@ An IIFE `((p1, p2, …) => body)(a1, a2, …)` MUST satisfy:
 
 | Constraint | Required |
 |---|---|
-| Param ↔ arg arity | Equal counts. Mismatch emits `DISALLOWED_SYNTAX`. |
+| Param ↔ arg arity | Equal counts. Mismatch emits `DISALLOWED_SYNTAX`. The arity check counts parameters **as written** — a destructuring pattern such as `({ x })` counts as **one** parameter regardless of how many bindings it expands to. So `(({ x }) => x)(obj, extra)` is a 1-vs-2 arity mismatch and is rejected before destructure expansion. |
 | Parameters | Plain identifiers OR object/array binding patterns whose sub-shapes are accepted by [Destructuring bindings](#destructuring-bindings). Rest parameters (`...args`) emit `DISALLOWED_SYNTAX`. Default values on the parameter itself emit `DISALLOWED_SYNTAX` (defaults *inside* a destructuring pattern are accepted). |
 | Body | Concise arrow expression, OR a block whose shape matches one of the [body shapes](#body-shapes) above (the block may itself contain a const-decl chain, a macro-lift loop, a switch, etc.). |
 
