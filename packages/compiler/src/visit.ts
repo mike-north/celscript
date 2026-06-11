@@ -231,12 +231,21 @@ interface EmitContext {
   readonly checker: ts.TypeChecker;
   /**
    * Counter for fresh `cel.bind` names emitted by Tier 3 lowerings (optional
-   * chaining, nullish coalescing, IIFE lifts). The `__t` prefix is reserved —
-   * Tier 1 `const` bindings can't shadow it because TS identifier rules forbid
-   * `$`-only-prefixed identifiers from matching, and authors don't reach for
-   * `__t` in policy code.
+   * chaining, nullish coalescing, IIFE lifts). `__tN` is a perfectly legal
+   * TypeScript identifier, so an author CAN declare one — `freshBindName`
+   * consults {@link takenBindNames} and skips any `__tN` the author used,
+   * otherwise a user `__t1` referenced inside a synthetic bind's body would
+   * be silently captured by the synthetic binding (a P1 violation).
    */
   bindCounter: { value: number };
+  /**
+   * Every `__tN`-shaped identifier that appears in author code: the zone
+   * body is scanned up front, and each helper/arrow source file is scanned
+   * when it is first registered for inlining (always before any synthetic
+   * name is allocated inside that file's body emit). `freshBindName` skips
+   * these so synthetic binds can never capture an author binding.
+   */
+  readonly takenBindNames: Set<string>;
   /**
    * Source text per file path, populated as helper files are visited.
    * Used by the final SourceMap's toV3() to emit sourcesContent. The file
@@ -322,6 +331,7 @@ export function emitCel(
     diagnostics: [],
     checker,
     bindCounter: { value: 0 },
+    takenBindNames: new Set<string>(),
     sources: new Map([[zoneSourceFile.fileName, zoneSourceFile.text]]),
     enabledPacks: packEnv.enabledPacks,
     // exactOptionalPropertyTypes: only spread the field when it is defined
@@ -332,6 +342,7 @@ export function emitCel(
   };
 
   const body = zone.body;
+  reserveAuthorBindNames(body, ctx);
   const fragment = ts.isBlock(body)
     ? (lowerBlock(body, ctx) ?? EMPTY_FRAGMENT)
     : emit(body as ts.Expression, ctx);
@@ -384,6 +395,7 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     return EMPTY_FRAGMENT;
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    if (!requireCelRepresentableText(node.text, node, ctx)) return EMPTY_FRAGMENT;
     return frag(JSON.stringify(node.text), locOf(node));
   }
   if (node.kind === ts.SyntaxKind.TrueKeyword) return frag("true", locOf(node));
@@ -448,6 +460,20 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     }
     const member = node.name.text;
     if (isContextParamReference(node.expression, ctx)) {
+      // A context field becomes a *top-level* CEL identifier — there is no
+      // index-access spelling for top-level variables, so a reserved word
+      // here is unreferenceable from CEL entirely. Reject rather than emit
+      // CEL that cannot parse.
+      if (isCelReservedWord(member)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+            `Context field \`${member}\` is a reserved word in CEL. Top-level CEL variables are referenced as bare identifiers, so a reserved-word field cannot be referenced at all — rename the field in the Context type (and the host environment).`,
+            node.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
       return wrap(frag(member, locOf(node.name)), locOf(node));
     }
     // `x.length` on list-like values → CEL `size(x)`.
@@ -504,18 +530,13 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
         );
         return EMPTY_FRAGMENT;
       }
-      const nameFrag = frag(member, locOf(node.name));
-      return wrap(
-        target.cel === "" ? nameFrag : compose(target, ".", nameFrag),
-        locOf(node),
-      );
+      return wrap(concatMember(target, member, node.name), locOf(node));
     }
     const target = emit(node.expression, ctx);
-    const nameFrag = frag(member, locOf(node.name));
-    return wrap(
-      target.cel === "" ? nameFrag : compose(target, ".", nameFrag),
-      locOf(node),
-    );
+    // `concatMember` lowers names that can't be CEL `.field` selectors
+    // (reserved words like `loop`) to the equivalent index form
+    // (`target["loop"]`) instead of emitting CEL that fails to parse.
+    return wrap(concatMember(target, member, node.name), locOf(node));
   }
 
   if (ts.isElementAccessExpression(node)) {
@@ -536,6 +557,19 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
       const index = unwrapTransparentExpression(node.argumentExpression);
       if (ts.isStringLiteralLike(index) && isValidCelIdentifier(index.text)) {
         return wrap(frag(index.text, locOf(index)), locOf(node));
+      }
+      if (ts.isStringLiteralLike(index) && isCelReservedWord(index.text)) {
+        // Same situation as `ctx.<reserved>` dot access: top-level CEL
+        // variables have no index-access spelling, so the field is
+        // unreferenceable from CEL.
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+            `Context field \`${index.text}\` is a reserved word in CEL. Top-level CEL variables are referenced as bare identifiers, so a reserved-word field cannot be referenced at all — rename the field in the Context type (and the host environment).`,
+            index,
+          ),
+        );
+        return EMPTY_FRAGMENT;
       }
       ctx.diagnostics.push(
         diag(
@@ -1168,9 +1202,16 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
       // produce `has({…}.foo)` which is uglier than `"foo" in {…}` and
       // doesn't match the intent (testing membership in a hardcoded set,
       // not field presence on a value).
+      //
+      // Also skip when the key can't be a CEL `.field` selector — `has()`
+      // accepts only field-selection syntax, so `has(obj.loop)` (reserved
+      // word) or `has(obj.weird-key)` would fail to parse. Plain map
+      // membership (`"k" in obj`) is the value-equivalent spelling for
+      // those keys.
       if (
         ts.isStringLiteral(node.left) &&
         !ts.isObjectLiteralExpression(node.right) &&
+        isValidCelIdentifier(node.left.text) &&
         hasStaticField(ctx.checker, node.right, node.left.text)
       ) {
         return wrap(
@@ -1634,8 +1675,14 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
           return EMPTY_FRAGMENT;
         }
       }
+      // Parenthesize: `.includes()` rewrites a CALL (atomic in TS
+      // precedence) into a binary `in`, so without parens the grouping
+      // changes under tighter-binding parents — `!x.includes(a)` would
+      // emit `!a in x`, which CEL parses as `(!a) in x` and errors at
+      // runtime. (The TS `in` operator path needs no parens because TS
+      // source precedence already forces them.)
       return wrap(
-        compose(emit(val, ctx), " in ", emit(target, ctx)),
+        compose("(", emit(val, ctx), " in ", emit(target, ctx), ")"),
         locOf(node),
       );
     }
@@ -1736,6 +1783,9 @@ function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       }
       const boundName = param.name.text;
       const boundIdent = param.name;
+      if (!validateCelBindingName(boundName, "macro callback parameter", boundIdent, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       // Emit the receiver before the macro parameter enters scope. A callback
       // parameter may shadow the outer context parameter (`ctx.items.map(ctx => …)`),
       // but that shadowing applies only inside the callback body, not to the
@@ -3534,6 +3584,7 @@ function interleaveJoin(parts: readonly Fragment[], sep: string): Fragment {
 function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
   const parts: Fragment[] = [];
   if (node.head.text !== "") {
+    if (!requireCelRepresentableText(node.head.text, node.head, ctx)) return EMPTY_FRAGMENT;
     parts.push(frag(JSON.stringify(node.head.text), locOf(node.head)));
   }
   for (const span of node.templateSpans) {
@@ -3580,6 +3631,7 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
         parts.push(exprFrag);
       }
       if (span.literal.text !== "") {
+        if (!requireCelRepresentableText(span.literal.text, span.literal, ctx)) return EMPTY_FRAGMENT;
         parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
       }
       continue;
@@ -3589,6 +3641,7 @@ function emitTemplate(node: ts.TemplateExpression, ctx: EmitContext): Fragment {
     const inner = emit(span.expression, ctx);
     parts.push(compose("string(", inner, ")"));
     if (span.literal.text !== "") {
+      if (!requireCelRepresentableText(span.literal.text, span.literal, ctx)) return EMPTY_FRAGMENT;
       parts.push(frag(JSON.stringify(span.literal.text), locOf(span.literal)));
     }
   }
@@ -3801,6 +3854,9 @@ function parseConstDecl(
   }
 
   if (ts.isIdentifier(decl.name)) {
+    if (!validateCelBindingName(decl.name.text, "`const` binding", decl.name, ctx)) {
+      return null;
+    }
     return [{ name: decl.name.text, source: decl.initializer }];
   }
 
@@ -4001,6 +4057,13 @@ function validateBindingPattern(
           element.name
         )
       );
+      ok = false;
+      continue;
+    }
+    if (
+      ts.isIdentifier(element.name) &&
+      !validateCelBindingName(element.name.text, "destructured binding", element.name, ctx)
+    ) {
       ok = false;
       continue;
     }
@@ -4257,13 +4320,98 @@ function isTrivialReceiverExpression(expr: ts.Expression): boolean {
 }
 
 /**
- * True iff `name` matches the CEL identifier grammar (ASCII letter or
- * underscore followed by ASCII alphanumerics / underscores). Used to
- * decide between `.field` and `["field"]` for synthesized member
- * access on a destructuring receiver.
+ * CEL reserved words (cel-spec langdef § Syntax). The grammar rejects these
+ * both as identifiers and as `.field` selector tokens, so none of them may
+ * ever appear verbatim as an emitted CEL identifier. Most are also reserved
+ * in TypeScript module (strict) code, but `as`, `loop`, and `namespace` are
+ * legal TS binding names — those are the ones authors can actually write.
+ *
+ * @see https://github.com/google/cel-spec/blob/master/doc/langdef.md#syntax
+ */
+const CEL_RESERVED_WORDS: ReadonlySet<string> = new Set([
+  "as", "break", "const", "continue", "else", "false", "for", "function",
+  "if", "import", "in", "let", "loop", "namespace", "null", "package",
+  "return", "true", "var", "void", "while",
+]);
+
+function isCelReservedWord(name: string): boolean {
+  return CEL_RESERVED_WORDS.has(name);
+}
+
+/**
+ * Validate that author-written string text can be represented as a CEL
+ * string literal. JS strings are sequences of UTF-16 code units, so a lone
+ * surrogate (`"\uD800"`) is a legal JS value — but CEL strings are
+ * sequences of Unicode code points, and cel-go rejects a lone-surrogate
+ * escape with "invalid unicode code point" at parse time. Per P4 the
+ * compiler rejects the literal instead of emitting CEL that cannot parse.
+ *
+ * Returns false (after pushing a diagnostic anchored at `node`) when the
+ * text contains a lone surrogate. Paired surrogates (full astral code
+ * points such as emoji) are fine and return true.
+ */
+function requireCelRepresentableText(
+  text: string,
+  node: ts.Node,
+  ctx: EmitContext,
+): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : -1;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i++; // well-formed surrogate pair — a full code point
+        continue;
+      }
+    } else if (c < 0xdc00 || c > 0xdfff) {
+      continue;
+    }
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `String literal contains a lone UTF-16 surrogate (\\u${c.toString(16).toUpperCase().padStart(4, "0")}). CEL strings are sequences of Unicode code points and cannot represent a lone surrogate — the emitted literal would fail to parse. Remove it, or pair it into a full code point.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True iff `name` can be emitted verbatim as a CEL identifier or `.field`
+ * selector: it matches the CEL identifier grammar (ASCII letter or
+ * underscore followed by ASCII alphanumerics / underscores) AND is not a
+ * CEL reserved word. Used to decide between `.field` and `["field"]` for
+ * member access, and to validate context-root field names that must become
+ * bare identifiers.
  */
 function isValidCelIdentifier(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !isCelReservedWord(name);
+}
+
+/**
+ * Validate a TypeScript binding name that the lowering will emit as a CEL
+ * identifier (a `cel.bind` name or macro iteration variable). Reserved
+ * words would make the emitted CEL fail to parse, so reject them at
+ * compile time with a rename suggestion. Returns false (after pushing a
+ * CEL024 diagnostic anchored at `node`) when the name is reserved.
+ */
+function validateCelBindingName(
+  name: string,
+  kind: string,
+  node: ts.Node,
+  ctx: EmitContext,
+): boolean {
+  if (!isCelReservedWord(name)) return true;
+  ctx.diagnostics.push(
+    diag(
+      DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+      `\`${name}\` is a reserved word in CEL and cannot be used as a ${kind} name — the emitted \`cel.bind(${name}, …)\` would fail to parse. Rename it.`,
+      node,
+    ),
+  );
+  return false;
 }
 
 /**
@@ -4504,6 +4652,9 @@ function tryLiftLoop(
   if (!loopVarInfo) return null;
   const loopVar = loopVarInfo.name;
   const loopVarNode = loopVarInfo.nameNode;
+  if (!validateCelBindingName(loopVar, "loop variable", loopVarNode, ctx)) {
+    return null;
+  }
 
   if (!ts.isBlock(loop.statement)) {
     ctx.diagnostics.push(
@@ -4849,7 +5000,10 @@ function extractCaseReturn(
  * rejected — the lift needs `discr == LABEL` to be statically checkable.
  */
 function caseLabelCel(label: ts.Expression, ctx: EmitContext): Fragment | null {
-  if (ts.isStringLiteralLike(label)) return frag(JSON.stringify(label.text), locOf(label));
+  if (ts.isStringLiteralLike(label)) {
+    if (!requireCelRepresentableText(label.text, label, ctx)) return null;
+    return frag(JSON.stringify(label.text), locOf(label));
+  }
   if (ts.isNumericLiteral(label)) return emitNumericLiteral(label, ctx);
   if (label.kind === ts.SyntaxKind.TrueKeyword) return frag("true", locOf(label));
   if (label.kind === ts.SyntaxKind.FalseKeyword) return frag("false", locOf(label));
@@ -5003,6 +5157,9 @@ function emitIIFE(
     const a = call.arguments[i];
     if (!p || !a) continue;
     if (ts.isIdentifier(p.name)) {
+      if (!validateCelBindingName(p.name.text, "IIFE parameter", p.name, ctx)) {
+        return EMPTY_FRAGMENT;
+      }
       // Anchor the synthetic cel.bind scaffolding to the parameter
       // declaration so consumers can map the bind back to the IIFE's
       // parameter syntax. The init fragment (call-site argument) keeps
@@ -5947,6 +6104,12 @@ function applyStep(
   step: ChainStep,
 ): Fragment {
   if (step.kind === "prop") {
+    // Mirror `concatMember`: names that can't be CEL `.field` selectors
+    // (reserved words) lower to the equivalent index step instead.
+    if (!isValidCelIdentifier(step.name)) {
+      const quotedFrag = frag(JSON.stringify(step.name), locOf(step.nameNode));
+      return compose(receiver, "[", quotedFrag, "]");
+    }
     const nameFrag = frag(step.name, locOf(step.nameNode));
     return receiver.cel === "" ? nameFrag : compose(receiver, ".", nameFrag);
   }
@@ -6266,8 +6429,32 @@ function validateStaticRightShiftSign(
 }
 
 function freshBindName(ctx: EmitContext): string {
-  ctx.bindCounter.value += 1;
+  // Skip any `__tN` the author used themselves (in the zone or an inlined
+  // helper file). Reusing one would let the synthetic bind capture author
+  // references inside its body — see `takenBindNames`. Still deterministic:
+  // the chosen names are a pure function of the source text.
+  do {
+    ctx.bindCounter.value += 1;
+  } while (ctx.takenBindNames.has(`__t${String(ctx.bindCounter.value)}`));
   return `__t${String(ctx.bindCounter.value)}`;
+}
+
+/**
+ * Record every `__tN`-shaped identifier under `root` in
+ * {@link EmitContext.takenBindNames} so `freshBindName` never collides with
+ * an author-written name. Called with the zone body before emission starts,
+ * and with each helper/arrow source file when it is registered for inlining
+ * (which always happens before any synthetic name is allocated within that
+ * file's body emit).
+ */
+function reserveAuthorBindNames(root: ts.Node, ctx: EmitContext): void {
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && /^__t[0-9]+$/.test(node.text)) {
+      ctx.takenBindNames.add(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
 }
 
 /**
@@ -8089,6 +8276,7 @@ function emitObjectLiteralKey(
       );
       return null;
     }
+    if (!requireCelRepresentableText(name.text, name, ctx)) return null;
     return frag(JSON.stringify(name.text), locOf(name));
   }
   if (ts.isNumericLiteral(name)) {
@@ -8349,6 +8537,19 @@ function tryInlineCelFnCall(
     const p = helper.arrow.parameters[i];
     const a = call.arguments[i];
     if (!p || !a || !ts.isIdentifier(p.name)) continue;
+    if (isCelReservedWord(p.name.text)) {
+      // Anchor at the call site (the helper's parameter lives in another
+      // file) and name the helper, matching the other CEL013-family
+      // call-site diagnostics for helper parameter problems.
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+          `Helper \`${helper.name}\` declares a parameter named \`${p.name.text}\`, which is a reserved word in CEL — the inlined \`cel.bind(${p.name.text}, …)\` would fail to parse. Rename the parameter in the helper.`,
+          call,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
     bindings.push({ name: p.name.text, source: a });
   }
 
@@ -8365,6 +8566,7 @@ function tryInlineCelFnCall(
   // the file through manually.
   const helperFile = helper.arrow.getSourceFile();
   ctx.sources.set(helperFile.fileName, helperFile.text);
+  reserveAuthorBindNames(helperFile, ctx);
   stack.add(helper.identity);
   let result: Fragment | null = null;
   try {
@@ -9119,6 +9321,7 @@ function tryFoldTailRecursion(
   // function only needs to register the helper text for the v3 envelope.
   const helperFile = helper.arrow.getSourceFile();
   ctx.sources.set(helperFile.fileName, helperFile.text);
+  reserveAuthorBindNames(helperFile, ctx);
   const resultCel = emitWithBindingsAround(
     valueBindings,
     () => emitTailCallMacro(shape, iterableCel, substitutions, call, ctx),
@@ -9140,6 +9343,20 @@ function emitTailCallMacro(
   call: ts.CallExpression,
   ctx: EmitContext,
 ): Fragment {
+  // The fold's head name becomes the CEL macro iteration variable
+  // (`xs.exists(<head>, …)`); a reserved word there fails to parse just
+  // like a cel.bind name would. Anchor at the call site — the destructure
+  // that names the head lives in the helper's file.
+  if (isCelReservedWord(shape.headName)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+        `The recursive helper's list head is named \`${shape.headName}\`, which is a reserved word in CEL — the folded macro variable would fail to parse. Rename it in the helper's destructuring pattern.`,
+        call,
+      ),
+    );
+    return EMPTY_FRAGMENT;
+  }
   // Activate the substitution map for the predicate emit. Nesting is
   // supported: if we're already inside a fold's predicate and recurse
   // into another fold, the inner activation pushes its own map and
@@ -9305,6 +9522,7 @@ function inlineSubstitutedFunctionParam(
   const body = arrow.body;
   const bodySaveLen = ctx.diagnostics.length;
   ctx.sources.set(arrowFile.fileName, arrowFile.text);
+  reserveAuthorBindNames(arrowFile, ctx);
   const result = emitWithBindingsAround(
     paramBindings,
     () => (ts.isBlock(body) ? lowerBlock(body, ctx) : emit(body, ctx)),
