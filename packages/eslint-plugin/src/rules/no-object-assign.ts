@@ -8,7 +8,7 @@ import { isInsideExprZone } from "../utils/is-cel-zone.js";
 
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
-    `https://github.com/celscript/celscript/blob/main/packages/eslint-plugin/docs/rules/${name}.md`
+    `https://github.com/mike-north/celscript/blob/main/packages/eslint-plugin/docs/rules/${name}.md`
 );
 
 type Ctx = TSESLint.RuleContext<"preferSpread", []>;
