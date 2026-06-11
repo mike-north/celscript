@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-chip-ast",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Chip-based AST for the celscript Formula Editor — pure types, render flattener, and CEL-preview lowerer. No React, no compiler dependency.",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
@@ -29,7 +29,9 @@
       "require": "./dist/samples.cjs"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch src",

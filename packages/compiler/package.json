@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-compiler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compiles a typed TypeScript expression subset to Google CEL source",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",

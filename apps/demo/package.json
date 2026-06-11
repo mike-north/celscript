@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-demo",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Live demo: Monaco editor with celscript diagnostics, compiled CEL output, and React Flow decision-tree visualization",
   "type": "module",

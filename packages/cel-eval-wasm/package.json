@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-cel-eval-wasm",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "cel-go evaluator wrapped in a Web Worker for use in browsers — companion to celscript",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
