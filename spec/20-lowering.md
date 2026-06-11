@@ -11,7 +11,7 @@ In the lowering tables:
 - `X`, `Y`, `Z` are arbitrary supported TypeScript expressions; `<X>` is their compiled CEL.
 - `LIT` is a literal.
 - `NAME` is an identifier.
-- `__t1`, `__t2`, `…` are fresh `cel.bind` names. The implementation MUST allocate them with a per-emit-pass counter so any single zone uses each name exactly once. Authors cannot collide because no celscript-allowed identifier starts with `__t`.
+- `__t1`, `__t2`, `…` are fresh `cel.bind` names. The implementation MUST allocate them with a per-emit-pass counter so any single zone uses each name exactly once, and MUST skip any `__tN` identifier that appears in author code — the zone body or any inlined helper/arrow source file (each scanned before any synthetic name is allocated inside its body emit). `__tN` is a legal TypeScript identifier, so without the skip a synthetic bind could capture an author's `__tN` references inside its body and silently change the value (a P1 violation). The skip keeps output deterministic: the chosen names remain a pure function of the source text, so the lowering tables below show the names a source with no author `__tN` produces.
 - The bound context parameter's name is stripped from member chains: `ctx.user.role` and `ctx["user"].role` produce `user.role`, not `ctx.user.role`. The context root itself has no CEL value; emitters MUST reject it outside direct field access or destructuring. The strip applies only to the outer arrow's parameter — macro-bound, IIFE-bound, and `const`-bound names emit unchanged.
 - "P-marker" links each lowering to the principle(s) that justify it.
 
@@ -23,13 +23,13 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 |---|---|---|
 | `42`, `3.14` | Decimal literals: a **decimal** literal (e.g. `3.14`) always emits as CEL `double`. An **integer-valued** literal (e.g. `42`) emits as CEL `double` (e.g. `42.0`) in all positions **except** the following *int-required slots*, where it emits as CEL `int`: a direct operand of a comparison/equality operator (`<` `<=` `>` `>=` `===` `!==`); a list index; a bitwise operand or shift count; the operands of `%`; the argument to `int()`/`uint()`; and the integer arguments of the CEL strings extension (`.substring`/`.slice`/`.charAt` indices, `.indexOf`/`.lastIndexOf` offsets, `.split` limit). In all other positions (arithmetic operands, list/array element, object value, `const` initializer, ternary branch, non-int function argument, standalone) the integer-valued literal emits as `double` — e.g. `ctx.price + 1` → `price + 1.0`; `[1, 2, 3]` → `[1.0, 2.0, 3.0]`. Integer-looking literals outside CEL's signed 64-bit range reject before lowering. | P1 + P5 |
 | `0xFF`, `0o17`, `0b101`, `1_000_000`, `1e6`, `0.5e-2` | Normalized to decimal: `255`, `15`, `5`, `1000000`, `1000000`, `0.005`; non-finite numeric literals such as `1e309` and integer-looking literals outside CEL's signed 64-bit range reject before lowering | P2 (portability across CEL parsers) + P5 |
-| `'hi'` or `"hi"` | `"hi"` (re-quoted to double) | P1 |
+| `'hi'` or `"hi"` | `"hi"` (re-quoted to double; JSON-compatible `\uXXXX` escaping, which CEL accepts). Text containing a **lone UTF-16 surrogate** MUST reject with `CEL001 DISALLOWED_SYNTAX` — CEL strings are code-point sequences and cannot represent a lone surrogate (see [`10-subset.md` § 10.1](./10-subset.md#101-literals)). | P1 + P4 |
 | `true`, `false`, `null` | `true`, `false`, `null` | P1 |
 | `` `plain` `` | `"plain"` | P1 |
 | `` `head${X}mid${Y}tail` `` where every `<X>` is statically `string`-typed | `"head" + <X> + "mid" + <Y> + "tail"` (no cast) | P1 + P5 |
 | `` `head${X}` `` where `<X>` is statically `boolean` or opaque (`any`/`unknown`) | `"head" + string(<X>)` | P1 |
-| `` `head${X}` `` where `<X>` is statically `null`-typed | `"head" + "null"` (literal `"null"`) | P1 — CEL has no `string(null)` overload; JS `String(null)` → `"null"` |
-| `` `head${X}` `` where `<X>` is statically `T\|null` | `"head" + (<X> == null ? "null" : string(<X>))` | P1 — guards the null branch to match JS `String(null)` → `"null"` |
+| `` `head${X}` `` where `<X>` is statically `null`-typed | `"head" + "null"` (literal `"null"`) | P1 — CEL has no `string(null)` overload; JS `String(null)` → `"null"`. Example: `ctx.v: null` → `` `x${ctx.v}` `` → `"x" + "null"` |
+| `` `head${X}` `` where `<X>` is statically `T\|null` — `T` may be any non-null interpolable type (`string`, string-literal union, `boolean`, or an integer-valued type) | `"head" + (<X> == null ? "null" : string(<X>))` | P1 — guards the null branch to match JS `String(null)` → `"null"`. Examples: `ctx.v: string\|null` → `` `x${ctx.v}` `` → `"x" + (v == null ? "null" : v)`; `ctx.v: "a"\|null` → same ternary form (string-literal union is still `T\|null`). The cast inside the non-null branch is pruned to a bare reference when `T` is statically string (as in both examples). |
 | `` `head${X}` `` where `<X>` is a dynamic `number`/`double` (not statically integer-valued) | **reject** with `CEL005 TEMPLATE_INTERPOLATION` | P1 — JS `Number::toString` and CEL `string(double)` diverge for large/small/scientific/`-0`/`Infinity` values; wrap in `int(...)` if integer semantics suffice |
 | `` `head${X}` `` where `<X>` is statically integer-valued (integer-valued literal or `int()`/`uint()`-wrapped) | `"head" + string(<X>)` | P1 — `string(int)` matches JS decimal integer formatting |
 | `[X, Y, Z]` (no spreads) | `[<X>, <Y>, <Z>]` | P1 |
@@ -58,7 +58,7 @@ The reference implementation lives in [`packages/compiler/src/visit.ts`](../pack
 | `X % Y` where both operands are statically integer-valued (integer-valued literals, or `int()`/`uint()`-coerced) | `<X> % <Y>` (`mod_int64`) — `5 % 2` → `5 % 2` (= 1, matches JS integer remainder) | P1 |
 | `X < Y`, `X <= Y`, `X > Y`, `X >= Y` | identical, when `X`/`Y` share a CEL-orderable family: number, or the branded `Timestamp` / `Duration` / `Bytes` families, or **both are statically string-typed with a domain assertion** (each operand is `BmpString`/`AsciiString` or covered by `assumeStringDomain`; records a `string-domain` precondition, deduped per domain value). Without a domain assertion on both string operands: **reject** with `PACK_REQUIRED` (`CEL023`) — JavaScript orders strings by UTF-16 code unit while CEL orders by Unicode code point (diverges on supplementary-plane characters); for BMP the two orders agree. Mixed-family operands also reject. Opaque (`any` / `unknown`) operands keep the identity lowering. | P1 + P5 |
 | `X ? Y : Z` when `X` is statically boolean and `Y`/`Z` have compatible CEL result families | `<X> ? <Y> : <Z>` | P1 + P5; CEL conditionals type-check as one result type, so celscript rejects known truthiness and incompatible value families before lowering |
-| `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property | `has(<OBJ>.LIT)` (type-aware lift, P5) | P5 |
+| `LIT in OBJ` where `LIT` is a string literal AND `OBJ`'s type statically declares the property AND `LIT` is a valid, non-reserved CEL identifier | `has(<OBJ>.LIT)` (type-aware lift, P5; see § `has()` lift for the reserved-word / non-identifier fallback) | P5 |
 | `X in OBJ` where `X` is statically string-typed or opaque and `OBJ` is not an array literal, not a statically typed array, and has no union branch that is an array/tuple | `<X> in <OBJ>` | P1 |
 | `X in OBJ` where `OBJ`'s type has any array/tuple branch (including union with an array branch, e.g. `string[] \| Record<string, boolean>`) | **reject** with `CEL009 IN_OVER_ARRAY` — JS `in` checks index-property membership (e.g. `"0" in ["a"]` → `true`), while CEL `in` checks value membership (`"0" in ["a"]` → `false`). The guard is union-aware: if any branch of the receiver type is an array or tuple, the expression is rejected. | P1 |
 | `X in OBJ` where `X` is statically non-string | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5; JavaScript property-key coercion converts number keys to strings, while CEL map membership tests the key value directly |
@@ -78,7 +78,9 @@ Logical operators and ternary conditions MUST reject non-boolean, `any`, or `unk
 | TS | CEL | P-marker |
 |---|---|---|
 | `OBJ.field` | `<OBJ>.field` (passthrough; context-param strip per [`10-subset.md` § Identifiers](./10-subset.md#107-identifiers-and-bindings)) | P1 |
+| `OBJ.field` where `field` is a **CEL reserved word** (`as`, `loop`, `namespace`, …) and `OBJ` is not the bound context parameter | `<OBJ>["field"]` — CEL's grammar rejects reserved words as `.field` selector tokens, and map index access is the value-equivalent spelling. Optional-chain steps lower the same way (`a?.loop` → `… __t1["loop"] …`). | P1 + P3 |
 | `ctx.field`, `(ctx).field`, `ctx["field"]` where `ctx` is the bound context parameter and `"field"` is a valid CEL identifier | `field` | P1 + P2 |
+| `ctx.field` / `ctx["field"]` where `field` is a **CEL reserved word** | **reject** with `CEL024 RESERVED_CEL_IDENTIFIER` — a context field becomes a *top-level* CEL identifier, which has no index-access spelling, so a reserved-word field is unreferenceable from CEL entirely. The message directs the author to rename the Context field. | P1 + P5 |
 | `ctx`, `ctx === ctx`, `` `${ctx}` ``, `ctx?.field`, or `ctx[dynamic]` where `ctx` is the bound context parameter | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5 |
 | `OBJ[N]` where `OBJ` is statically list-like (array/tuple) and `N` is an integer-valued literal | `<OBJ>[N]` — the literal emits as CEL `int` (int-required slot rule) | P1 |
 | `OBJ[i]` where `OBJ` is statically list-like (array/tuple) and `i` is a dynamic (non-literal) expression | **require explicit `OBJ[int(i)]`** — `OBJ[i]` where `i` is a `number`/`double` rejects with `CEL001 DISALLOWED_SYNTAX` because CEL `index_list` takes `(list, int)` and there is no `(list, double)` overload. `Math.floor(x)` does **not** qualify — it returns a CEL `double`. Use `int(ctx.n)` (rounds `HALF_UP`; see design spec) to produce the required `int`. | P1 + P5 |
@@ -92,7 +94,7 @@ Logical operators and ternary conditions MUST reject non-boolean, `any`, or `unk
 | `Object.keys(M).length` where `M` is statically map/object-shaped or opaque | `size(<M>)` | P3 (receiver rewrite) |
 | `Object.keys(M).some(K => <COND>)` where `M` is statically map/object-shaped or opaque | `<M>.exists(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
 | `Object.keys(M).every(K => <COND>)` where `M` is statically map/object-shaped or opaque | `<M>.all(K, <COND>)`; `<COND>` must be statically boolean or opaque | P3 |
-| `Object.keys(M).includes(K)` where `M` is statically map/object-shaped or opaque and `K` is statically string-typed or opaque | `<K> in <M>` | P3; JS `Object.keys()` produces string keys, so statically non-string keys are rejected instead of lowering to CEL membership without JS string coercion |
+| `Object.keys(M).includes(K)` where `M` is statically map/object-shaped or opaque and `K` is statically string-typed or opaque | `(<K> in <M>)` — parenthesized because the rewrite turns a TS call (atomic precedence) into a binary `in`; without parens `!Object.keys(m).includes(k)` would emit `!k in m`, which CEL parses as `(!k) in m` | P3; JS `Object.keys()` produces string keys, so statically non-string keys are rejected instead of lowering to CEL membership without JS string coercion |
 | `Object.keys(X).{length,some,every,includes}` where `X` is statically an array/tuple/string receiver | **reject** with `CEL001 DISALLOWED_SYNTAX` | P1 + P5; JavaScript enumerates string property names such as `"0"`, but the CEL lift operates on list values, string contents, or map keys directly |
 | `Object.keys(M).filter(K => <COND>)` / `.map(K => <EXPR>)` | **reject** with `CEL003 NON_WHITELISTED_CALL`; CEL map-key iteration order is not stable, so list-valued outputs cannot preserve JavaScript's ordered `Object.keys()` array | P1 + P5 |
 | `Object.keys(M)` (standalone) | **reject** with `CEL003 NON_WHITELISTED_CALL` (hint at supported idioms) | P2 |
@@ -111,7 +113,7 @@ Non-computed object-literal keys named `__proto__` MUST emit `DISALLOWED_SYNTAX`
 | `ARR.filter(X => <P>)` | `<ARR>.filter(X, <P>)`; `<P>` must be statically boolean or opaque |
 | `ARR.map(X => <E>)` | `<ARR>.map(X, <E>)` |
 | `ARR.includes(V)` where `ARR` is statically `string` and `V` is statically string-typed or opaque | `<ARR>.contains(<V>)` (type-aware dispatch, P5) |
-| `ARR.includes(V)` where `ARR` is statically array AND `V` has no object/array/tuple/map identity branch (or `ARR` is untyped) | `<V> in <ARR>` |
+| `ARR.includes(V)` where `ARR` is statically array AND `V` has no object/array/tuple/map identity branch (or `ARR` is untyped) | `(<V> in <ARR>)` — parenthesized because the rewrite turns a TS call (atomic precedence) into a binary `in`; without parens `!arr.includes(v)` would emit `!v in arr`, which CEL parses as `(!v) in arr` and errors at evaluation time. The TS `in` operator lowering keeps no extra parens (TS source precedence already forces them). |
 | `ARR.includes(V)` where `ARR` is statically array AND `V` is statically an object, array, tuple, or map (or a union with any such branch) | **reject** with `CEL001 DISALLOWED_SYNTAX` — JavaScript `Array.prototype.includes` uses SameValueZero (reference identity for non-primitives) while CEL `<V> in <ARR>` is structural; the two diverge for any distinct reference. Compare a primitive projection (e.g. `arr.some(x => x.id === value.id)`) instead. Branded `Timestamp` / `Duration` / `Bytes` values are unaffected because their runtime representation is a string. |
 | `ARR.concat(LIST, VALUE, …)` where `ARR` and `LIST` are statically arrays/tuples and `VALUE` is statically non-spreadable scalar | `<ARR> + <LIST> + [<VALUE>] + …` |
 | `S.concat(X, Y, …)` where `S`, `X`, and `Y` are statically strings | `<S> + <X> + <Y> + …` |
@@ -223,7 +225,14 @@ Later initializers MAY reference earlier names (matches JS top-to-bottom `const`
 
 A `const` declaration (or IIFE parameter) whose LHS is an object- or array-binding pattern lowers to a sequence of `cel.bind` steps — one per named binding. The pattern is expanded at compile time; the resulting chain is structurally identical to what an author would write by hand with one `const` per field.
 
-The "trivial receiver" predicate determines whether a synthetic `__tN` temp wraps the chain. A receiver is trivial iff it is a bare identifier OR a static member chain (`.field` or `["literal-key"]`) on a trivial base — no optional chaining, no calls, no arithmetic. Non-trivial receivers MUST bind to a fresh `__tN` so they aren't re-evaluated per field. CEL is side-effect-free, so this is purely a code-size optimization, not a correctness requirement.
+The "trivial receiver" predicate determines whether a synthetic `__tN` temp wraps the chain. A receiver expression is trivial iff it matches one of the following shapes (evaluated recursively):
+
+1. **Bare identifier** — `obj`, `ctx`, `users` (any `Identifier` node).
+2. **Parenthesized trivial expression** — `(E)` where `E` is trivial.
+3. **Non-optional property access on a trivial base** — `E.field` where `E` is trivial and there is no `?.` token.
+4. **Non-optional element access on a trivial base with a literal or identifier index** — `E[K]` where `E` is trivial, there is no `?.` token, and `K` is a string literal, a numeric literal, or an identifier.
+
+Every other node shape — call expressions, ternaries, optional chains (`?.`), nullish coalescing, template literals, arithmetic, binary expressions, etc. — is non-trivial and MUST bind to a fresh `__tN`. Non-trivial receivers MUST bind to a fresh `__tN` so they aren't re-evaluated per field. CEL is side-effect-free, so this is purely a code-size optimization, not a correctness requirement.
 
 #### Object destructuring
 
@@ -307,7 +316,9 @@ When leading `const` declarations precede the loop, they wrap the lifted express
 
 Case labels MUST be literals per [`10-subset.md` § Switch lift](./10-subset.md#switch-lift). A `case -N:` (unary-minus on a numeric literal) is supported and emits `-<N>`.
 
-Because the lift emits nested CEL conditionals, every returned expression in the switch MUST share one compatible CEL result family after ignoring `null`-only arms. A TypeScript switch whose arms return incompatible families, such as `number` in one branch and `string` in another, MUST be rejected before lowering.
+Because the lift emits nested CEL conditionals, every returned expression in the switch MUST share one compatible CEL result family after ignoring `null`-only arms. A **null-only arm** is a case (or default) whose single `return` expression is the literal `null`; arms returning any non-null expression are not null-only. A TypeScript switch whose non-null arms return incompatible families, such as `number` in one branch and `string` in another, MUST be rejected before lowering.
+
+Worked example: `switch (ctx.tag) { case "a": return "apple"; case "n": return null; default: return "other"; }` — the `"n"` arm is null-only (ignored for the family check); `"apple"` and `"other"` are both string-family (compatible), so the switch compiles to `tag == "a" ? "apple" : tag == "n" ? null : "other"`. If the `default` arm returned `2` (a number), the check would fail because `string` and `number` are incompatible after discarding the null arm.
 
 #### Fallthrough groups
 
@@ -355,7 +366,7 @@ When `typeof X` appears as one operand of `===` / `!==` against a string-literal
 
 ### `has()` lift for `'k' in obj`
 
-When the left side of `in` is a string literal AND the right side has the named property statically declared (NOT via an index signature, NOT on an inline object literal), the implementation MUST emit the `has()` lift instead of bare `in`.
+When the left side of `in` is a string literal AND the right side has the named property statically declared (NOT via an index signature, NOT on an inline object literal), AND the key is a valid CEL identifier that is not a reserved word, the implementation MUST emit the `has()` lift instead of bare `in`.
 
 | TS | CEL |
 |---|---|
@@ -363,6 +374,7 @@ When the left side of `in` is a string literal AND the right side has the named 
 | `'role' in ctx.user` where `ctx.user` is `Record<string, T>` (index signature) | `"role" in user` (no lift — the property isn't statically declared) |
 | `'role' in obj` where `obj` is an inline object literal `{ role: … }` | `"role" in {…}` (no lift — the user wrote a literal membership check, not a field-presence check) |
 | `'role' in ctx.user` with no Context type (browser fallback) | `"role" in user` (no type info to drive the lift) |
+| `'loop' in ctx.user` / `'weird-key' in ctx.user` (key is a CEL reserved word or not a valid CEL identifier) | `"loop" in user` / `"weird-key" in user` (no lift — `has()` accepts only field-selection syntax, and CEL's grammar rejects these keys as `.field` selector tokens; map membership is the value-equivalent spelling) |
 
 ### celFn inlining
 
@@ -388,7 +400,15 @@ Helper resolution rules:
 - Aliased imports (`import { isAdmin as adminCheck } from "./helpers"`) resolve through the alias chain.
 - Direct and mutual recursion are rejected (CEL has no recursion), **except** when the body matches the [Tail-call recursion fold](#tail-call-recursion-fold) shape — those are folded at the call site to a CEL macro instead of being inlined. Recursion detection MUST track the inlining stack across helper boundaries.
 
-Diagnostics emitted while compiling a helper body (e.g. a `let` in the body) MUST be rewritten to point at the call site and prefixed with the helper's name and the original code, so authors get an actionable error in the file they're compiling rather than at a position they can't see.
+Diagnostics emitted while compiling a helper body (e.g. a `let` in the body) MUST be rewritten so that:
+
+- The **diagnostic code** is `CEL012 HELPER_BODY_INVALID`.
+- The **source range** covers the call-site expression (e.g. `badHelper(ctx.s)`) in the zone's file — not any position inside the helper's source file.
+- The **message** has the form: `` Helper `NAME` body uses unsupported syntax (ORIG_CODE): ORIG_MESSAGE `` — where `NAME` is the helper's exported identifier, `ORIG_CODE` is the diagnostic code from the helper body (e.g. `CEL001`), and `ORIG_MESSAGE` is the original diagnostic message verbatim.
+
+Example: a helper `badHelper` whose body uses `let` (which emits `CEL001`) produces: `` Helper `badHelper` body uses unsupported syntax (CEL001): `let` isn't supported. Use `const` — … `` anchored at the call-site range.
+
+Transitive rewrites (an inner helper's body error bubbling through an outer helper) MUST NOT re-wrap the already-rewritten message; they preserve the inner message verbatim and only update the source range to the outermost call site. This avoids the doubly-nested form `` Helper a body uses … (CEL012): Helper b body uses … ``. The outermost range is the one authors see, and the inner helper name is already visible inside `ORIG_MESSAGE`.
 
 Helper parameter validation (`HELPER_PARAMETER_INVALID`, `CEL013`):
 

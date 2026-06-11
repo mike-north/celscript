@@ -905,14 +905,14 @@ describe("compile — conditional", () => {
 
 describe("compile — array .includes()", () => {
   it("compiles arr.includes(literal) to `literal in arr`", () => {
-    expect(celOf('ctx.roles.includes("admin")')).toBe('"admin" in roles');
+    expect(celOf('ctx.roles.includes("admin")')).toBe('("admin" in roles)');
   });
   it("supports a context-variable LHS", () => {
-    expect(celOf("ctx.allowed.includes(ctx.role)")).toBe("role in allowed");
+    expect(celOf("ctx.allowed.includes(ctx.role)")).toBe("(role in allowed)");
   });
   it("supports an array-literal receiver", () => {
     expect(celOf('["foo", "bar", "baz"].includes("bar")')).toBe(
-      '"bar" in ["foo", "bar", "baz"]'
+      '("bar" in ["foo", "bar", "baz"])'
     );
   });
   it("composes with logical operators", () => {
@@ -921,7 +921,7 @@ describe("compile — array .includes()", () => {
         "{ tags: string[]; role: string }",
         'ctx.tags.includes("featured") && ctx.role === "admin"',
       )
-    ).toBe('"featured" in tags && role == "admin"');
+    ).toBe('("featured" in tags) && role == "admin"');
   });
   it("rejects a zero-argument .includes()", () => {
     const r = compileExpr("ctx.roles.includes()");
@@ -1005,13 +1005,13 @@ describe("compile — array .includes()", () => {
   it("accepts array .includes(value) when value is a primitive (number, string, boolean, null)", () => {
     expect(
       celOfTyped("{ items: { id: string }[]; needleId: string }", "ctx.items.map((x) => x.id).includes(ctx.needleId)"),
-    ).toBe("needleId in items.map(x, x.id)");
+    ).toBe("(needleId in items.map(x, x.id))");
     expect(celOfTyped("{ flags: boolean[] }", "ctx.flags.includes(true)")).toBe(
-      "true in flags",
+      "(true in flags)",
     );
     expect(
       celOfTyped("{ items: (number | null)[] }", "ctx.items.includes(null)"),
-    ).toBe("null in items");
+    ).toBe("(null in items)");
   });
   it("accepts array .includes(value) when value is a branded Timestamp (string-backed)", () => {
     const src =
@@ -1020,10 +1020,10 @@ describe("compile — array .includes()", () => {
       `export default expr<Ctx>((ctx) => ctx.events.includes(ctx.needle));`;
     const r = compile(src);
     expect(r.diagnostics).toEqual([]);
-    expect(r.zones[0]?.cel).toBe("needle in events");
+    expect(r.zones[0]?.cel).toBe("(needle in events)");
   });
   it("still accepts untyped .includes(value) — no static information", () => {
-    expect(celOf("ctx.items.includes(ctx.needle)")).toBe("needle in items");
+    expect(celOf("ctx.items.includes(ctx.needle)")).toBe("(needle in items)");
   });
   it("still accepts untyped .includes(value) even when the value is an inline object/array literal", () => {
     // The object-identity rejection requires *known* list semantics on the
@@ -1032,10 +1032,10 @@ describe("compile — array .includes()", () => {
     // value literal has an object-identity type — because we cannot prove
     // the receiver is array-shaped at all.
     expect(celOf('ctx.items.includes({ id: "x" })')).toBe(
-      '{"id": "x"} in items',
+      '({"id": "x"} in items)',
     );
     // Array literal elements are not in a comparison/bitwise/index/int()-arg context → double.
-    expect(celOf("ctx.items.includes([1, 2])")).toBe("[1.0, 2.0] in items");
+    expect(celOf("ctx.items.includes([1, 2])")).toBe("([1.0, 2.0] in items)");
   });
 });
 
@@ -2619,19 +2619,19 @@ describe("compile — .includes() type-aware dispatch (Tier 2 batch H)", () => {
   });
   it("routes .includes() on an array receiver to CEL `in` (unchanged)", () => {
     expect(celOfTyped("{ tags: string[] }", 'ctx.tags.includes("admin")')).toBe(
-      '"admin" in tags'
+      '("admin" in tags)'
     );
   });
   it("routes .includes() on a readonly array the same as a plain array", () => {
     expect(
       celOfTyped("{ tags: readonly string[] }", 'ctx.tags.includes("admin")')
-    ).toBe('"admin" in tags');
+    ).toBe('("admin" in tags)');
   });
   it("preserves the syntactic `val in receiver` form when no Ctx type is in scope", () => {
     // Untyped fallback (browser path / untyped tests): the receiver's
     // apparent type is `any`, so the disambiguator declines and emits the
     // original `in` form.
-    expect(celOf('ctx.tags.includes("admin")')).toBe('"admin" in tags');
+    expect(celOf('ctx.tags.includes("admin")')).toBe('("admin" in tags)');
   });
   it("handles string-literal receiver types", () => {
     expect(celOfTyped('{ role: "admin" | "editor" }', 'ctx.role.includes("dm")')).toBe(
@@ -3562,7 +3562,7 @@ describe(
       // Array.prototype.includes must still lower to CEL `v in arr`.
       expect(
         celOfTyped("{ roles: string[] }", 'ctx.roles.includes("admin")'),
-      ).toBe('"admin" in roles');
+      ).toBe('("admin" in roles)');
     });
 
     // -----------------------------------------------------------------------
@@ -3849,7 +3849,7 @@ describe("compile — Object.keys patterns", () => {
   });
   it("lifts Object.keys(m).includes(k) to k in m", () => {
     expect(celOf('Object.keys(ctx.labels).includes("env")')).toBe(
-      '"env" in labels'
+      '("env" in labels)'
     );
   });
   it("lifts typed Object.keys(m).includes(k) to k in m", () => {
@@ -3864,7 +3864,7 @@ describe("compile — Object.keys patterns", () => {
     ).toBe('labels.exists(k, k == "env")');
     expect(
       celOfTyped("{ labels: Record<string, string> }", 'Object.keys(ctx.labels).includes("env")')
-    ).toBe('"env" in labels');
+    ).toBe('("env" in labels)');
   });
   it("rejects Object.keys() lifts on typed array or string receivers", () => {
     for (const r of [
@@ -8663,5 +8663,419 @@ describe("compile — advanced-strings pack: indexOf/lastIndexOf (Phase 3b)", ()
     const d = r.diagnostics.find((x) => x.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
     expect(d?.message).toMatch(/clamp/);
     expect(d?.message).toMatch(/CEL/);
+  });
+});
+
+describe("compile — CEL reserved words as identifiers (CEL024)", () => {
+  // CEL reserves (cel-spec langdef § Syntax): `as break const continue else
+  // false for function if import in let loop package namespace null return
+  // true var void while`. Most are also reserved in TypeScript module code,
+  // but `as`, `loop`, and `namespace` are legal TS binding names. Emitting
+  // them verbatim as `cel.bind` names or bare identifiers produces CEL that
+  // fails to parse at runtime while the TS side evaluates fine — a P1
+  // violation surfaced only when the host parses the expression.
+  // @see https://github.com/google/cel-spec/blob/master/doc/langdef.md#syntax
+
+  it("rejects const bindings named with CEL reserved words (regression: emitted unparseable `cel.bind(loop, …)`)", () => {
+    for (const name of ["loop", "namespace", "as"]) {
+      const r = compileTyped(
+        "{ x: number }",
+        `{ const ${name} = ctx.x; return ${name} > 1; }`,
+      );
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER &&
+            d.message.includes(`\`${name}\``),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects macro callback parameters named with CEL reserved words", () => {
+    const r = compileTyped("{ items: number[] }", "ctx.items.some((loop) => loop > 0)");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects IIFE parameters named with CEL reserved words", () => {
+    const r = compileExpr("((loop) => loop > 0)(2)");
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects for-of loop variables named with CEL reserved words", () => {
+    const r = compileTyped(
+      "{ items: number[] }",
+      "{ for (const loop of ctx.items) { if (loop > 0) return true; } return false; }",
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects destructured binding names that are CEL reserved words", () => {
+    const obj = compileTyped(
+      "{ obj: { a: number } }",
+      "{ const { a: loop } = ctx.obj; return loop > 0; }",
+    );
+    expect(
+      obj.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(obj.zones[0]?.cel).toBeNull();
+
+    const arr = compileTyped(
+      "{ items: number[] }",
+      "{ const [loop] = ctx.items; return loop > 0; }",
+    );
+    expect(
+      arr.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(arr.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects celFn helper parameters named with CEL reserved words", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { f } from "./helpers";\n` +
+        `export type Ctx = { x: number };\n` +
+        `export default expr<Ctx>((ctx) => f(ctx.x));`,
+      {
+        additionalFiles: {
+          "/helpers.ts":
+            `import { celFn } from "@mike-north/celscript-core";\n` +
+            `export const f = celFn((loop: number) => loop > 1);`,
+        },
+      },
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects context fields named with CEL reserved words (no CEL spelling can reference a reserved top-level variable)", () => {
+    for (const body of ["ctx.loop > 1", 'ctx["loop"] > 1']) {
+      const r = compileTyped("{ loop: number }", body);
+      expect(
+        r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("lowers reserved-word member names on non-root receivers to index access", () => {
+    // CEL field selection (`obj.loop`) requires an IDENT token, which
+    // excludes reserved words; map index (`obj["loop"]`) is the equivalent
+    // spelling that parses (same value/error semantics on maps).
+    expect(celOfTyped("{ obj: { loop: string } }", 'ctx.obj.loop === "x"')).toBe(
+      'obj["loop"] == "x"',
+    );
+  });
+
+  it("lowers reserved-word member steps in optional chains to index access", () => {
+    expect(celOfTyped("{ obj?: { loop?: string } }", 'ctx.obj?.loop ?? ""')).toBe(
+      'cel.bind(__t1, obj, __t1 == null ? "" : (__t1["loop"] == null ? "" : __t1["loop"]))',
+    );
+  });
+
+  it("does not has()-lift field names that cannot be CEL field selectors", () => {
+    // `has(obj.loop)` / `has(obj.weird-key)` fail to parse; plain map
+    // membership (`"k" in obj`) is the value-equivalent spelling.
+    expect(celOfTyped("{ obj: { loop?: string } }", '"loop" in ctx.obj')).toBe(
+      '"loop" in obj',
+    );
+    expect(
+      celOfTyped('{ obj: { "weird-key"?: string } }', '"weird-key" in ctx.obj'),
+    ).toBe('"weird-key" in obj');
+  });
+});
+
+describe("compile — synthetic bind names avoid user identifiers", () => {
+  it("skips user identifiers named __tN (regression: `?? __t1` fallback was captured by the synthetic bind and evaluated to the wrong value)", () => {
+    // JS: with `user` absent, (undefined ?? "guest") === "guest" → true.
+    // Before the fix the synthetic optional-chain bind reused `__t1`, so the
+    // fallback read the synthetic (null) instead of the user's "guest",
+    // and the compiled CEL evaluated to false — a silent P1 violation.
+    expect(
+      celOfTyped(
+        "{ user?: { role?: string } }",
+        '{ const __t1 = "guest"; return (ctx.user?.role ?? __t1) === "guest"; }',
+      ),
+    ).toBe(
+      'cel.bind(__t1, "guest", (cel.bind(__t2, user, __t2 == null ? __t1 : (__t2.role == null ? __t1 : __t2.role))) == "guest")',
+    );
+  });
+
+  it("skips __tN identifiers declared in inlined celFn helper files", () => {
+    const cel = (() => {
+      const r = compile(
+        `import { expr } from "@mike-north/celscript-core";\n` +
+          `import { f } from "./helpers";\n` +
+          `export type Ctx = { u: { x?: { y?: string } } };\n` +
+          `export default expr<Ctx>((ctx) => f(ctx.u));`,
+        {
+          additionalFiles: {
+            "/helpers.ts":
+              `import { celFn } from "@mike-north/celscript-core";\n` +
+              `export const f = celFn((inp: { x?: { y?: string } }) => {\n` +
+              `  const __t1 = "d";\n` +
+              `  return inp.x?.y ?? __t1;\n` +
+              `});`,
+          },
+        },
+      );
+      if (r.zones[0]?.cel == null) {
+        throw new Error(
+          `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+        );
+      }
+      return r.zones[0].cel;
+    })();
+    expect(cel).toBe(
+      'cel.bind(inp, u, cel.bind(__t1, "d", cel.bind(__t2, inp.x, __t2 == null ? __t1 : (__t2.y == null ? __t1 : __t2.y))))',
+    );
+  });
+});
+
+describe("compile — lone UTF-16 surrogates in string literals (P4 representability)", () => {
+  // CEL strings are sequences of Unicode code points; a lone surrogate is
+  // not a code point, so a literal containing one has no CEL spelling —
+  // cel-go rejects the emitted `"\ud800"` escape with "invalid unicode
+  // code point" at parse time. JS strings ARE code-unit sequences, so the
+  // source form is legal JS; per P4 the compiler must reject it rather
+  // than emit CEL that cannot parse.
+  // @see https://github.com/google/cel-spec/blob/master/doc/langdef.md#string-and-bytes-values
+
+  it("rejects string literals containing a lone surrogate (regression: emitted CEL failed to parse)", () => {
+    const r = compileTyped("{ s: string }", 'ctx.s === "a\\uD800b"');
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("lone"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects lone low surrogates and no-substitution template literals", () => {
+    for (const body of ['ctx.s === "a\\uDC00b"', "ctx.s === `a\\uD800b`"]) {
+      const r = compileTyped("{ s: string }", body);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("lone"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects lone surrogates in template literal text parts", () => {
+    const r = compileTyped("{ s: string }", "`x${ctx.s}\\uD800y`");
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("lone"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects lone surrogates in object-literal keys and switch case labels", () => {
+    const key = compileExpr('({ "a\\uD800": 1 })');
+    expect(
+      key.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("lone"),
+      ),
+    ).toBe(true);
+    expect(key.zones[0]?.cel).toBeNull();
+
+    const label = compileTyped(
+      "{ s: string }",
+      '{ switch (ctx.s) { case "a\\uD800": return 1; default: return 2; } }',
+    );
+    expect(
+      label.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("lone"),
+      ),
+    ).toBe(true);
+    expect(label.zones[0]?.cel).toBeNull();
+  });
+
+  it("keeps accepting paired (astral) surrogates — full code points are representable", () => {
+    expect(celOfTyped("{ s: string }", 'ctx.s === "a\u{1F600}b"')).toBe(
+      's == "a\u{1F600}b"',
+    );
+  });
+});
+
+describe("compile — array .includes() lowering is parenthesized (precedence)", () => {
+  // `.includes()` rewrites a CALL (atomic in TS precedence) into a binary
+  // CEL `in` expression. Without parens the rewrite changes grouping under
+  // tighter-binding parents: `!ctx.items.includes("a")` emitted
+  // `!"a" in items`, which CEL parses as `(!"a") in items` — a runtime
+  // error (`no such overload`). Found by the differential fuzz suite.
+  it("parenthesizes under prefix `!` (regression: fuzz-found `(!\"a\") in items` misparse)", () => {
+    expect(celOfTyped("{ items: string[] }", '!ctx.items.includes("a")')).toBe(
+      '!("a" in items)',
+    );
+  });
+  it("parenthesizes on the right of a relation", () => {
+    expect(
+      celOfTyped(
+        "{ flag: boolean; items: string[] }",
+        'ctx.flag === ctx.items.includes("a")',
+      ),
+    ).toBe('flag == ("a" in items)');
+  });
+  it("parenthesizes the Object.keys(m).includes(k) lift the same way", () => {
+    expect(celOf('!Object.keys(ctx.labels).includes("env")')).toBe(
+      '!("env" in labels)',
+    );
+  });
+});
+
+describe("compile — CEL identifier grammar for binding names and context fields", () => {
+  // CEL identifiers are `[A-Za-z_][A-Za-z0-9_]*`. TypeScript additionally
+  // allows `$` and non-ASCII letters, so a TS-legal name like `$x` or `café`
+  // emitted as a `cel.bind` name or bare context reference produces CEL that
+  // fails to parse. Reserved words get CEL024; grammar-invalid names get
+  // DISALLOWED_SYNTAX. (Member access on non-root receivers needs neither —
+  // it lowers to index form.)
+  it("rejects const bindings whose names are not valid CEL identifier tokens", () => {
+    for (const name of ["$x", "café"]) {
+      const r = compileTyped("{ a: number }", `{ const ${name} = ctx.a; return ${name} > 1; }`);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("CEL identifier"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects IIFE and macro callback parameters outside the CEL identifier grammar", () => {
+    const iife = compileExpr("(($x) => $x > 0)(2)");
+    expect(
+      iife.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(iife.zones[0]?.cel).toBeNull();
+
+    const macro = compileTyped("{ items: number[] }", "ctx.items.some(($x) => $x > 0)");
+    expect(
+      macro.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(macro.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects context fields whose names are not valid CEL identifier tokens (no CEL spelling exists)", () => {
+    const r = compileTyped("{ $foo: number }", "ctx.$foo > 1");
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("keeps lowering non-root member access to index form for such names", () => {
+    expect(celOfTyped('{ obj: { $foo: string } }', 'ctx.obj.$foo === "x"')).toBe(
+      'obj["$foo"] == "x"',
+    );
+  });
+});
+
+describe("compile — tail-call fold parameter names obey the CEL identifier rules", () => {
+  // The fold path binds extra value-typed helper parameters and inlined
+  // predicate-arrow parameters as cel.bind names without going through the
+  // regular helper-parameter validation (regression: a value param named
+  // `loop` emitted `cel.bind(loop, limit, …)` — unparseable CEL).
+  const FOLD_VALUE_HELPER =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const anyAbove = celFn((xs: number[], loop: number): boolean => {\n` +
+    `  if (xs.length === 0) return false;\n` +
+    `  const [head, ...tail] = xs;\n` +
+    `  if (head > loop) return true;\n` +
+    `  return anyAbove(tail, loop);\n` +
+    `});`;
+  const FOLD_PRED_HELPER =
+    `import { celFn } from "@mike-north/celscript-core";\n` +
+    `export const anyMatching = celFn((xs: number[], pred: (n: number) => boolean): boolean => {\n` +
+    `  if (xs.length === 0) return false;\n` +
+    `  const [head, ...tail] = xs;\n` +
+    `  if (pred(head)) return true;\n` +
+    `  return anyMatching(tail, pred);\n` +
+    `});`;
+
+  it("rejects value-typed extra parameters named with CEL reserved words", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyAbove } from "./helpers";\n` +
+        `export type Ctx = { items: number[]; limit: number };\n` +
+        `export default expr<Ctx>((ctx) => anyAbove(ctx.items, ctx.limit));`,
+      { additionalFiles: { "/helpers.ts": FOLD_VALUE_HELPER } },
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects inlined predicate-arrow parameters named with CEL reserved words", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyMatching } from "./helpers";\n` +
+        `export type Ctx = { items: number[] };\n` +
+        `export default expr<Ctx>((ctx) => anyMatching(ctx.items, (loop: number) => loop > 1));`,
+      { additionalFiles: { "/helpers.ts": FOLD_PRED_HELPER } },
+    );
+    expect(
+      r.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects fold parameter names outside the CEL identifier grammar", () => {
+    const r = compile(
+      `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { anyMatching } from "./helpers";\n` +
+        `export type Ctx = { items: number[] };\n` +
+        `export default expr<Ctx>((ctx) => anyMatching(ctx.items, ($x: number) => $x > 1));`,
+      { additionalFiles: { "/helpers.ts": FOLD_PRED_HELPER } },
+    );
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
   });
 });

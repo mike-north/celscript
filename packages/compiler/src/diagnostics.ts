@@ -81,6 +81,15 @@ export const DIAGNOSTIC_CODES = {
    *  it value-equivalent. The message enumerates every available exit
    *  (statically-safe form, an input-domain assertion, or enabling a pack). */
   PACK_REQUIRED: "CEL023",
+  /** A TypeScript name that must be emitted as a CEL identifier is a CEL
+   *  reserved word (`as`, `loop`, `namespace`, …). CEL's grammar rejects
+   *  reserved words both as identifiers and as `.field` selectors, so
+   *  emitting the name verbatim would produce CEL that fails to parse.
+   *  Binding names must be renamed; context fields named with reserved
+   *  words cannot be referenced from CEL at all. (Member access on
+   *  non-root receivers is silently lowered to index form — `obj["loop"]`
+   *  — and does not use this code.) */
+  RESERVED_CEL_IDENTIFIER: "CEL024",
   /** Internal compiler bug — unhandled node kind. */
   INTERNAL_UNHANDLED: "CEL999",
 } as const;

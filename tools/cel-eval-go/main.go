@@ -348,6 +348,11 @@ func getEnv() (*cel.Env, error) {
 		// small — every extension grows the WASM binary.
 		ext.Strings(),
 		ext.Math(),
+		// Bindings provides `cel.bind`, which nearly every celscript lowering
+		// depends on (const declarations, optional chaining, nullish
+		// coalescing, IIFE lifts, destructuring, celFn inlining). It is one
+		// of the three extensions the README requires of every host.
+		ext.Bindings(),
 		ext.Encoders(),
 		strings16LengthOption(),
 		strings16IndexOfOption(),

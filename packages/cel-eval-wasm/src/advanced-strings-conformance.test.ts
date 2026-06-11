@@ -32,6 +32,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
 import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
+import type { ProgramId } from "./types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -202,7 +203,7 @@ maybeDescribe(
 
     // Compile once outside the loop — CEL expression and programId are shared
     // across all cases.
-    let programId: string;
+    let programId: ProgramId;
 
     beforeAll(async () => {
       evaluator = await CelEvaluator.create({
