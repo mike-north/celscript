@@ -16,15 +16,15 @@ export type Context = {
 export default expr<Context>(
   (ctx) =>
     (ctx.user?.role ?? ctx.defaults.role) === "admin" ||
-    (ctx.req.method === "GET" && ctx.user?.tags?.some((t) => t === "reader"))
+    (ctx.req.method === "GET" && (ctx.user?.tags ?? []).some((t) => t === "reader"))
 );
 ```
 
 compiles to
 
 ```cel
-cel.bind(__t1, user, __t1 == null ? defaults.role : __t1.role == null ? defaults.role : __t1.role) == "admin" ||
-(req.method == "GET" && cel.bind(__t2, user, __t2 == null ? null : __t2.tags.exists(t, t == "reader")))
+(cel.bind(__t1, user, __t1 == null ? defaults.role : (__t1.role == null ? defaults.role : __t1.role))) == "admin" ||
+(req.method == "GET" && (cel.bind(__t2, user, __t2 == null ? [] : (__t2.tags == null ? [] : __t2.tags))).exists(t, t == "reader"))
 ```
 
 ## Packages
@@ -36,6 +36,8 @@ cel.bind(__t1, user, __t1 == null ? defaults.role : __t1.role == null ? defaults
 | [`@mike-north/celscript-analyzer`](./packages/analyzer)           | Extracts the outer-branching decision tree of a zone for visualization.                                                                        |
 | [`@mike-north/celscript-eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread.                         |
 | [`@mike-north/celscript-ts-plugin`](./packages/ts-plugin)         | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover.                                                                    |
+| [`@mike-north/celscript-chip-ast`](./packages/chip-ast)           | Simplified "chip" AST for rendering zone expressions as structured UI blocks (used by the demo's visual editor).                               |
+| [`@mike-north/celscript-cel-eval-wasm`](./packages/cel-eval-wasm) | cel-go compiled to WASM — the reference CEL evaluator used by the conformance suites and the demo.                                             |
 | [`@mike-north/celscript-demo`](./apps/demo)                       | Live Next.js demo (Monaco editor + React Flow tree).                                                                                           |
 
 ## Snippet format
@@ -61,6 +63,10 @@ import policy from "./policy.ts";
 policy.eval({ foo: "bar" }); // JS evaluator — same value as the compiled CEL
 policy.cel; // compiled CEL string (populated at build time)
 ```
+
+## Embedding celscript in your product
+
+See [`docs/embedding-guide.md`](./docs/embedding-guide.md) for the end-to-end adopter path: authoring surface setup, build-time compilation, shipping the CEL string with its required runtime extensions, validation responsibilities, versioning expectations, and a testing strategy.
 
 ## Language coverage
 
@@ -184,6 +190,9 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL017` | `DESTRUCTURE_NESTED_UNSUPPORTED` — nested binding pattern; use two flat `const`s                                                                    |
 | `CEL018` | `DESTRUCTURE_COMPUTED_KEY` — computed key in an object destructuring pattern                                                                        |
 | `CEL019` | `DESTRUCTURE_IN_MACRO_CALLBACK` — destructured macro callback parameter or `for-of` loop variable                                                   |
+| `CEL022` | `TYPESCRIPT_TYPE_ERROR` — TypeScript itself rejected a typed zone expression (e.g. a missing Context property); no CEL is emitted                   |
+| `CEL023` | `PACK_REQUIRED` — a governed form was used without an enabler; the message lists every exit (safe form, domain assertion, or extension pack)        |
+| `CEL024` | `RESERVED_CEL_IDENTIFIER` — a binding name or context field is a CEL reserved word (`as`, `loop`, `namespace`, …); rename it                        |
 
 ## Development
 
@@ -197,13 +206,11 @@ pnpm --filter demo dev # start Next.js demo on :3000
 
 ## Status
 
-Pre-release. Every feature listed above is in the v0.1 normative surface — see [`spec/`](./spec). Active follow-ups (see [`spec/90-future-work.md`](./spec/90-future-work.md) for the canonical list):
+Pre-release. Every feature listed above is in the v0.1 normative surface — see [`spec/`](./spec). Sourcemaps, `celFn` helpers, the tail-call recursion fold, the int/double numeric discipline, and branded `Timestamp` / `Duration` / `Bytes` types have all shipped (see the per-item status notes in [`spec/90-future-work.md`](./spec/90-future-work.md)). Active follow-ups, per that canonical list:
 
-- **Sourcemap support** — currently the compiler emits CEL strings with no positional metadata back into the TypeScript source.
-- **User-defined utility functions** (`celFn` markers, inlined into the calling zone at compile time).
-- **Restricted tail-call recursion** that folds to CEL iteration.
+- **Extension packs for full-Unicode string operations** — case mapping and whitespace trimming beyond the shipped ASCII tier ([#98](https://github.com/mike-north/celscript/issues/98)); `strings16.length` / `indexOf` / `lastIndexOf` shipped as the `advanced-strings` pack.
+- **Configurable rounding modes** for `int()` / `uint()` beyond the shipped `HALF_UP` ([#106](https://github.com/mike-north/celscript/issues/106)).
 - **`.indexOf(x) !== -1 → .includes(x)`** ESLint autofix.
-- **Numeric `int` / `double` discipline** at the seam between integer- and float-typed operands — open design question.
-- **Bytes / timestamps / durations** as branded types in `@mike-north/celscript-core` lowering to the corresponding CEL casts.
+- **Cross-package `celFn` helper resolution** — today helpers resolve within the compiled program's files; following npm dependencies is an open question.
 
 Issues, design questions, and feature requests welcome.
