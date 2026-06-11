@@ -350,11 +350,11 @@ export default expr<Ctx>((ctx) => {
 →
 
 ```cel
-cel.bind(user, user,
-  cel.bind(req, req,
-    cel.bind(role, user.role == null ? "guest" : user.role,
-      role == "admin" || req.method == "GET")))
+cel.bind(role, user.role == null ? "guest" : user.role,
+  role == "admin" || req.method == "GET")
 ```
+
+🆕 The `user` / `req` self-binds from the context destructure are elided — a `cel.bind(N, N, …)` shadows the name with its own value, so the wrapper adds nothing (identity-bind elision). Renamed or defaulted bindings (like `role` above) keep their bind.
 
 **Supported sub-shapes:**
 
@@ -411,9 +411,10 @@ export default expr<Context>((ctx) =>
 →
 
 ```cel
-cel.bind(user, user, user.role == "admin" || user.role == "editor")
-  && req.method == "GET"
+(user.role == "admin" || user.role == "editor") && req.method == "GET"
 ```
+
+🆕 The trivial argument `ctx.user` is substituted for the helper parameter (no `cel.bind`), and the inlined body is parenthesized because its top-level `||` binds looser than the surrounding `&&`.
 
 **Rules:**
 
@@ -727,6 +728,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-06-11 | Lowering simplification — identity-bind elision + trivial-argument substitution | Emitted CEL is substantially smaller and closer to the source. **Identity-bind elision**: `cel.bind(N, N, body)` — the shape every context destructure produces (`const { user } = ctx`), plus same-name const aliases and same-name IIFE/helper arguments — now elides to `body`. **Trivial-argument substitution**: a `celFn` call whose argument is a trivial expression (identifier / static member chain) now inlines by substituting the parameter references instead of binding — `isAdmin(ctx.user)` → `user.role == "admin"`; the tail-call fold's inlined predicate parameters get the same treatment (`items.exists(head, head > 2)`). Inner constructs that rebind the name mask the substitution; substituted bodies are parenthesized when they land in an operand position whose operator binds at least as tightly as the body's loosest operator. Substituted occurrences map to the call-site argument in sourcemaps. Non-trivial arguments and renamed bindings keep their `cel.bind` exactly as before. |
 | 2026-06-11 | `.includes()` precedence fix | The `.includes()` → CEL `in` lowering is now parenthesized (`(v in arr)`, `(k in m)`): the rewrite turns a TS call (atomic precedence) into a binary `in`, so `!arr.includes(v)` previously emitted `!v in arr`, which CEL parses as `(!v) in arr` and errors at runtime (found by the new differential fuzz suite). |
 | 2026-06-11 | CEL reserved-word identifiers + synthetic-bind hygiene | **New diagnostic `RESERVED_CEL_IDENTIFIER` (`CEL024`)**: binding names that become CEL identifiers (`const` names, destructured names, IIFE / macro callback / `celFn` parameters, loop variables) reject when they are CEL reserved words (`as`, `loop`, `namespace`) — previously the compiler emitted `cel.bind(loop, …)`, which fails to parse at evaluation time. Context fields named with reserved words also reject (top-level CEL variables are unreferenceable by any other spelling). **Member access** on non-root receivers lowers to index form (`obj.loop` → `obj["loop"]`), and the `has()` lift falls back to plain `in` membership for reserved-word / non-identifier keys (`has(obj.loop)` would not parse). **Synthetic bind names** (`__t1`, `__t2`, …) now skip any `__tN` the author wrote — previously a user `const __t1` referenced inside a synthetic bind body was silently captured, producing a wrong value (P1 violation). The Go/wasm evaluator also now enables the CEL `bindings` extension, and a new wasm-gated conformance suite covers `cel.bind`-producing lowerings end to end. |
 | 2026-06-04 | `advanced-strings` pack — `strings16.indexOf` / `strings16.lastIndexOf` ([#89](https://github.com/mike-north/celscript/issues/89)) | The `advanced-strings` pack now enables JS-compatible UTF-16 `indexOf`/`lastIndexOf` on arbitrary text. Enabling `compile(src, { packs: ["advanced-strings"] })` lowers `s.indexOf(sub[, from])` and `s.lastIndexOf(sub[, from])` on any plain `string` to `strings16.indexOf(s, sub[, from])` / `strings16.lastIndexOf(s, sub[, from])` — UTF-16 code-unit indices, value-equivalent to JavaScript for all text including astral / supplementary-plane characters (e.g. `"a👋b".indexOf("b") === 3`; base-CEL code-point indexing would give `2`). The pack also accepts `s.indexOf("", from)` / `s.lastIndexOf("", from)` (the G6 clamping divergence does not apply because strings16.* clamp offset to string length, matching JS). `.substring`, `.slice`, and `.charAt` are **not** pack-enabled due to the lone-surrogate representability wall (see the Extension packs section). A conforming CEL host must register `strings16.indexOf` (2-arg + 3-arg overloads) and `strings16.lastIndexOf` (2-arg + 3-arg overloads); the celscript Go/wasm evaluator does this automatically. Fully addresses [#89](https://github.com/mike-north/celscript/issues/89) for index-query operations. |
