@@ -8948,3 +8948,65 @@ describe("compile — array .includes() lowering is parenthesized (precedence)",
     );
   });
 });
+
+describe("compile — CEL identifier grammar for binding names and context fields", () => {
+  // CEL identifiers are `[A-Za-z_][A-Za-z0-9_]*`. TypeScript additionally
+  // allows `$` and non-ASCII letters, so a TS-legal name like `$x` or `café`
+  // emitted as a `cel.bind` name or bare context reference produces CEL that
+  // fails to parse. Reserved words get CEL024; grammar-invalid names get
+  // DISALLOWED_SYNTAX. (Member access on non-root receivers needs neither —
+  // it lowers to index form.)
+  it("rejects const bindings whose names are not valid CEL identifier tokens", () => {
+    for (const name of ["$x", "café"]) {
+      const r = compileTyped("{ a: number }", `{ const ${name} = ctx.a; return ${name} > 1; }`);
+      expect(
+        r.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+            d.message.includes("CEL identifier"),
+        ),
+      ).toBe(true);
+      expect(r.zones[0]?.cel).toBeNull();
+    }
+  });
+
+  it("rejects IIFE and macro callback parameters outside the CEL identifier grammar", () => {
+    const iife = compileExpr("(($x) => $x > 0)(2)");
+    expect(
+      iife.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(iife.zones[0]?.cel).toBeNull();
+
+    const macro = compileTyped("{ items: number[] }", "ctx.items.some(($x) => $x > 0)");
+    expect(
+      macro.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(macro.zones[0]?.cel).toBeNull();
+  });
+
+  it("rejects context fields whose names are not valid CEL identifier tokens (no CEL spelling exists)", () => {
+    const r = compileTyped("{ $foo: number }", "ctx.$foo > 1");
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+          d.message.includes("CEL identifier"),
+      ),
+    ).toBe(true);
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
+  it("keeps lowering non-root member access to index form for such names", () => {
+    expect(celOfTyped('{ obj: { $foo: string } }', 'ctx.obj.$foo === "x"')).toBe(
+      'obj["$foo"] == "x"',
+    );
+  });
+});

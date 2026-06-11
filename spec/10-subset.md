@@ -193,6 +193,8 @@ CEL's grammar reserves `as break const continue else false for function if impor
 3. **Member access on non-root receivers** — `obj.loop` MUST lower to the value-equivalent index form `obj["loop"]` (see [`20-lowering.md` § 20.3](./20-lowering.md#203-member-access-and-structures)). This is an accept-with-rewrite, not a rejection (P3).
 4. **`has()` lift** — the `'k' in obj` → `has(obj.k)` lift MUST NOT fire when `k` is a reserved word or not a valid CEL identifier; the form lowers to plain `"k" in obj` membership instead.
 
+In addition to reserved words, names outside the CEL identifier grammar `[A-Za-z_][A-Za-z0-9_]*` — TypeScript additionally allows `$` and non-ASCII letters (`$x`, `café`) — MUST be handled the same way: binding names and context fields reject (with `CEL001 DISALLOWED_SYNTAX` rather than `CEL024`, which is reserved-word-specific), and member access on non-root receivers lowers to index form.
+
 `__tN`-shaped identifiers (e.g. `__t1`) remain fully supported author names: the implementation MUST allocate its synthetic bind names around them (see [`20-lowering.md` § conventions](./20-lowering.md)) rather than reject or capture them.
 
 ## Out-of-shape limitations

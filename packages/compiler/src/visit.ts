@@ -461,14 +461,26 @@ function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     const member = node.name.text;
     if (isContextParamReference(node.expression, ctx)) {
       // A context field becomes a *top-level* CEL identifier — there is no
-      // index-access spelling for top-level variables, so a reserved word
-      // here is unreferenceable from CEL entirely. Reject rather than emit
-      // CEL that cannot parse.
+      // index-access spelling for top-level variables, so a name CEL cannot
+      // spell as an identifier (a reserved word, or a TS-legal name outside
+      // the CEL identifier grammar such as `$foo` or `café`) is
+      // unreferenceable from CEL entirely. Reject rather than emit CEL that
+      // cannot parse.
       if (isCelReservedWord(member)) {
         ctx.diagnostics.push(
           diag(
             DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
             `Context field \`${member}\` is a reserved word in CEL. Top-level CEL variables are referenced as bare identifiers, so a reserved-word field cannot be referenced at all — rename the field in the Context type (and the host environment).`,
+            node.name,
+          ),
+        );
+        return EMPTY_FRAGMENT;
+      }
+      if (!isValidCelIdentifier(member)) {
+        ctx.diagnostics.push(
+          diag(
+            DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+            `Context field \`${member}\` is not a valid CEL identifier — CEL identifiers match \`[A-Za-z_][A-Za-z0-9_]*\` (no \`$\`, no non-ASCII letters). Top-level CEL variables have no index-access spelling, so this field cannot be referenced from CEL — rename it in the Context type (and the host environment).`,
             node.name,
           ),
         );
@@ -4392,10 +4404,17 @@ function isValidCelIdentifier(name: string): boolean {
 
 /**
  * Validate a TypeScript binding name that the lowering will emit as a CEL
- * identifier (a `cel.bind` name or macro iteration variable). Reserved
- * words would make the emitted CEL fail to parse, so reject them at
- * compile time with a rename suggestion. Returns false (after pushing a
- * CEL024 diagnostic anchored at `node`) when the name is reserved.
+ * identifier (a `cel.bind` name or macro iteration variable). Two ways a
+ * TS-legal name can make the emitted CEL fail to parse:
+ *
+ *  - it is a CEL reserved word (`loop`, `namespace`, …) → CEL024 with a
+ *    rename suggestion;
+ *  - it is outside the CEL identifier grammar `[A-Za-z_][A-Za-z0-9_]*` —
+ *    TypeScript additionally allows `$` and non-ASCII letters (`$x`,
+ *    `café`) → DISALLOWED_SYNTAX with a rename suggestion.
+ *
+ * Returns false (after pushing the diagnostic anchored at `node`) when
+ * the name cannot be emitted.
  */
 function validateCelBindingName(
   name: string,
@@ -4403,15 +4422,27 @@ function validateCelBindingName(
   node: ts.Node,
   ctx: EmitContext,
 ): boolean {
-  if (!isCelReservedWord(name)) return true;
-  ctx.diagnostics.push(
-    diag(
-      DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
-      `\`${name}\` is a reserved word in CEL and cannot be used as a ${kind} name — the emitted \`cel.bind(${name}, …)\` would fail to parse. Rename it.`,
-      node,
-    ),
-  );
-  return false;
+  if (isCelReservedWord(name)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
+        `\`${name}\` is a reserved word in CEL and cannot be used as a ${kind} name — the emitted \`cel.bind(${name}, …)\` would fail to parse. Rename it.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  if (!isValidCelIdentifier(name)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `\`${name}\` is not a valid CEL identifier — CEL identifiers match \`[A-Za-z_][A-Za-z0-9_]*\` (no \`$\`, no non-ASCII letters), so the emitted \`cel.bind(${name}, …)\` would fail to parse. Rename the ${kind} to ASCII letters, digits, and underscores.`,
+        node,
+      ),
+    );
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -8550,6 +8581,16 @@ function tryInlineCelFnCall(
       );
       return EMPTY_FRAGMENT;
     }
+    if (!isValidCelIdentifier(p.name.text)) {
+      ctx.diagnostics.push(
+        diag(
+          DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `Helper \`${helper.name}\` declares a parameter named \`${p.name.text}\`, which is not a valid CEL identifier (CEL identifiers match \`[A-Za-z_][A-Za-z0-9_]*\`) — the inlined \`cel.bind(${p.name.text}, …)\` would fail to parse. Rename the parameter in the helper.`,
+          call,
+        ),
+      );
+      return EMPTY_FRAGMENT;
+    }
     bindings.push({ name: p.name.text, source: a });
   }
 
@@ -9344,7 +9385,8 @@ function emitTailCallMacro(
   ctx: EmitContext,
 ): Fragment {
   // The fold's head name becomes the CEL macro iteration variable
-  // (`xs.exists(<head>, …)`); a reserved word there fails to parse just
+  // (`xs.exists(<head>, …)`); a name CEL cannot spell as an identifier
+  // (reserved word, or outside the identifier grammar) fails to parse just
   // like a cel.bind name would. Anchor at the call site — the destructure
   // that names the head lives in the helper's file.
   if (isCelReservedWord(shape.headName)) {
@@ -9352,6 +9394,16 @@ function emitTailCallMacro(
       diag(
         DIAGNOSTIC_CODES.RESERVED_CEL_IDENTIFIER,
         `The recursive helper's list head is named \`${shape.headName}\`, which is a reserved word in CEL — the folded macro variable would fail to parse. Rename it in the helper's destructuring pattern.`,
+        call,
+      ),
+    );
+    return EMPTY_FRAGMENT;
+  }
+  if (!isValidCelIdentifier(shape.headName)) {
+    ctx.diagnostics.push(
+      diag(
+        DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `The recursive helper's list head is named \`${shape.headName}\`, which is not a valid CEL identifier (CEL identifiers match \`[A-Za-z_][A-Za-z0-9_]*\`) — the folded macro variable would fail to parse. Rename it in the helper's destructuring pattern.`,
         call,
       ),
     );

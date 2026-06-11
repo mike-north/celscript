@@ -10,4 +10,6 @@ CEL reserves `as`, `loop`, and `namespace` (among words TypeScript also reserves
 - **Member access on non-root receivers lowers to index form**: `obj.loop` now emits `obj["loop"]` (value-equivalent on maps) instead of the unparseable `obj.loop`. Optional-chain steps lower the same way.
 - **`has()` lift guard**: `"loop" in obj` / `"weird-key" in obj` now stay as plain CEL `in` membership instead of lifting to `has(...)`, which only accepts field-selection syntax.
 
+- **CEL identifier grammar enforced the same way**: TS-legal names outside `[A-Za-z_][A-Za-z0-9_]*` (e.g. `$x`, `café`) reject as binding names and context fields with `DISALLOWED_SYNTAX` (member access on non-root receivers already lowers to index form).
+
 Spec: `spec/10-subset.md` § CEL reserved words, `spec/20-lowering.md` § 20.3 and § `has()` lift.
