@@ -183,22 +183,117 @@ declare module "@mike-north/celscript-core" {
 const SYNTHETIC_LIB_PATH = "/__celscript_minimal_lib__.d.ts";
 
 /**
- * Just enough of `lib.es5.d.ts` for the type checker to resolve `T[]`,
- * `readonly T[]`, and `Record<K, V>`. The declarations are surface-only
- * (no method bodies, no extra methods) because we only care about
- * identity recognition, not method-resolution. The real `lib.es5.d.ts`
- * declares richer prototypes; when running in Node the real host's lib
- * files take precedence over this one.
+ * Just enough of `lib.es5.d.ts` for the type checker to resolve every form
+ * the celscript subset supports against a typed Context: `T[]`,
+ * `readonly T[]`, `Record<K, V>`, the array macro methods, the supported
+ * string methods, `Object.keys`, `Array.isArray`, the `Math` namespace, and
+ * the `String`/`Number`/`Boolean` cast functions. The declarations are
+ * surface-only and deliberately narrower than the real `lib.es5.d.ts` —
+ * e.g. macro callbacks take a single parameter and must return `boolean`,
+ * matching the subset's own constraints. When running in Node the real
+ * host's lib files take precedence over this one.
+ *
+ * Keep this in sync with the subset surface (spec/10-subset.md): a typed
+ * method that compiles under the Node host but produces `CEL022 TS2339`
+ * under the browser host means a declaration is missing here. The demo's
+ * browser-host template suite (apps/demo/lib/templates.test.ts) guards
+ * this end to end.
  */
 const SYNTHETIC_LIB_DTS = `
+interface SymbolConstructor {
+  readonly iterator: unique symbol;
+}
+declare var Symbol: SymbolConstructor;
+interface Symbol {}
+interface IteratorResult<T> {
+  done: boolean;
+  value: T;
+}
+interface Iterator<T> {
+  next(): IteratorResult<T>;
+}
+interface Iterable<T> {
+  [Symbol.iterator](): Iterator<T>;
+}
+interface IterableIterator<T> extends Iterator<T> {
+  [Symbol.iterator](): IterableIterator<T>;
+}
 interface Array<T> {
   readonly length: number;
   [n: number]: T;
+  [Symbol.iterator](): IterableIterator<T>;
+  some(predicate: (value: T) => boolean): boolean;
+  every(predicate: (value: T) => boolean): boolean;
+  filter(predicate: (value: T) => boolean): T[];
+  map<U>(callbackfn: (value: T) => U): U[];
+  includes(searchElement: T): boolean;
+  concat(...items: (T | readonly T[])[]): T[];
 }
 interface ReadonlyArray<T> {
   readonly length: number;
   readonly [n: number]: T;
+  [Symbol.iterator](): IterableIterator<T>;
+  some(predicate: (value: T) => boolean): boolean;
+  every(predicate: (value: T) => boolean): boolean;
+  filter(predicate: (value: T) => boolean): T[];
+  map<U>(callbackfn: (value: T) => U): U[];
+  includes(searchElement: T): boolean;
+  concat(...items: (T | readonly T[])[]): T[];
 }
+interface String {
+  readonly length: number;
+  trim(): string;
+  split(separator: string, limit?: number): string[];
+  replace(searchValue: string, replaceValue: string): string;
+  startsWith(searchString: string, position?: number): boolean;
+  endsWith(searchString: string, endPosition?: number): boolean;
+  includes(searchString: string, position?: number): boolean;
+  substring(start: number, end?: number): string;
+  slice(start?: number, end?: number): string;
+  charAt(pos: number): string;
+  indexOf(searchString: string, position?: number): number;
+  lastIndexOf(searchString: string, position?: number): number;
+  toLowerCase(): string;
+  toUpperCase(): string;
+}
+interface ArrayConstructor {
+  isArray(arg: unknown): arg is unknown[];
+}
+declare var Array: ArrayConstructor;
+interface ObjectConstructor {
+  keys(o: object): string[];
+}
+declare var Object: ObjectConstructor;
+interface Math {
+  min(...values: number[]): number;
+  max(...values: number[]): number;
+  abs(x: number): number;
+  floor(x: number): number;
+  ceil(x: number): number;
+  round(x: number): number;
+  trunc(x: number): number;
+  sign(x: number): number;
+  sqrt(x: number): number;
+}
+declare var Math: Math;
+interface StringConstructor {
+  (value?: unknown): string;
+}
+declare var String: StringConstructor;
+interface NumberConstructor {
+  (value?: unknown): number;
+}
+declare var Number: NumberConstructor;
+interface BooleanConstructor {
+  <T>(value?: T): boolean;
+}
+declare var Boolean: BooleanConstructor;
+interface Boolean {}
+interface Number {}
+interface Function {}
+interface Object {}
+interface RegExp {}
+interface IArguments {}
 type Record<K extends keyof any, T> = { [P in K]: T };
 `;
 

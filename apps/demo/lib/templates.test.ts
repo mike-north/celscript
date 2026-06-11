@@ -225,3 +225,34 @@ describe("new diagnostic template error codes", () => {
     expect(errors.some((d) => d.code === "CEL001")).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Browser host — the Playground compiles in the browser, where the compiler
+// uses its synthetic minimal lib instead of the real lib.es5.d.ts. Every
+// valid template must compile there too; a template that passes under the
+// Node host but fails under the browser host means the synthetic lib is
+// missing a surface the subset supports (regression: the default RBAC
+// template failed on page load with CEL022 "Property 'some' does not exist
+// on type 'string[]'").
+// ---------------------------------------------------------------------------
+
+describe("valid templates compile without errors under the browser host", () => {
+  const validTemplates = TEMPLATES.filter((t) => t.kind === "valid");
+
+  for (const tmpl of validTemplates) {
+    it(`${tmpl.id}: "${tmpl.name}"`, () => {
+      const t = TEMPLATES.find((x) => x.id === tmpl.id);
+      if (!t) throw new Error("unreachable");
+      const zone = synthesizeZone({ context: t.context, body: t.body, mode: t.mode });
+      const result = compile(zone.source, { host: "browser" });
+      const errors = result.diagnostics.filter((d) => d.severity === "error");
+      expect(
+        errors,
+        `Template "${tmpl.id}" failed under the browser host: ${errors
+          .map((d) => `[${d.code}] ${d.message}`)
+          .join("; ")}`,
+      ).toHaveLength(0);
+      expect(result.zones[0]?.cel, `Template "${tmpl.id}" produced no CEL under the browser host`).toBeTruthy();
+    });
+  }
+});
