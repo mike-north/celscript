@@ -30,7 +30,8 @@
     "dist"
   ],
   "devDependencies": {
-    "@mike-north/celscript-compiler": "workspace:*"
+    "@mike-north/celscript-compiler": "workspace:*",
+    "fast-check": "^4.8.0"
   },
   "scripts": {
     "build": "pnpm build:wasm && pnpm build:ts",
