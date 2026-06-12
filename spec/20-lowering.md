@@ -221,6 +221,8 @@ A block-bodied arrow with leading `const` declarations followed by a `return EXP
 
 Later initializers MAY reference earlier names (matches JS top-to-bottom `const` scoping).
 
+**Identity-bind elision (applies to every `cel.bind` chain in this spec — const decls, IIFE parameters, destructuring steps, helper parameter binds, fold value binds):** when a binding's emitted initializer is exactly the bound name (`cel.bind(N, N, <BODY>)`), the implementation MUST elide the wrapper and emit `<BODY>` directly. The initializer is an outer-scope reference to the very name being bound, so the bind would shadow the name with its own value — references inside the body resolve to the same entity either way. This is the shape every context destructure produces (`const { user } = ctx` — the initializer strips to `user`), as well as same-name const aliases (`const user = ctx.user`) and same-name IIFE/helper arguments. Synthetic `__tN` binds are never identity binds (their initializers are non-trivial by construction).
+
 ### Destructuring bindings
 
 A `const` declaration (or IIFE parameter) whose LHS is an object- or array-binding pattern lowers to a sequence of `cel.bind` steps — one per named binding. The pattern is expanded at compile time; the resulting chain is structurally identical to what an author would write by hand with one `const` per field.
@@ -246,7 +248,7 @@ Every other node shape — call expressions, ternaries, optional chains (`?.`), 
 
 Defaulted object destructuring MUST reject when the source property type can include `null`. JavaScript destructuring defaults only fire for `undefined`, while the portable CEL guard above uses `null` for a missing field. If explicit `null` can arrive, the lowering would replace it with the default instead of preserving it.
 
-When OBJ is the bound context parameter (stripped to `""` per § 10.7), valid CEL-identifier fields become bare: `const { user } = ctx;` lowers to `cel.bind(user, user, <BODY>)` — same shape, no `.` prefix. This is the only non-member-access use of the root context parameter that lowers. Root array destructuring and root object destructuring keys that are not valid CEL identifiers MUST reject because they would otherwise emit `[0]` or `["key"]` with no receiver.
+When OBJ is the bound context parameter (stripped to `""` per § 10.7), valid CEL-identifier fields become bare: `const { user } = ctx;` would lower to `cel.bind(user, user, <BODY>)`, which identity-bind elision (§ Block-body const-decl chain) reduces to `<BODY>` — the destructure costs nothing in the output. Renamed fields keep the bind: `const { user: u } = ctx;` lowers to `cel.bind(u, user, <BODY>)`. This is the only non-member-access use of the root context parameter that lowers. Root array destructuring and root object destructuring keys that are not valid CEL identifiers MUST reject because they would otherwise emit `[0]` or `["key"]` with no receiver.
 
 Property names that aren't valid CEL identifiers use bracket-string access: `const { "weird-key": v } = obj;` lowers to `cel.bind(v, obj["weird-key"], <BODY>)`.
 
@@ -382,16 +384,22 @@ A call site whose callee resolves to a `celFn(...)`-marked declaration lowers by
 
 | TS | CEL |
 |---|---|
-| `helper(<A>)` where `helper = celFn((p) => <BODY>)` | `cel.bind(p, <A>, <BODY>)` |
-| `helper(<A>, <B>)` where `helper = celFn((p, q) => <BODY>)` | `cel.bind(p, <A>, cel.bind(q, <B>, <BODY>))` |
+| `helper(<A>)` where `helper = celFn((p) => <BODY>)` and `<A>` is **non-trivial** | `cel.bind(p, <A>, <BODY>)` |
+| `helper(<A>)` where `<A>` is **trivial** (the same "trivial receiver" predicate defined for destructuring above) | `<BODY>` with every reference to `p` substituted by `<A>` — e.g. `isAdmin(ctx.user)` with `isAdmin = celFn((u) => u.role === "admin")` lowers to `user.role == "admin"`. CEL is side-effect-free, so re-evaluating a trivial expression per reference is free; the bind was only ever a code-size choice. Substitution is masked by any inner construct that rebinds the name (a macro callback parameter, a `const`, a nested helper's bound parameter): bound names take precedence over substitutions during identifier resolution, so shadowed references keep their inner meaning. Parameter names are validated (reserved words / identifier grammar) regardless of substitution, so a helper's validity doesn't depend on its call sites. The same substitution applies to the tail-call fold's inlined predicate parameters (`items.exists(head, head > 2)` instead of `items.exists(head, cel.bind(n, head, n > 2))`). |
+| `helper(<A>, <B>)` where `helper = celFn((p, q) => <BODY>)` | per-parameter: trivial arguments substitute, non-trivial arguments bind — `cel.bind`s nest in parameter order for the bound subset |
 
-`<BODY>` is compiled in the calling zone's emit context with the helper's parameters added to scope. CEL is side-effect-free, so always wrapping in `cel.bind` (even when the argument is trivial) is a code-size choice that simplifies composition with the rest of the lowerings — never a correctness requirement.
+`<BODY>` is compiled in the calling zone's emit context with the helper's bound parameters added to scope and its substituted parameters resolved through the substitution map. Substituted arguments are emitted once, at the call site, in the caller's scope.
 
-Transitive helper calls compose by nesting:
+**Operand parenthesization:** a helper call is atomic in TS precedence, but the bare body that substitution (or identity-bind elision, or an elided IIFE) puts in its place may not be. When the call sits in an operand position and the body's loosest top-level operator binds no tighter than the surrounding operator, the implementation MUST parenthesize the inlined body — `isElevated(ctx.user) && c` with body `a || b` lowers to `(a || b) && c`, and `!isAdmin(ctx.user)` to `!(a)`-style wrapping. Delimited positions (the zone top, call arguments, list elements, ternary branches) take the bare body.
+
+**Sourcemap attribution for substituted occurrences:** each substituted occurrence of `<A>` in the output maps to the call-site argument's source range (the zone), not the helper-file parameter reference — sourcemaps serve runtime-error attribution, and the substituted text is the argument's value source. Helper-body fragments around it keep their helper-file attribution.
+
+Transitive helper calls compose by nesting; a parameter forwarded as a bare identifier is itself a trivial argument, so the chain collapses:
 
 | TS | CEL |
 |---|---|
-| `outer(<A>)` where `outer = celFn((u) => inner(u))` and `inner = celFn((v) => <BODY>)` | `cel.bind(u, <A>, cel.bind(v, u, <BODY>))` |
+| `outer(<A>)` where `outer = celFn((u) => inner(u))` and `inner = celFn((v) => <BODY>)`, `<A>` non-trivial | `cel.bind(u, <A>, <BODY with v -> u>)` |
+| same, `<A>` trivial | `<BODY with v -> <A>>` |
 
 Helper resolution rules:
 

@@ -173,7 +173,7 @@ describe("synthesizeZone — end-to-end compile", () => {
     // compiler preserves the grouping in the CEL output to match
     // precedence faithfully (spec § 20.2 — operators pass through).
     expect(celOf(zone)).toBe(
-      `cel.bind(user, user, cel.bind(defaults, defaults, (cel.bind(__t1, user, __t1 == null ? defaults.role : (__t1.role == null ? defaults.role : __t1.role))) == "admin"))`,
+      `(cel.bind(__t1, user, __t1 == null ? defaults.role : (__t1.role == null ? defaults.role : __t1.role))) == "admin"`,
     );
   });
 
@@ -186,7 +186,7 @@ describe("synthesizeZone — end-to-end compile", () => {
       mode: "function-body",
     });
     expect(celOf(zone)).toBe(
-      `cel.bind(user, user, cel.bind(isAdmin, user.role == "admin", isAdmin || user.age >= 18))`,
+      `cel.bind(isAdmin, user.role == "admin", isAdmin || user.age >= 18)`,
     );
   });
 

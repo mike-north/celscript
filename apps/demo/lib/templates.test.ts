@@ -201,10 +201,9 @@ describe("new template spot-checks (spec-derived CEL assertions)", () => {
     const cel = result.zones[0]?.cel;
     // spec §20.5 IIFE destructuring:
     //   (({ user, req }) => user.role === "admin" || req.method === "GET")(ctx)
-    //   → cel.bind(user, user, cel.bind(req, req,
-    //       user.role == "admin" || req.method == "GET"))
-    expect(cel).toContain("cel.bind(user, user");
-    expect(cel).toContain("cel.bind(req, req");
+    //   → user.role == "admin" || req.method == "GET"
+    // (the destructured-param self-binds are identity-elided)
+    expect(cel).toBe('user.role == "admin" || req.method == "GET"');
     expect(cel).toContain('user.role == "admin"');
     expect(cel).toContain('req.method == "GET"');
   });
