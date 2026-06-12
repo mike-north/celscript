@@ -11,7 +11,7 @@ import type { Edge, Node } from "@xyflow/react";
 import type { DecisionNode } from "@mike-north/celscript-analyzer";
 
 // ---------------------------------------------------------------------------
-// Constants (kept in sync with the layout pass in decision-tree.tsx)
+// Layout constants — decision-tree.tsx imports these (single definition)
 // ---------------------------------------------------------------------------
 
 export const NODE_WIDTH = 220;

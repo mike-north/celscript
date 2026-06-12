@@ -5,12 +5,16 @@
  * React Flow nodes and edges. These tests verify that:
  *
  *  1. A quantifier node under a branch receives an incoming edge from the
- *     branch with the correct label ("true" or "false"). This is a regression
- *     test for the bug where the RBAC template's `roles.some(…)` group box
- *     rendered with no incoming edge — the edge was silently dropped by React
- *     Flow because `ScopeGroupNode` had no `<Handle>` components registered,
- *     so `getEdgePosition` returned null (no handles → no attachment point →
- *     edge component returns null).
+ *     branch with the correct label ("true" or "false") — i.e. these tests
+ *     pin the DATA contract the renderer depends on: `walk()` must emit an
+ *     edge whose target is the GROUP node id. NOTE: the RBAC "floating
+ *     group" bug itself was in the RENDERING half (ScopeGroupNode had no
+ *     `<Handle>` components, so React Flow's getEdgePosition returned null
+ *     and dropped the edge despite the data being correct). That half is a
+ *     DOM/measurement behavior unit tests can't observe — it's verified in
+ *     a browser (see PR #128) — so what's pinned here is that the data side
+ *     stays correct and any future floating-group report must implicate the
+ *     renderer, not walk().
  *
  *  2. The same edge is present for the `all` / `.every` quantifier (same
  *     code path, different macro verb).
@@ -139,11 +143,12 @@ function branchWithBindingTrue(opts: {
 // Regression tests for RBAC "any r ∈ roles" group disconnected from branch
 // ---------------------------------------------------------------------------
 
-describe("walk — quantifier on true branch receives incoming edge (regression: RBAC)", () => {
+describe("walk — quantifier on true branch receives incoming edge (RBAC data contract)", () => {
   // The RBAC policy's inner && branch has roles.some(…) on its true side.
-  // Before the fix, ScopeGroupNode had no <Handle> components, so React Flow's
-  // getEdgePosition returned null → edge component returned null → group floated
-  // disconnected from the rest of the diagram.
+  // walk() always emitted this edge correctly — the floating-group bug was
+  // the renderer dropping it (missing <Handle>s on ScopeGroupNode). These
+  // assertions keep the data half pinned so the renderer fix stays
+  // sufficient.
   it("emits an edge from the branch to the .some quantifier group (true branch)", () => {
     const acc = collect(
       branchWithQuantifierTrue({
