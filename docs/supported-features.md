@@ -162,11 +162,11 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 
 | TS | CEL output | Notes |
 |---|---|---|
-| 🆕 `a?.b` | `cel.bind(__t1, a, __t1 == null ? null : __t1.b)` | binds the receiver once; returns `null` when nullish, else accesses |
-| 🆕 `a?.[i]` | `cel.bind(__t1, a, __t1 == null ? null : __t1[i])` | optional element access |
-| 🆕 `a?.b.c` | `cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)` | chain after `?.` continues normally (matches JS — only one null guard per `?.`) |
-| 🆕 `a?.b?.c` | `cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` | nested binds, one per `?.` |
-| 🆕 `a ?? d` | `cel.bind(__t1, a, __t1 == null ? d : __t1)` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback family must match the non-null `a` result family |
+| 🆕 `a?.b` | `a == null ? null : a.b` | trivial receivers guard without a bind — CEL is side-effect-free, so repeating the receiver is free; in operand position the ternary is parenthesized (`(a == null ? null : a.b) == "x"`) |
+| 🆕 `a?.[i]` | `a == null ? null : a[i]` | optional element access |
+| 🆕 `a?.b.c` | `a == null ? null : a.b.c` | chain after `?.` continues normally (matches JS — only one null guard per `?.`) |
+| 🆕 `a?.b?.c` | `a == null ? null : (a.b == null ? null : a.b.c)` | nested guards, one per `?.`; a non-trivial root binds once (`cel.bind(__t1, E, __t1 == null ? null : (__t1.b == null ? null : __t1.b.c))`) and the rest of the chain stays bind-free |
+| 🆕 `a ?? d` | `a == null ? d : a` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback family must match the non-null `a` result family; non-trivial LHS binds (`cel.bind(__t1, E, __t1 == null ? d : __t1)`) |
 
 Requires the **bindings** extension on the host (same one used by `const`). Each `?.` introduces one `cel.bind` so the receiver is evaluated exactly once even when it appears in both the null check and the success branch.
 
@@ -174,11 +174,10 @@ When `??` directly wraps an optional chain, the seam is fused: the fallback is i
 
 ```ts
 a?.b ?? d
-// → cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))
+// → a == null ? d : (a.b == null ? d : a.b)
 
 a?.b?.c ?? d
-// → cel.bind(__t1, a, __t1 == null ? d :
-//     cel.bind(__t2, __t1.b, __t2 == null ? d : (__t2.c == null ? d : __t2.c)))
+// → a == null ? d : (a.b == null ? d : (a.b.c == null ? d : a.b.c))
 ```
 
 Direct strict comparisons between an optional-chain result and `null` are rejected: `a?.b === null`, `a?.b !== null`, and the reversed forms. JavaScript returns `undefined` when the optional receiver is nullish, while the portable CEL lowering uses `null` as its sentinel, so those comparisons can flip truth values. Use `a?.b ?? fallback`, an explicit receiver ternary, or compare against a non-null value.
@@ -728,6 +727,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 
 | Date | Batch | Additions |
 |---|---|---|
+| 2026-06-11 | Chain/nullish bind elision | Optional chains and `??` over **trivial receivers** (identifier / static member chain) now lower to guarded ternaries with no `cel.bind`: `a?.b` → `a == null ? null : a.b`, `a ?? d` → `a == null ? d : a`, seam-fused `a?.b ?? d` → `a == null ? d : (a.b == null ? d : a.b)`. CEL is side-effect-free, so repeating a trivial receiver in the guard is free. Non-trivial roots bind **once** (the bound `__tN` is itself trivial, so the rest of the chain stays bind-free) instead of once per `?.`. Bare ternaries are parenthesized in operand positions per the context-tier rule. Sourcemaps: both occurrences of a repeated receiver map to the receiver's source range. |
 | 2026-06-11 | Lowering simplification — identity-bind elision + trivial-argument substitution | Emitted CEL is substantially smaller and closer to the source. **Identity-bind elision**: `cel.bind(N, N, body)` — the shape every context destructure produces (`const { user } = ctx`), plus same-name const aliases and same-name IIFE/helper arguments — now elides to `body`. **Trivial-argument substitution**: a `celFn` call whose argument is a trivial expression (identifier / static member chain) now inlines by substituting the parameter references instead of binding — `isAdmin(ctx.user)` → `user.role == "admin"`; the tail-call fold's inlined predicate parameters get the same treatment (`items.exists(head, head > 2)`). Inner constructs that rebind the name mask the substitution; substituted bodies are parenthesized when they land in an operand position whose operator binds at least as tightly as the body's loosest operator. Substituted occurrences map to the call-site argument in sourcemaps. Non-trivial arguments and renamed bindings keep their `cel.bind` exactly as before. |
 | 2026-06-11 | `.includes()` precedence fix | The `.includes()` → CEL `in` lowering is now parenthesized (`(v in arr)`, `(k in m)`): the rewrite turns a TS call (atomic precedence) into a binary `in`, so `!arr.includes(v)` previously emitted `!v in arr`, which CEL parses as `(!v) in arr` and errors at runtime (found by the new differential fuzz suite). |
 | 2026-06-11 | CEL reserved-word identifiers + synthetic-bind hygiene | **New diagnostic `RESERVED_CEL_IDENTIFIER` (`CEL024`)**: binding names that become CEL identifiers (`const` names, destructured names, IIFE / macro callback / `celFn` parameters, loop variables) reject when they are CEL reserved words (`as`, `loop`, `namespace`) — previously the compiler emitted `cel.bind(loop, …)`, which fails to parse at evaluation time. Context fields named with reserved words also reject (top-level CEL variables are unreferenceable by any other spelling). **Member access** on non-root receivers lowers to index form (`obj.loop` → `obj["loop"]`), and the `has()` lift falls back to plain `in` membership for reserved-word / non-identifier keys (`has(obj.loop)` would not parse). **Synthetic bind names** (`__t1`, `__t2`, …) now skip any `__tN` the author wrote — previously a user `const __t1` referenced inside a synthetic bind body was silently captured, producing a wrong value (P1 violation). The Go/wasm evaluator also now enables the CEL `bindings` extension, and a new wasm-gated conformance suite covers `cel.bind`-producing lowerings end to end. |

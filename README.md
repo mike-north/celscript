@@ -23,8 +23,8 @@ export default expr<Context>(
 compiles to
 
 ```cel
-(cel.bind(__t1, user, __t1 == null ? defaults.role : (__t1.role == null ? defaults.role : __t1.role))) == "admin" ||
-(req.method == "GET" && (cel.bind(__t2, user, __t2 == null ? [] : (__t2.tags == null ? [] : __t2.tags))).exists(t, t == "reader"))
+(user == null ? defaults.role : (user.role == null ? defaults.role : user.role)) == "admin" ||
+(req.method == "GET" && (user == null ? [] : (user.tags == null ? [] : user.tags)).exists(t, t == "reader"))
 ```
 
 ## Packages
@@ -115,9 +115,9 @@ Idiomatic TypeScript patterns the compiler recognizes and rewrites to a differen
 
 | Form                                                                       | CEL output                                                                                                                                                                                           |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `a?.b`, `a?.[i]`, chains                                                   | `cel.bind(__t, a, __t == null ? null : __t.b)` (nested one bind per `?.`)                                                                                                                            |
-| `a ?? d`                                                                   | `cel.bind(__t, a, __t == null ? d : __t)`                                                                                                                                                            |
-| `a?.b ?? d` (seam fused)                                                   | one bind per `?.` plus an inline final null check — one fewer bind than the naive composition                                                                                                        |
+| `a?.b`, `a?.[i]`, chains                                                   | `a == null ? null : a.b` for trivial receivers (no bind — CEL is side-effect-free); non-trivial roots bind once: `cel.bind(__t1, E, __t1 == null ? null : __t1.b)`                                   |
+| `a ?? d`                                                                   | `a == null ? d : a` for trivial `a`; `cel.bind(__t, E, __t == null ? d : __t)` otherwise                                                                                                             |
+| `a?.b ?? d` (seam fused)                                                   | the fallback inlines at each `?.` guard and a final null check: `a == null ? d : (a.b == null ? d : a.b)`                                                                                            |
 | `((x, y) => body)(a, b)` (IIFE)                                            | `cel.bind(x, a, cel.bind(y, b, body))`                                                                                                                                                               |
 | `for (const x of/in iter) { if (cond) return <bool>; } return <opposite>;` | `iter.exists(x, cond)` or `iter.all(x, !cond)` (`!` unwrapped for the natural `.all` idiom)                                                                                                          |
 | `switch (DISCR) { case L1: return E1; …; default: return ED; }`            | `DISCR == L1 ? E1 : … : ED` — chain of ternaries; `default` required, literal labels only. Pure fallthrough (`case L1: case L2: return E;`) ORs the labels: `(DISCR == L1 \|\| DISCR == L2) ? E : …` |
