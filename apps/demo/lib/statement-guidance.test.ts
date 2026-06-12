@@ -141,3 +141,25 @@ describe("wrapInIife — round-trips through the compiler", () => {
     );
   });
 });
+
+describe("detectStatementGuidance — expression-position parsing (no false positives)", () => {
+  // The synthesized zone evaluates the body in `return (<body>);` — an
+  // object literal is a valid expression there even though it parses as a
+  // block statement at script top level (regression: the banner wrongly
+  // suggested wrapping `{ a: 1 }` in an IIFE).
+  it("does not flag a bare object literal", () => {
+    expect(detectStatementGuidance('{ a: 1 }')).toBeNull();
+  });
+  it("does not flag an object literal with a trailing semicolon (synthesize trims it)", () => {
+    expect(detectStatementGuidance('{ a: 1 };')).toBeNull();
+  });
+  it("does not flag a multi-line object literal", () => {
+    expect(detectStatementGuidance('{\n  a: 1,\n  b: "x",\n}')).toBeNull();
+  });
+  it("still flags a real block of statements", () => {
+    expect(detectStatementGuidance('const a = 1; return a;')).not.toBeNull();
+  });
+  it("still flags a switch", () => {
+    expect(detectStatementGuidance('switch (x) { default: return 1; }')?.keyword).toBe("switch");
+  });
+});

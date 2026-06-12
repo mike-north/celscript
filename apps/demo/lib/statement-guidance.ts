@@ -60,13 +60,44 @@ export interface StatementGuidance {
  * syntax error and tell us nothing about WHICH statement to name.
  */
 export function detectStatementGuidance(body: string): StatementGuidance | null {
-  if (body.trim() === "") return null;
+  // Mirror synthesizeZone's normalization: it trims and drops a trailing
+  // semicolon before splicing the body into `return (<body>);` — guidance
+  // must judge the same text the compiler will see.
+  const normalized = body.trim().replace(/;$/, "");
+  if (normalized === "") return null;
 
-  let sourceFile: ts.SourceFile;
+  // The synthesized zone evaluates the body in EXPRESSION position, so the
+  // authoritative question is "does this parse as a single expression?",
+  // not "what does it look like at script top level" — `{ a: 1 }` is a
+  // block statement at top level but a valid object-literal expression in
+  // `return (…)`. Parenthesize and parse; a clean single parenthesized
+  // expression statement means no guidance.
+  const asExpression = parseStatements(`(${normalized})`);
+  if (
+    asExpression !== null &&
+    asExpression.statements.length === 1 &&
+    asExpression.statements[0] !== undefined &&
+    ts.isExpressionStatement(asExpression.statements[0]) &&
+    !hasParseErrors(asExpression)
+  ) {
+    return null;
+  }
+
+  // Not an expression — parse the raw text as statements purely to NAME the
+  // leading construct so the message is concrete.
+  const asScript = parseStatements(normalized);
+  if (asScript === null || asScript.statements.length === 0) return null;
+
+  const first = asScript.statements[0];
+  const keyword = first ? keywordFor(first) : "statement";
+  return { keyword, message: buildMessage(keyword) };
+}
+
+function parseStatements(text: string): ts.SourceFile | null {
   try {
-    sourceFile = ts.createSourceFile(
+    return ts.createSourceFile(
       "body.ts",
-      body,
+      text,
       ts.ScriptTarget.Latest,
       /* setParentNodes */ false,
       ts.ScriptKind.TS,
@@ -76,21 +107,14 @@ export function detectStatementGuidance(body: string): StatementGuidance | null 
     // compiler's own diagnostics surface the syntax error.
     return null;
   }
+}
 
-  const statements = sourceFile.statements;
-  if (statements.length === 0) return null;
-
-  // A single expression statement is the normal, correct case.
-  if (statements.length === 1) {
-    const only = statements[0];
-    if (only && ts.isExpressionStatement(only)) return null;
-  }
-
-  // Otherwise the body is statement-shaped. Name the leading statement so the
-  // message is concrete.
-  const first = statements[0];
-  const keyword = first ? keywordFor(first) : "statement";
-  return { keyword, message: buildMessage(keyword) };
+function hasParseErrors(sf: ts.SourceFile): boolean {
+  // parseDiagnostics is not in the public d.ts but is stable and is the
+  // only way to see syntactic errors without a full Program.
+  const diags = (sf as unknown as { parseDiagnostics?: readonly unknown[] })
+    .parseDiagnostics;
+  return diags !== undefined && diags.length > 0;
 }
 
 /**
