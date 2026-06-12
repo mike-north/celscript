@@ -73,6 +73,29 @@ const THEME_STORAGE_KEY = "celscript:theme";
  * names (`user.role` instead of `ctx.user.role`). The lib is
  * regenerated whenever the Context pane changes.
  */
+/**
+ * Body-panel subtitle: names the variables the synthesized zone destructures
+ * into scope (so readers don't have to infer the `const { … } = ctx;`
+ * wrapper from the Context pane), then the mode's authoring rules.
+ * Exported for tests.
+ */
+export function bodySubtitle(
+  view: ChipView,
+  mode: ZoneMode,
+  inScopeKeys: readonly string[],
+): string {
+  if (view === "chips") {
+    return "Read-only chip render of the body text. Edits in Monaco refresh the chip strip on debounce; bidirectional editing ships in a later PR.";
+  }
+  const scope =
+    inScopeKeys.length > 0 ? `In scope: ${inScopeKeys.join(", ")}` : "";
+  const rules =
+    mode === "expression"
+      ? "Single expression. No `return`, no `const`, no statements."
+      : "Statements ending in `return …;`. `const` declarations are supported.";
+  return scope === "" ? rules : `${scope} — ${rules}`;
+}
+
 export function Playground({
   initialContext,
   initialBody,
@@ -290,7 +313,7 @@ export function Playground({
         title="Context (TypeScript)"
         subtitle={
           destructuredKeys.length > 0
-            ? `In scope: ${destructuredKeys.join(", ")}`
+            ? "Top-level fields are destructured into scope in the body below"
             : "No top-level keys detected — define a `type Context = { … }` for in-scope bindings"
         }
         autoHeight
@@ -318,13 +341,7 @@ export function Playground({
               ? "Body — expression"
               : "Body — function block"
         }
-        subtitle={
-          view === "chips"
-            ? "Read-only chip render of the body text. Edits in Monaco refresh the chip strip on debounce; bidirectional editing ships in a later PR."
-            : mode === "expression"
-              ? "Single expression. No `return`, no `const`, no statements."
-              : "Statements ending in `return …;`. `const` declarations are supported."
-        }
+        subtitle={bodySubtitle(view, mode, destructuredKeys)}
         autoHeight
         transitionHeight={false}
       >
