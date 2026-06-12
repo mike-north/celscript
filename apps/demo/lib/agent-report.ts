@@ -11,7 +11,6 @@
  */
 
 import type { Diagnostic } from "@mike-north/celscript-compiler";
-import type { ZoneMode } from "./synthesize";
 
 /** A Monaco editor marker filtered to owner "typescript". */
 export interface EditorMarker {
@@ -41,7 +40,6 @@ export interface PanedDiagnostic extends Diagnostic {
 
 export interface ReportInput {
   readonly compilerVersion: string;
-  readonly mode: ZoneMode;
   /** Text from the Context pane (verbatim). */
   readonly context: string;
   /** Text from the Body pane (verbatim). */
@@ -63,8 +61,6 @@ export interface ReportInput {
  * agent can extract the exact source text.
  */
 export function buildAgentReport(input: ReportInput): string {
-  const modeLabel = input.mode === "expression" ? "expression" : "function body";
-
   // ---- Compiled CEL section -------------------------------------------------
   const celSection =
     input.cel !== null
@@ -98,14 +94,13 @@ export function buildAgentReport(input: ReportInput): string {
     "## celscript playground report",
     "",
     `- compiler: @mike-north/celscript-compiler v${input.compilerVersion}`,
-    `- mode: ${modeLabel}`,
     "",
     "### Context (TypeScript)",
     "```ts",
     input.context,
     "```",
     "",
-    `### Body — ${modeLabel}`,
+    "### Body — expression",
     "```ts",
     input.body,
     "```",

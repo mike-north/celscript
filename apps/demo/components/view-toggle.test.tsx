@@ -45,7 +45,6 @@ vi.mock("./template-picker", () => ({
         onLoad({
           context: "",
           body: "true",
-          mode: "expression",
         });
       }}
     >
@@ -69,7 +68,6 @@ vi.mock("./status-bar", () => ({
 const DEFAULT_PROPS = {
   initialContext: "type Context = { user: { role: string } }",
   initialBody: 'user.role === "admin"',
-  initialMode: "expression" as const,
 };
 
 /** Find the Code/Chips toggle and return its buttons. */

@@ -65,12 +65,11 @@ function checkParity(
   // The context pane is a module (it can export `type Context = …`).
   const contextFileName = "/playground-context.ts";
   // The body pane is a script (globals from the in-scope lib must be visible).
-  // In function-body mode the body contains `return …;`, which produces TS1108
-  // ("A 'return' statement can only be used within a function body.") because
-  // we type-check the body as a bare script rather than inside a function.
-  // TS1108 is excluded below — a follow-up will replace bare-model checking
-  // with shadow-zone checking that wraps the body in an arrow so `return` is
-  // syntactically valid.
+  // The playground is expression-only: every body is a single expression
+  // (statement-oriented snippets are authored as a zero-arg IIFE, where any
+  // `return` sits inside the IIFE arrow). So a bare-script type-check of the
+  // body produces no TS1108 ("A 'return' statement can only be used within a
+  // function body.") — and we assert ZERO diagnostics with no carve-outs.
   const bodyFileName = "/playground-body.ts";
 
   const inScopeLib = generateInScopeLib(contextSource);
@@ -118,16 +117,12 @@ function checkParity(
     ...program.getSyntacticDiagnostics(contextFile),
   ].filter((d) => d.file?.fileName === contextFileName);
 
-  // TS1108: "A 'return' statement can only be used within a function body."
-  // Fires for function-body templates because we check the body as a bare
-  // script. Excluded here; a follow-up replaces bare-model checking with
-  // shadow-zone checking (wrapping the body in a function so `return` is valid).
+  // No diagnostic carve-outs: with expression-only bodies (statements wrapped
+  // in a zero-arg IIFE), the bare-script type-check must report zero errors.
   const bodyDiags = [
     ...program.getSemanticDiagnostics(bodyFile),
     ...program.getSyntacticDiagnostics(bodyFile),
-  ]
-    .filter((d) => d.file?.fileName === bodyFileName)
-    .filter((d) => d.code !== 1108);
+  ].filter((d) => d.file?.fileName === bodyFileName);
 
   return { contextDiagnostics: contextDiags, bodyDiagnostics: bodyDiags };
 }
@@ -209,7 +204,7 @@ describe("monaco env parity — valid templates produce no TS diagnostics", () =
 
       expect(
         bodyDiagnostics,
-        `Body pane had unexpected TS errors for "${tmpl.id}" (TS1108 excluded — bare-model limitation, follow-up will add shadow-zone checking): ${fmt(bodyDiagnostics)}`,
+        `Body pane had unexpected TS errors for "${tmpl.id}": ${fmt(bodyDiagnostics)}`,
       ).toHaveLength(0);
     });
   }

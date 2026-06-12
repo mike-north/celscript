@@ -1,24 +1,28 @@
 /**
  * Template snippets used to pre-fill the Context and Body panes.
  *
- * Each template carries three pieces:
+ * Each template carries two pieces:
  *   - `context`: the TS source for the `type Context = { … }` declaration
- *   - `body`:    the expression or function-body the author writes
- *   - `mode`:    "expression" (single expression) or "function-body" (block)
+ *   - `body`:    the expression the author writes
  *
- * The demo's `synthesizeZone()` wraps these three pieces into the full
+ * The demo's `synthesizeZone()` wraps these two pieces into the full
  * snippet the compiler consumes — adding the `import { expr }` line, the
- * `expr<Context>((ctx: Context) => { const { … } = ctx; … })` shell, and
+ * `expr<Context>((ctx) => { const { … } = ctx; return …; })` shell, and
  * the destructured-in-scope bindings. The body shown in the editor uses
  * bare names (`user.role` instead of `ctx.user.role`) so the side-by-side
  * comparison with the compiled CEL is character-for-character close.
+ *
+ * The playground is expression-only. Statement-oriented snippets (a
+ * `switch`, a loop, `const` bindings) are authored as a zero-arg IIFE —
+ * `(() => { … })()` — which is itself an expression and is exactly the form
+ * a user would write to use those statements in an expression slot. The
+ * compiler lowers the IIFE identically to the equivalent block body, so the
+ * emitted CEL is unchanged.
  *
  * Templates are ordered by ascending complexity within each kind (valid /
  * diagnostic). The dropdown groups them by kind and shows the complexity
  * as leading dots.
  */
-
-import type { ZoneMode } from "./synthesize";
 
 export interface Template {
   readonly id: string;
@@ -28,7 +32,6 @@ export interface Template {
   readonly description: string;
   readonly context: string;
   readonly body: string;
-  readonly mode: ZoneMode;
   /** Working snippet (compiles cleanly) vs. an intentional teaching mistake. */
   readonly kind: "valid" | "diagnostic";
 }
@@ -41,9 +44,8 @@ const adminCheck: Template = {
   id: "admin-check",
   name: "Admin check",
   complexity: 1,
-  description: "Single equality on a nested field. Expression mode.",
+  description: "Single equality on a nested field.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string };
 };`,
@@ -56,7 +58,6 @@ const adultGet: Template = {
   complexity: 2,
   description: "Two conjuncts on different fields. Both top-level keys destructured.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { age: number };
   req: { method: string };
@@ -70,7 +71,6 @@ const pathAllowlist: Template = {
   complexity: 2,
   description: "Ternary: public paths bypass auth, everything else requires admin.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string };
   req: { path: string };
@@ -87,7 +87,6 @@ const optionalChainFallback: Template = {
   description:
     "Null-safe access with a default. The compiler fuses ?. and ?? into one guarded chain — the body and CEL line up.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user?: { role?: string };
   defaults: { role: string };
@@ -104,7 +103,6 @@ const universalQuantifier: Template = {
   complexity: 2,
   description: "Every resource in the request must be public, or owned by the caller.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { id: string };
   resources: { owner: string; visibility: string }[];
@@ -121,7 +119,6 @@ const objectKeysSize: Template = {
   description:
     "Receiver-side rewrite: Object.keys(m).<METHOD>(…) flows through map macros (which iterate keys natively).",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   labels: Record<string, string>;
 };`,
@@ -135,7 +132,6 @@ const rbac: Template = {
   description:
     "Admins always pass; non-admins need to be adult, issue GET, and hold a reader role. Three destructured keys.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string; age: number };
   req: { method: string; path: string };
@@ -154,7 +150,6 @@ const typeofDiscriminator: Template = {
   description:
     'typeof x === "T" lowers to type(x) == <celtype>; the "number" tag fans out to (int || double) because CEL distinguishes the two.',
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   payload: string | number | boolean;
 };`,
@@ -172,14 +167,15 @@ const bitwiseFlagsCheck: Template = {
   description:
     "& | ^ << >> ~ lower to math.bit* from the CEL math extension. Uses a const to share the mask.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   permissions: number;
 };`,
   // READ is bit 4, WRITE is bit 2 — both must be set. The const binds the
   // computed mask once via cel.bind instead of duplicating math.bitOr.
-  body: `const mask = 4 | 2;
-return (permissions & mask) === mask;`,
+  body: `(() => {
+  const mask = 4 | 2;
+  return (permissions & mask) === mask;
+})()`,
 };
 
 const iifeSharedSubexpression: Template = {
@@ -187,19 +183,20 @@ const iifeSharedSubexpression: Template = {
   name: "IIFE for a shared subexpression",
   complexity: 3,
   description:
-    "Immediately-invoked arrow binds a computed value once; lowers to cel.bind. Function-body mode shows the same intent with a const.",
+    "Immediately-invoked arrow binds a computed value once; lowers to cel.bind. A `const` inside the IIFE shares the subexpression across both comparisons.",
   kind: "valid",
-  mode: "function-body",
-  // Function-body mode showcases this idiom more clearly than the IIFE —
-  // the const-based form is the same cel.bind chain, just spelled with
-  // the construct authors actually reach for.
+  // The `const` inside the zero-arg IIFE is the same cel.bind chain a
+  // single-binding IIFE arg would produce, spelled with the construct
+  // authors actually reach for when a value is used more than once.
   context: `export type Context = {
   sum: number;
   count: number;
   threshold: number;
 };`,
-  body: `const avg = sum / count;
-return avg >= threshold && avg < 100;`,
+  body: `(() => {
+  const avg = sum / count;
+  return avg >= threshold && avg < 100;
+})()`,
 };
 
 const forOfExists: Template = {
@@ -209,15 +206,16 @@ const forOfExists: Template = {
   description:
     "Imperative loop with `if (cond) return true; return false;` lifts to the existential macro.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   roles: string[];
   required: string;
 };`,
-  body: `for (const r of roles) {
-  if (r === required) return true;
-}
-return false;`,
+  body: `(() => {
+  for (const r of roles) {
+    if (r === required) return true;
+  }
+  return false;
+})()`,
 };
 
 const forOfAll: Template = {
@@ -227,14 +225,15 @@ const forOfAll: Template = {
   description:
     "When the if-body returns false, the loop lifts to .all and unwraps a leading ! on the predicate.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   services: { ok: boolean; name: string }[];
 };`,
-  body: `for (const s of services) {
-  if (!s.ok) return false;
-}
-return true;`,
+  body: `(() => {
+  for (const s of services) {
+    if (!s.ok) return false;
+  }
+  return true;
+})()`,
 };
 
 const forInMapKeys: Template = {
@@ -244,15 +243,16 @@ const forInMapKeys: Template = {
   description:
     "for-in over a string-keyed Record iterates the keys; the lift produces .exists on the map.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   labels: Record<string, string>;
   prefix: string;
 };`,
-  body: `for (const k in labels) {
-  if (k.startsWith(prefix)) return true;
-}
-return false;`,
+  body: `(() => {
+  for (const k in labels) {
+    if (k.startsWith(prefix)) return true;
+  }
+  return false;
+})()`,
 };
 
 const switchOnRole: Template = {
@@ -262,7 +262,6 @@ const switchOnRole: Template = {
   description:
     "Imperative switch with literal cases lifts to a chain of CEL ternaries. Pure fallthrough collapses adjacent labels onto one arm via a single OR of equality tests.",
   kind: "valid",
-  mode: "function-body",
   // `case "admin": case "editor":` is pure fallthrough — both labels
   // resolve to the same `return true`. The compiler ORs the equality
   // tests into one ternary condition (spec § 20.5 Switch lift —
@@ -271,15 +270,17 @@ const switchOnRole: Template = {
   role: "admin" | "editor" | "guest";
   fallback: boolean;
 };`,
-  body: `switch (role) {
-  case "admin":
-  case "editor":
-    return true;
-  case "guest":
-    return false;
-  default:
-    return fallback;
-}`,
+  body: `(() => {
+  switch (role) {
+    case "admin":
+    case "editor":
+      return true;
+    case "guest":
+      return false;
+    default:
+      return fallback;
+  }
+})()`,
 };
 
 const switchOnTrueRules: Template = {
@@ -289,25 +290,26 @@ const switchOnTrueRules: Template = {
   description:
     "JS idiom where each case is a boolean predicate; lifts to cond ? body : next without an equality wrap.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   user: { role: string; verified: boolean };
   action: { type: "read" | "write" | "delete"; sensitive: boolean };
 };`,
-  body: `switch (true) {
-  case action.type === "read":
-    return !action.sensitive || user.role === "admin";
-  case action.type === "write":
-    return user.role === "admin" && user.verified;
-  case action.type === "delete":
-    return (
-      user.role === "admin" &&
-      user.verified &&
-      !action.sensitive
-    );
-  default:
-    return false;
-}`,
+  body: `(() => {
+  switch (true) {
+    case action.type === "read":
+      return !action.sensitive || user.role === "admin";
+    case action.type === "write":
+      return user.role === "admin" && user.verified;
+    case action.type === "delete":
+      return (
+        user.role === "admin" &&
+        user.verified &&
+        !action.sensitive
+      );
+    default:
+      return false;
+  }
+})()`,
 };
 
 const abacTiered: Template = {
@@ -316,7 +318,6 @@ const abacTiered: Template = {
   complexity: 4,
   description: "Public always; otherwise verified + (admin OR enterprise on non-secret).",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { tier: string; verified: boolean };
   org: { plan: string };
@@ -372,12 +373,13 @@ const objDestructureRename: Template = {
   description:
     "`const { tier: label = 'free' } = ctx.user` renames and defaults in one step; lowers to a null-check ternary cel.bind.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   user: { tier?: string };
 };`,
-  body: `const { tier: label = "free" } = ctx.user;
-return label === "enterprise";`,
+  body: `(() => {
+  const { tier: label = "free" } = ctx.user;
+  return label === "enterprise";
+})()`,
 };
 
 // B — Array destructuring with a hole and a default.
@@ -405,12 +407,13 @@ const arrDestructureHoles: Template = {
   description:
     "`const [first, , third = 'fallback'] = ctx.segments` skips slot 1 and defaults slot 2; lowers to indexed cel.binds.",
   kind: "valid",
-  mode: "function-body",
   context: `export type Context = {
   segments: string[];
 };`,
-  body: `const [first, , third = "fallback"] = ctx.segments;
-return first + "/" + third;`,
+  body: `(() => {
+  const [first, , third = "fallback"] = ctx.segments;
+  return first + "/" + third;
+})()`,
 };
 
 // C — Branded constructors: timestamp + duration.
@@ -430,7 +433,6 @@ const brandedTimestampWindow: Template = {
   description:
     "timestamp() and duration() lower to their native CEL equivalents; the comparison checks an event falls inside a maintenance window.",
   kind: "valid",
-  mode: "expression",
   context: `import { timestamp, duration } from "@mike-north/celscript-core";
 import type { Timestamp, Duration } from "@mike-north/celscript-core";
 
@@ -453,7 +455,6 @@ const brandedBytesCompare: Template = {
   description:
     "bytes() UTF-8 encodes the string literal at compile time; the CEL output uses b\"...\" byte-literal syntax.",
   kind: "valid",
-  mode: "expression",
   context: `import { bytes } from "@mike-north/celscript-core";
 import type { Bytes } from "@mike-north/celscript-core";
 
@@ -478,7 +479,6 @@ const nestedMacrosSomeEvery: Template = {
   description:
     "Outer .some iterates teams; inner .every checks each required scope is covered — demonstrates two levels of CEL macro nesting.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   teams: { permissions: string[] }[];
   required: string[];
@@ -505,7 +505,6 @@ const iifeArgBinding: Template = {
   description:
     "((avg) => avg > 100 && avg < 200)((a + b + c) / 3) — true IIFE form; lowers to cel.bind just like the const spelling.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   a: number;
   b: number;
@@ -531,7 +530,6 @@ const iifeObjDestructure: Template = {
   description:
     "(({ user, req }) => …)(ctx) — destructuring in an IIFE parameter; each field expands to its own cel.bind layer.",
   kind: "valid",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string };
   req: { method: string };
@@ -553,7 +551,6 @@ const looseEquality: Template = {
   description:
     "Triggers CEL002 — JS loose equality has no faithful CEL equivalent.",
   kind: "diagnostic",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string };
 };`,
@@ -567,7 +564,6 @@ const unknownContextField: Template = {
   description:
     "Monaco's TS service flags the property access before celscript ever runs.",
   kind: "diagnostic",
-  mode: "expression",
   context: `export type Context = {
   user: { role: string };
 };`,
@@ -582,7 +578,6 @@ const findNotSupported: Template = {
   description:
     "Triggers CEL004 — CEL has exists/all/filter/map, but no find.",
   kind: "diagnostic",
-  mode: "expression",
   context: `export type Context = {
   items: { id: string; flagged: boolean }[];
 };`,
@@ -596,15 +591,16 @@ const forInArrayMistake: Template = {
   description:
     "JS for-in over an array yields index strings, but CEL .exists on a list yields values — celscript defends the P1 boundary.",
   kind: "diagnostic",
-  mode: "function-body",
   context: `export type Context = {
   roles: string[];
   required: string;
 };`,
-  body: `for (const k in roles) {
-  if (k === required) return true;
-}
-return false;`,
+  body: `(() => {
+  for (const k in roles) {
+    if (k === required) return true;
+  }
+  return false;
+})()`,
 };
 
 // A classic `for` loop (initializer + condition + incrementor) is not in the
@@ -618,15 +614,16 @@ const classicForLoop: Template = {
   description:
     "A C-style `for (let i = 0; …)` has no CEL equivalent — triggers CEL001 DISALLOWED_SYNTAX. Use `for-of` or a macro instead.",
   kind: "diagnostic",
-  mode: "function-body",
   context: `export type Context = {
   roles: string[];
   required: string;
 };`,
-  body: `for (let i = 0; i < roles.length; i++) {
-  if (roles[i] === required) return true;
-}
-return false;`,
+  body: `(() => {
+  for (let i = 0; i < roles.length; i++) {
+    if (roles[i] === required) return true;
+  }
+  return false;
+})()`,
 };
 
 // `instanceof` has no CEL equivalent — CEL's type system uses `type(x)` for
@@ -638,7 +635,6 @@ const instanceofCheck: Template = {
   description:
     "instanceof has no CEL equivalent — triggers CEL001 DISALLOWED_SYNTAX. Use `typeof` or a tagged-union discriminant field instead.",
   kind: "diagnostic",
-  mode: "expression",
   context: `export type Context = {
   value: unknown;
 };`,
@@ -653,24 +649,24 @@ export const TEMPLATES: readonly Template[] = [
   pathAllowlist, //                    2 — ternary + ||
   universalQuantifier, //              2 — .every macro callback
   objectKeysSize, //                   2 — Object.keys receiver rewrite
-  optionalChainFallback, //            3 — ?. + ?? seam fusion (Expression mode)
-  forOfExists, //                      3 — for-of → .exists (Function-body)
-  forOfAll, //                         3 — for-of → .all (Function-body)
-  forInMapKeys, //                     3 — for-in → .exists on map keys (Function-body)
-  switchOnRole, //                     3 — switch → ternary chain (Function-body)
-  bitwiseFlagsCheck, //                3 — math extension dispatch (Function-body)
-  iifeSharedSubexpression, //          3 — shared sub-expression via const (Function-body)
-  typeofDiscriminator, //              3 — typeof narrowing (Expression)
+  optionalChainFallback, //            3 — ?. + ?? seam fusion
+  forOfExists, //                      3 — for-of → .exists (IIFE-wrapped)
+  forOfAll, //                         3 — for-of → .all (IIFE-wrapped)
+  forInMapKeys, //                     3 — for-in → .exists on map keys (IIFE-wrapped)
+  switchOnRole, //                     3 — switch → ternary chain (IIFE-wrapped)
+  bitwiseFlagsCheck, //                3 — math extension dispatch (IIFE-wrapped const)
+  iifeSharedSubexpression, //          3 — shared sub-expression via const (IIFE-wrapped)
+  typeofDiscriminator, //              3 — typeof narrowing
   rbac, //                             3 — multi-clause policy with macro
-  objDestructureRename, //             3 — object destructure rename + default (Function-body)
-  arrDestructureHoles, //              3 — array destructure with hole + default (Function-body)
-  brandedTimestampWindow, //           3 — timestamp + duration branded constructors (Expression)
-  brandedBytesCompare, //              3 — bytes branded constructor (Expression)
-  iifeArgBinding, //                   3 — true IIFE arg binding scope (Expression)
-  switchOnTrueRules, //                4 — switch(true) + narrowing (Function-body)
+  objDestructureRename, //             3 — object destructure rename + default (IIFE-wrapped)
+  arrDestructureHoles, //              3 — array destructure with hole + default (IIFE-wrapped)
+  brandedTimestampWindow, //           3 — timestamp + duration branded constructors
+  brandedBytesCompare, //              3 — bytes branded constructor
+  iifeArgBinding, //                   3 — true IIFE arg binding scope
+  switchOnTrueRules, //                4 — switch(true) + narrowing (IIFE-wrapped)
   abacTiered, //                       4 — multi-branch ABAC composition
-  nestedMacrosSomeEvery, //            4 — nested .some(…every(…)) macros (Expression)
-  iifeObjDestructure, //               4 — IIFE with object-destructured param (Expression)
+  nestedMacrosSomeEvery, //            4 — nested .some(…every(…)) macros
+  iifeObjDestructure, //               4 — IIFE with object-destructured param
   // Authoring feedback (intentional mistakes) — also ordered by complexity.
   looseEquality, //                    1 — single Tier 1 rejection (==)
   unknownContextField, //              1 — TS type error, surfaces pre-compile
