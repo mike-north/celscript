@@ -6,6 +6,8 @@ import {
   ReactFlowProvider,
   Background,
   Controls,
+  Handle,
+  Position,
   useReactFlow,
   type Edge,
   type Node,
@@ -15,15 +17,29 @@ import {
 import dagre from "dagre";
 import type { DecisionNode } from "@mike-north/celscript-analyzer";
 import { BlockedBanner } from "./cel-output";
+import {
+  walk,
+  GROUP_HEADER_HEIGHT,
+  GROUP_PADDING,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+} from "./decision-tree.nodes";
 
 import "@xyflow/react/dist/style.css";
 
 /**
- * Custom React Flow node for quantifier groups. The built-in `type:
- * "group"` is a bare container with no label rendering; this version
- * keeps the same container behavior (children sit on top via z-order)
- * but pins the macro header — e.g. "all r ∈ resources" — to the top of
- * the box so the relationship reads at a glance.
+ * Custom React Flow node for quantifier / binding scope groups.
+ *
+ * The built-in `type: "group"` is a bare container with no label rendering;
+ * this version keeps the same container behavior (children sit on top via
+ * z-order) but pins the macro header — e.g. "all r ∈ resources" — to the
+ * top of the box so the relationship reads at a glance.
+ *
+ * Handles are required for edge rendering: React Flow's `getEdgePosition`
+ * returns null when the source OR target node has no registered handles,
+ * which silently prevents the edge component from rendering. Without handles
+ * the incoming branch→group edge was dropped, causing the group box to float
+ * disconnected from the rest of the diagram.
  */
 function ScopeGroupNode({
   data,
@@ -33,33 +49,51 @@ function ScopeGroupNode({
 }: NodeProps & { background: string; border: string; color: string }) {
   const label = typeof data.label === "string" ? data.label : "";
   return (
-    <div
-      style={{
-        position: "absolute",
-        inset: 0,
-        borderRadius: 12,
-        background,
-        border,
-        pointerEvents: "none",
-      }}
-    >
+    <>
+      {/* Target handle — accepts the incoming edge from the parent branch. */}
+      <Handle
+        type="target"
+        position={Position.Top}
+        style={{ background: "transparent", border: "none" }}
+        isConnectable={false}
+      />
       <div
         style={{
           position: "absolute",
-          top: 8,
-          left: 12,
-          right: 12,
-          textAlign: "center",
-          color,
-          fontFamily: "JetBrains Mono, ui-monospace, monospace",
-          fontSize: 11,
-          fontWeight: 600,
-          letterSpacing: 0.2,
+          inset: 0,
+          borderRadius: 12,
+          background,
+          border,
+          pointerEvents: "none",
         }}
       >
-        {label}
+        <div
+          style={{
+            position: "absolute",
+            top: 8,
+            left: 12,
+            right: 12,
+            textAlign: "center",
+            color,
+            fontFamily: "JetBrains Mono, ui-monospace, monospace",
+            fontSize: 11,
+            fontWeight: 600,
+            letterSpacing: 0.2,
+          }}
+        >
+          {label}
+        </div>
       </div>
-    </div>
+      {/* Source handle — required by React Flow even when no outgoing edges
+          exist; omitting it causes getEdgePosition to return null for any
+          edge that targets a child of this group from outside. */}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={{ background: "transparent", border: "none" }}
+        isConnectable={false}
+      />
+    </>
   );
 }
 
@@ -99,12 +133,6 @@ interface DecisionTreeProps {
   tree: DecisionNode | null;
   blocked?: boolean;
 }
-
-const NODE_WIDTH = 220;
-const NODE_HEIGHT = 56;
-/** Reserved padding inside a quantifier group so children don't overlap the header. */
-const GROUP_PADDING = 24;
-const GROUP_HEADER_HEIGHT = 36;
 
 const FIT_VIEW_OPTIONS = {
   padding: 0.18,
@@ -181,105 +209,8 @@ function Flow({ tree }: { tree: DecisionNode }) {
   );
 }
 
-/**
- * Walk the decision tree into a flat list of React Flow nodes + edges.
- * Quantifier nodes are marked `type: "group"` and their descendants carry
- * `parentId` so the layout pass nests them visually. The quantifier itself
- * gets no outbound "for each" edge — the containment communicates the
- * relationship.
- */
-function walk(
-  node: DecisionNode,
-  acc: { nodes: Node[]; edges: Edge[] },
-  parentId: string | undefined
-): void {
-  if (node.kind === "leaf") {
-    acc.nodes.push({
-      id: node.id,
-      data: { label: node.expression },
-      position: { x: 0, y: 0 },
-      style: leafStyle,
-      ...nestingProps(parentId),
-    });
-    return;
-  }
-  if (node.kind === "quantifier") {
-    acc.nodes.push({
-      id: node.id,
-      type: "quantifierGroup",
-      data: { label: `${macroVerb(node.macro)} ${node.param} ∈ ${node.iterable}` },
-      position: { x: 0, y: 0 },
-      ...nestingProps(parentId),
-    });
-    walk(node.body, acc, node.id);
-    return;
-  }
-  if (node.kind === "binding") {
-    acc.nodes.push({
-      id: node.id,
-      type: "bindingGroup",
-      data: { label: `${node.name} = ${node.value}` },
-      position: { x: 0, y: 0 },
-      ...nestingProps(parentId),
-    });
-    walk(node.body, acc, node.id);
-    return;
-  }
-  acc.nodes.push({
-    id: node.id,
-    data: { label: node.condition },
-    position: { x: 0, y: 0 },
-    style: branchStyle,
-    ...nestingProps(parentId),
-  });
-  walk(node.whenTrue, acc, parentId);
-  walk(node.whenFalse, acc, parentId);
-  acc.edges.push({
-    id: `${node.id}->${node.whenTrue.id}-true`,
-    source: node.id,
-    target: node.whenTrue.id,
-    label: "true",
-    labelStyle: { fill: "#a6e3a1", fontWeight: 600, fontSize: 11 },
-    labelBgStyle: { fill: "#1e1e1e", stroke: "#2d5a4a", strokeWidth: 1 },
-    labelBgPadding: [4, 6],
-    labelBgBorderRadius: 4,
-    style: { stroke: "#a6e3a1" },
-  });
-  acc.edges.push({
-    id: `${node.id}->${node.whenFalse.id}-false`,
-    source: node.id,
-    target: node.whenFalse.id,
-    label: "false",
-    labelStyle: { fill: "#f38ba8", fontWeight: 600, fontSize: 11 },
-    labelBgStyle: { fill: "#1e1e1e", stroke: "#5a3540", strokeWidth: 1 },
-    labelBgPadding: [4, 6],
-    labelBgBorderRadius: 4,
-    style: { stroke: "#f38ba8" },
-  });
-}
-
-function nestingProps(parentId: string | undefined): Partial<Node> {
-  if (!parentId) return {};
-  return { parentId, extent: "parent" };
-}
-
 function isScopeGroup(node: { type?: string }): boolean {
   return node.type === "quantifierGroup" || node.type === "bindingGroup";
-}
-
-/** Natural-language verb for the quantifier header — keeps the visual
- *  hint about *what* the macro asks of each element. */
-function macroVerb(macro: "some" | "every" | "filter" | "map"): string {
-  switch (macro) {
-    case "some":
-      return "any";
-    case "every":
-      return "all";
-    case "filter":
-      return "filter";
-    case "map":
-      return "map";
-  }
 }
 
 /**
@@ -467,21 +398,3 @@ function layout(nodes: Node[], edges: Edge[]): { nodes: Node[]; edges: Edge[] } 
 
   return { nodes: positioned, edges };
 }
-
-const branchStyle = {
-  background: "#1c2230",
-  color: "#e6e9ee",
-  border: "1px solid #3a4358",
-  borderRadius: 8,
-  padding: 8,
-  width: NODE_WIDTH,
-  fontFamily: "JetBrains Mono, ui-monospace, monospace",
-  fontSize: 11,
-} as const;
-
-const leafStyle = {
-  ...branchStyle,
-  background: "#0f1a18",
-  border: "1px solid #2d5a4a",
-} as const;
-
