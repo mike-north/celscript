@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,9 +9,14 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { compile, type Diagnostic } from "@mike-north/celscript-compiler";
+import {
+  compile,
+  COMPILER_VERSION,
+  type Diagnostic,
+} from "@mike-north/celscript-compiler";
 import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
 import { tsToChipAst, type ChipNode } from "@mike-north/celscript-chip-ast";
+import { useMonaco } from "@monaco-editor/react";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
@@ -33,6 +39,11 @@ import {
 } from "../lib/synthesize";
 import { generateInScopeLib, BUILTINS_LIB } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
+import {
+  buildAgentReport,
+  type EditorMarker,
+  type PanedDiagnostic,
+} from "../lib/agent-report";
 
 /**
  * Which authoring view is active in the body pane.
@@ -237,6 +248,79 @@ export function Playground({
   const isBlocked = celResult === null;
   const monacoTheme = getMonacoThemeName(themeKey);
 
+  // useMonaco() resolves once @monaco-editor/react has loaded the Monaco
+  // runtime. It returns null on first render (SSR / before the dynamic import
+  // completes). We use it to read model markers at click time.
+  const monaco = useMonaco();
+  const [reportCopied, setReportCopied] = useState(false);
+
+  const handleCopyReport = useCallback(() => {
+    // Collect Monaco "typescript" owner markers from both editor panes at the
+    // moment the button is clicked (not debounced — we want the live state).
+    const editorMarkers: EditorMarker[] = [];
+    if (monaco) {
+      for (const raw of monaco.editor.getModelMarkers({ owner: "typescript" })) {
+        const uri = raw.resource.toString();
+        const pane: "context" | "body" | null = uri.includes(
+          "/playground-context.ts",
+        )
+          ? "context"
+          : uri.includes("/playground-body.ts")
+            ? "body"
+            : null;
+        if (pane === null) continue;
+        editorMarkers.push({
+          pane,
+          severity: severityLabel(raw.severity),
+          code:
+            raw.code === undefined
+              ? undefined
+              : typeof raw.code === "string"
+                ? raw.code
+                : raw.code.value,
+          message: raw.message,
+          startLineNumber: raw.startLineNumber,
+          startColumn: raw.startColumn,
+        });
+      }
+    }
+
+    // Tag each diagnostic with its pane for the report.
+    const panedDiagnostics: PanedDiagnostic[] = [
+      ...contextDiagnostics.map((d): PanedDiagnostic => ({ ...d, pane: "context" })),
+      ...bodyDiagnostics.map((d): PanedDiagnostic => ({ ...d, pane: "body" })),
+    ];
+
+    // Live (non-debounced) pane state: the report must match what the user
+    // SEES at click time. The CEL/diagnostics derive from the debounced
+    // compile — when the user clicks mid-debounce they may trail the text
+    // by a beat, but the text itself must never be stale.
+    const markdown = buildAgentReport({
+      compilerVersion: COMPILER_VERSION,
+      mode,
+      context,
+      body,
+      cel: celResult,
+      celDiagnostics: panedDiagnostics,
+      editorMarkers,
+    });
+
+    void navigator.clipboard.writeText(markdown).then(() => {
+      setReportCopied(true);
+      setTimeout(() => {
+        setReportCopied(false);
+      }, 1500);
+    });
+  }, [
+    monaco,
+    contextDiagnostics,
+    bodyDiagnostics,
+    mode,
+    context,
+    body,
+    celResult,
+  ]);
+
   const handleLoadTemplate = (template: Template): void => {
     setContext(template.context);
     setBody(template.body);
@@ -307,6 +391,22 @@ export function Playground({
         <ModeToggle value={mode} onChange={handleModeToggle} />
         <CodeChipsToggle value={view} onChange={setView} />
         <ThemePicker value={themeKey} onChange={setThemeKey} />
+        <button
+          type="button"
+          onClick={handleCopyReport}
+          title="Copy a Markdown bug-report bundle to the clipboard — paste it to an AI agent to reproduce what you see."
+          style={{
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: `1px solid ${PANEL_PALETTE.buttonBorder}`,
+            background: PANEL_PALETTE.buttonBg,
+            color: PANEL_PALETTE.buttonText,
+            fontSize: 12,
+            cursor: "pointer",
+          }}
+        >
+          {reportCopied ? "Copied ✓" : "Copy report"}
+        </button>
       </div>
 
       <Panel
@@ -748,6 +848,18 @@ function EmptyBodyChipsPlaceholder(): React.JSX.Element {
       Type a body in the Code view to see chips here.
     </div>
   );
+}
+
+/**
+ * Map a Monaco `MarkerSeverity` integer to the label used in the report.
+ * Monaco uses a numeric enum: Error=8, Warning=4, Info=2, Hint=1.
+ */
+function severityLabel(severity: number): string {
+  // MarkerSeverity numeric values from the Monaco API.
+  if (severity === 8) return "error";
+  if (severity === 4) return "warning";
+  if (severity === 2) return "info";
+  return "hint";
 }
 
 export type { Diagnostic, DecisionNode };
