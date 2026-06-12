@@ -33,6 +33,11 @@ import {
   type ThemeKey,
 } from "./monaco-shared";
 import { mapRangeToBody, synthesizeZone } from "../lib/synthesize";
+import {
+  detectStatementGuidance,
+  wrapInIife,
+  type StatementGuidance,
+} from "../lib/statement-guidance";
 import { generateInScopeLib, BUILTINS_LIB } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
 import {
@@ -159,6 +164,19 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
     () => (debouncedBody.trim() === "" ? null : tsToChipAst(debouncedBody)),
     [debouncedBody],
   );
+
+  // Detect the "typed statements into an expression slot" case so we can show
+  // ONE targeted message + a "Wrap in IIFE" affordance, instead of the cascade
+  // of compile errors a bare `switch` / `const` / `return` would otherwise
+  // produce. Computed off the debounced body (same cadence as the compile).
+  const statementGuidance: StatementGuidance | null = useMemo(
+    () => detectStatementGuidance(debouncedBody),
+    [debouncedBody],
+  );
+
+  const handleWrapInIife = useCallback(() => {
+    setBody((current) => wrapInIife(current));
+  }, []);
 
   // Synthesize + compile + analyze. The pure-logic path is independent of
   // the editor state — only `debouncedContext / Body` flow in.
@@ -392,6 +410,12 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
                 { path: BUILTINS_LIB.path, content: BUILTINS_LIB.text },
               ]}
             />
+            {statementGuidance && (
+              <StatementGuidanceBanner
+                guidance={statementGuidance}
+                onWrap={handleWrapInIife}
+              />
+            )}
             <StatusBar
               diagnostics={[...bodyDiagnostics, ...contextDiagnostics]}
             />
@@ -629,6 +653,63 @@ function EmptyBodyChipsPlaceholder(): React.JSX.Element {
       }}
     >
       Type a body in the Code view to see chips here.
+    </div>
+  );
+}
+
+interface StatementGuidanceBannerProps {
+  guidance: StatementGuidance;
+  onWrap: () => void;
+}
+
+/**
+ * Targeted banner shown when the body parses as statements rather than an
+ * expression. Replaces the cascade of compile errors a bare `switch` /
+ * `const` / `return` would produce with ONE message and a one-click
+ * "Wrap in IIFE" affordance that losslessly rewrites the body.
+ */
+function StatementGuidanceBanner({
+  guidance,
+  onWrap,
+}: StatementGuidanceBannerProps): React.JSX.Element {
+  return (
+    <div
+      role="status"
+      data-testid="statement-guidance"
+      style={{
+        flexShrink: 0,
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        padding: "8px 12px",
+        borderTop: "1px solid var(--panel-border, #2a3142)",
+        background: "var(--panel-header-bg, #2a2410)",
+        fontSize: 12,
+        color: "#f9e2af",
+      }}
+    >
+      <span aria-hidden style={{ flexShrink: 0, fontWeight: 700 }}>
+        ⚠
+      </span>
+      <span style={{ flex: 1 }}>{guidance.message}</span>
+      <button
+        type="button"
+        onClick={onWrap}
+        title="Rewrite the body as (() => { … })() — lossless; the compiler lowers it identically to a block body."
+        style={{
+          flexShrink: 0,
+          padding: "4px 10px",
+          borderRadius: 6,
+          border: "1px solid var(--btn-border)",
+          background: "var(--btn-bg-active, #1f4f88)",
+          color: "var(--btn-text-active, #ffffff)",
+          fontSize: 12,
+          fontWeight: 600,
+          cursor: "pointer",
+        }}
+      >
+        Wrap in IIFE
+      </button>
     </div>
   );
 }
