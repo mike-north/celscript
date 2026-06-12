@@ -94,8 +94,15 @@ const AMBIENT_PATH = "/__celscript_ambient__.d.ts";
  * `ctx: Ctx` from `expr<Ctx>((ctx) => …)`. Kept independently of the real
  * `@mike-north/celscript-core` package so the compiler doesn't depend on a built sibling
  * — important for fast tests and for the in-browser story later.
+ *
+ * Exported so authoring surfaces (demo editor, LSP plugin, ESLint plugin) can
+ * register the **exact** ambient module text the compiler type-checks against.
+ * Registering a different declaration surface causes spurious TS diagnostics
+ * in the editor while the compiler accepts the same code.
+ *
+ * @public
  */
-const AMBIENT_DTS = `
+export const CORE_AMBIENT_DTS = `
 declare module "@mike-north/celscript-core" {
   export interface Expression<Ctx> {
     readonly eval: (ctx: Ctx) => unknown;
@@ -467,7 +474,7 @@ function buildProgram(
   additionalFiles: Readonly<Record<string, string>> | undefined
 ): ts.Program {
   const virtual = new Map<string, string>([
-    [AMBIENT_PATH, AMBIENT_DTS],
+    [AMBIENT_PATH, CORE_AMBIENT_DTS],
     [fileName, source],
   ]);
   if (additionalFiles) {

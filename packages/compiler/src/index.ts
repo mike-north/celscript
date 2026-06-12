@@ -10,7 +10,7 @@ export type {
   SourceRange,
 } from "./diagnostics.js";
 
-export { compile } from "./compile.js";
+export { compile, CORE_AMBIENT_DTS } from "./compile.js";
 export type { CompileOptions, CompileResult, CompiledZone } from "./compile.js";
 export type {
   SourceMap,

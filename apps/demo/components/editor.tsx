@@ -3,7 +3,9 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import type { Diagnostic } from "@mike-north/celscript-compiler";
+import { CORE_AMBIENT_DTS } from "@mike-north/celscript-compiler";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
+import { CORE_DTS_PATH, monacoCompilerOptions } from "../lib/monaco-compiler-options";
 import { SHARED_GUTTER_OPTIONS, registerAllThemes } from "./monaco-shared";
 
 const MonacoEditor = dynamic(
@@ -45,17 +47,8 @@ const DEFAULT_MIN_HEIGHT = 160;
 // single keystroke.
 const MAX_EDITOR_HEIGHT_CSS = "calc(100vh - 200px)";
 
-const CORE_DTS = `
-declare module "@mike-north/celscript-core" {
-  export interface Expression<Ctx> {
-    readonly eval: (ctx: Ctx) => unknown;
-    readonly source: string | undefined;
-    readonly cel: string | undefined;
-  }
-  export function expr<Ctx>(fn: (ctx: Ctx) => unknown): Expression<Ctx>;
-}
-`;
-const CORE_DTS_PATH = "file:///node_modules/@mike-north/celscript-core/index.d.ts";
+// CORE_DTS_PATH is imported from monaco-compiler-options so the editor and
+// the parity test register the ambient lib at the same stable virtual path.
 
 export function Editor({
   value,
@@ -134,18 +127,24 @@ export function Editor({
     editorRef.current = editor;
     monacoRef.current = monaco;
 
-    monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
-      target: monaco.languages.typescript.ScriptTarget.ES2020,
-      module: monaco.languages.typescript.ModuleKind.ESNext,
-      moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
-      strict: true,
-      noUncheckedIndexedAccess: true,
-      jsx: monaco.languages.typescript.JsxEmit.Preserve,
-      allowNonTsExtensions: true,
+    // Suggestion-class diagnostics (faded "unused import" hints, etc.)
+    // are wrong for the playground's split panes: the Context pane's
+    // imports are consumed by the BODY pane, so per-model unused analysis
+    // produces false hints the cross-model program wouldn't.
+    monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
+      noSuggestionDiagnostics: true,
     });
+    // Shared with the Node-side parity test — see monaco-compiler-options.ts
+    // for the single settings literal both environments derive from.
+    monaco.languages.typescript.typescriptDefaults.setCompilerOptions(
+      monacoCompilerOptions(monaco.languages.typescript),
+    );
 
+    // Use the exact ambient module text the compiler registers internally.
+    // A stale or incomplete local copy causes spurious TS diagnostics in the
+    // editor while the compiler accepts the same code.
     monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      CORE_DTS,
+      CORE_AMBIENT_DTS,
       CORE_DTS_PATH
     );
 
@@ -197,6 +196,9 @@ export function Editor({
           wordWrap: "on",
           automaticLayout: true,
           tabSize: 2,
+          // Render hover / suggest widgets in a fixed overlay so they escape
+          // overflow:hidden clipping from the pane containers.
+          fixedOverflowWidgets: true,
           // Monaco 0.52 enables an experimental EditContext-API input path by
           // default. It drops certain printable keys (spaces among them) on
           // some browsers — opt back into the classic textarea-backed input.

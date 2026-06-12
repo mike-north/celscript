@@ -31,7 +31,7 @@ import {
   synthesizeZone,
   type ZoneMode,
 } from "../lib/synthesize";
-import { generateInScopeLib } from "../lib/in-scope-lib";
+import { generateInScopeLib, BUILTINS_LIB } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
 
 /**
@@ -370,6 +370,7 @@ export function Playground({
               modelPath="file:///playground-body.ts"
               extraLibs={[
                 { path: inScopeLib.path, content: inScopeLib.text },
+                { path: BUILTINS_LIB.path, content: BUILTINS_LIB.text },
               ]}
             />
             <StatusBar

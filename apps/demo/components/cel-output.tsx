@@ -69,6 +69,15 @@ export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
 
   const handleBeforeMount: BeforeMount = (monaco) => {
     registerAllThemes(monaco);
+    // Disable TS/JS validation on the CEL output pane. The model uses the
+    // "javascript" language for syntax highlighting (CEL tokens are JS-like),
+    // but we don't want JS semantic or syntax errors shown against CEL text.
+    // JS-defaults are separate from TS-defaults, so this has no effect on
+    // the editable TypeScript panes.
+    monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
+      noSemanticValidation: true,
+      noSyntaxValidation: true,
+    });
   };
 
   const handleMount: OnMount = (editor, monaco) => {
@@ -89,14 +98,14 @@ export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
       {displayed ? (
         <div style={{ height: editorHeight + 16, padding: "8px 0" }}>
           <MonacoEditor
-            language="typescript"
+            language="javascript"
             theme={theme}
             value={displayed}
             beforeMount={handleBeforeMount}
             onMount={handleMount}
             options={READ_ONLY_OPTIONS}
             height="100%"
-            path="file:///compiled.cel.ts"
+            path="file:///compiled.cel.js"
           />
         </div>
       ) : (
@@ -164,6 +173,9 @@ const READ_ONLY_OPTIONS = {
     alwaysConsumeMouseWheel: false,
   },
   padding: { top: 4, bottom: 4 },
+  // Render hover widgets in a fixed overlay so they escape overflow:hidden
+  // clipping from the pane containers.
+  fixedOverflowWidgets: true,
 } as const;
 
 export async function formatCel(cel: string): Promise<string> {

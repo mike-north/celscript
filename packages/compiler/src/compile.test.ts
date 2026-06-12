@@ -9,7 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compile, DIAGNOSTIC_CODES, DIVERGENCE_DOCS } from "./index.js";
+import { compile, CORE_AMBIENT_DTS, DIAGNOSTIC_CODES, DIVERGENCE_DOCS } from "./index.js";
 
 function compileExpr(expr: string, assumeStringDomain?: "ascii" | "bmp") {
   const source = `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${expr});`;
@@ -9318,5 +9318,57 @@ describe("compile — seam fusion with leading non-optional steps stays bind-fre
     ).toBe(
       'user.profile == null ? "anon" : (user.profile.name == null ? "anon" : user.profile.name)',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CORE_AMBIENT_DTS export — single-source guard
+//
+// The compiler exports CORE_AMBIENT_DTS so authoring surfaces (demo editor,
+// LSP plugin, ESLint plugin) can register the exact ambient text the compiler
+// type-checks against. This test asserts:
+//   1. The export is non-empty and well-formed (contains the module declaration).
+//   2. The exported text is used by the compiler — compiling a snippet that
+//      exercises `celFn`, `timestamp`, `duration`, `bytes`, and `Timestamp` /
+//      `Duration` / `Bytes` branded types succeeds, proving the AMBIENT_DTS
+//      the compiler uses matches the declaration in CORE_AMBIENT_DTS.
+// ---------------------------------------------------------------------------
+
+describe("CORE_AMBIENT_DTS export", () => {
+  it("is exported from the public index and contains the module declaration", () => {
+    expect(typeof CORE_AMBIENT_DTS).toBe("string");
+    expect(CORE_AMBIENT_DTS.length).toBeGreaterThan(0);
+    expect(CORE_AMBIENT_DTS).toContain('declare module "@mike-north/celscript-core"');
+    expect(CORE_AMBIENT_DTS).toContain("export function expr<Ctx>");
+    expect(CORE_AMBIENT_DTS).toContain("export function celFn<");
+    expect(CORE_AMBIENT_DTS).toContain("export function timestamp(");
+    expect(CORE_AMBIENT_DTS).toContain("export function duration(");
+    expect(CORE_AMBIENT_DTS).toContain("export function bytes(");
+    expect(CORE_AMBIENT_DTS).toContain("export type Timestamp =");
+    expect(CORE_AMBIENT_DTS).toContain("export type Duration =");
+    expect(CORE_AMBIENT_DTS).toContain("export type Bytes =");
+    expect(CORE_AMBIENT_DTS).toContain("export type BmpString =");
+    expect(CORE_AMBIENT_DTS).toContain("export type AsciiString =");
+  });
+
+  it("is the text the compiler uses — branded-type and celFn snippets compile cleanly", () => {
+    // If CORE_AMBIENT_DTS diverged from what the compiler registers internally,
+    // these snippets would fail. They exercise the full branded-type surface.
+    const brandedSource =
+      `import { expr, timestamp, duration, bytes } from "@mike-north/celscript-core";\n` +
+      `import type { Timestamp, Duration, Bytes } from "@mike-north/celscript-core";\n` +
+      `type Ctx = { at: Timestamp; elapsed: Duration; payload: Bytes };\n` +
+      `export default expr<Ctx>((ctx) =>\n` +
+      `  ctx.at >= timestamp("2025-01-01T00:00:00Z") &&\n` +
+      `  ctx.elapsed <= duration("5m") &&\n` +
+      `  ctx.payload === bytes("AAAA")\n` +
+      `);`;
+    const result = compile(brandedSource);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(
+      errors,
+      `Branded-type snippet unexpectedly failed: ${errors.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+    ).toHaveLength(0);
+    expect(result.zones[0]?.cel).toBeTruthy();
   });
 });
