@@ -455,10 +455,13 @@ function bodyFromArrow(
   paramNames: readonly string[],
   args: readonly ts.Expression[]
 ): DecisionNode | null {
-  let bodyExpr: ts.Expression | null = null;
-  const blockBindings: { name: string; value: ts.Expression }[] = [];
+  let inner: DecisionNode;
+  const blockBindings: LeadingBinding[] = [];
   if (ts.isBlock(arrow.body)) {
-    // Walk leading const decls, then expect a final return.
+    // Walk leading const decls (destructure-aware, same rules as zone
+    // block bodies), then expect a final return or switch — the IIFE is
+    // the JS-native spelling of statements in expression position, so it
+    // supports exactly what a zone block body supports.
     const stmts = arrow.body.statements;
     for (let i = 0; i < stmts.length - 1; i++) {
       const s = stmts[i];
@@ -466,18 +469,22 @@ function bodyFromArrow(
       if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
       if (s.declarationList.declarations.length !== 1) return null;
       const d = s.declarationList.declarations[0];
-      if (!d || !ts.isIdentifier(d.name) || !d.initializer) return null;
-      blockBindings.push({ name: d.name.text, value: d.initializer });
+      if (!d) return null;
+      const expanded = bindingsFromConstDecl(d, ctxName);
+      if (!expanded) return null;
+      blockBindings.push(...expanded);
     }
     const last = stmts[stmts.length - 1];
-    if (!last || !ts.isReturnStatement(last) || !last.expression) return null;
-    bodyExpr = last.expression;
+    if (last && ts.isReturnStatement(last) && last.expression) {
+      inner = nodeFromExpression(last.expression, ctxName, counter);
+    } else if (last && ts.isSwitchStatement(last)) {
+      inner = nodeFromSwitch(last, ctxName, counter);
+    } else {
+      return null;
+    }
   } else {
-    bodyExpr = arrow.body;
+    inner = nodeFromExpression(arrow.body, ctxName, counter);
   }
-
-  // Recursively analyze the body once we've collected the binding chain.
-  let inner: DecisionNode = nodeFromExpression(bodyExpr, ctxName, counter);
 
   // Wrap block-level const bindings (innermost-last semantics — the last
   // declared name is visible inside the body, so it's the innermost wrap).
@@ -488,7 +495,7 @@ function bodyFromArrow(
       kind: "binding",
       id: nextId(counter),
       name: b.name,
-      value: renderExpr(b.value, ctxName),
+      value: typeof b.value === "string" ? b.value : renderExpr(b.value, ctxName),
       body: inner,
     };
   }

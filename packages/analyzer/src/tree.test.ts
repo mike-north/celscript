@@ -339,3 +339,55 @@ describe("analyze — non-identifier destructure keys render with bracket access
     expect(r.tree.value).toBe("obj.role");
   });
 });
+
+describe("analyze — statements inside zero-arg IIFEs (expression-mode bridge)", () => {
+  // `(() => { switch … })()` is the JS-native spelling of a statement in
+  // expression position; the playground's converted examples use it. The
+  // IIFE body must support what zone block bodies support: leading consts
+  // (including destructuring) and a trailing return OR switch.
+  it("extracts the decision tree from a switch inside a zero-arg IIFE", () => {
+    const t = tree(
+      `(() => {
+        switch (ctx.role) {
+          case "admin": return 1;
+          case "guest": return 2;
+          default: return 3;
+        }
+      })()`,
+    );
+    expect(t.kind).toBe("branch");
+    if (t.kind !== "branch") return;
+    expect(t.condition).toBe('role === "admin"');
+    expect(t.whenFalse.kind).toBe("branch");
+  });
+
+  it("handles leading consts before the switch in an IIFE", () => {
+    const t = tree(
+      `(() => {
+        const r = ctx.role;
+        switch (r) {
+          case "a": return 1;
+          default: return 2;
+        }
+      })()`,
+    );
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("r");
+    expect(t.body.kind).toBe("branch");
+  });
+
+  it("handles destructured consts in an IIFE body", () => {
+    const t = tree(
+      `(() => {
+        const { role } = ctx.user;
+        return role === "a" ? 1 : 2;
+      })()`,
+    );
+    expect(t.kind).toBe("binding");
+    if (t.kind !== "binding") return;
+    expect(t.name).toBe("role");
+    expect(t.value).toBe("user.role");
+    expect(t.body.kind).toBe("branch");
+  });
+});
