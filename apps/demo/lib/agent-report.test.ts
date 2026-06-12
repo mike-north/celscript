@@ -28,7 +28,6 @@ const TEST_VERSION = "9.9.9-test";
 
 const BASE_INPUT: ReportInput = {
   compilerVersion: TEST_VERSION,
-  mode: "expression",
   context: `export type Context = {\n  user: { role: string };\n};`,
   body: `user.role === "admin"`,
   cel: `user.role == "admin"`,
@@ -53,14 +52,9 @@ describe("buildAgentReport — happy path", () => {
     );
   });
 
-  it("includes mode: expression for expression mode", () => {
+  it("does not include a mode line (the playground is expression-only)", () => {
     const report = buildAgentReport(BASE_INPUT);
-    expect(report).toContain("- mode: expression");
-  });
-
-  it("includes mode: function body for function-body mode", () => {
-    const report = buildAgentReport({ ...BASE_INPUT, mode: "function-body" });
-    expect(report).toContain("- mode: function body");
+    expect(report).not.toContain("- mode:");
   });
 
   it("includes the context text verbatim inside a ts code block", () => {
@@ -73,11 +67,6 @@ describe("buildAgentReport — happy path", () => {
     const report = buildAgentReport(BASE_INPUT);
     expect(report).toContain("### Body — expression");
     expect(report).toContain("```ts\n" + BASE_INPUT.body + "\n```");
-  });
-
-  it("body section header says 'function body' in function-body mode", () => {
-    const report = buildAgentReport({ ...BASE_INPUT, mode: "function-body" });
-    expect(report).toContain("### Body — function body");
   });
 
   it("includes the raw CEL output inside a cel code block", () => {
@@ -236,14 +225,12 @@ describe("buildAgentReport — integration with real compile()", () => {
     const zone = synthesizeZone({
       context: tmpl.context,
       body: tmpl.body,
-      mode: tmpl.mode,
     });
     const result = compile(zone.source);
     const rawCel = result.zones[0]?.cel ?? null;
 
     const report = buildAgentReport({
       compilerVersion: COMPILER_VERSION,
-      mode: tmpl.mode,
       context: tmpl.context,
       body: tmpl.body,
       cel: rawCel,
