@@ -80,7 +80,7 @@ const THEME_STORAGE_KEY = "celscript:theme";
  * Exported for tests.
  */
 export function bodySubtitle(
-  view: "code" | "chips",
+  view: ChipView,
   mode: ZoneMode,
   inScopeKeys: readonly string[],
 ): string {
