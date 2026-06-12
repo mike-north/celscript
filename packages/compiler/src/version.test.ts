@@ -23,8 +23,13 @@ describe("COMPILER_VERSION", () => {
     expect(COMPILER_VERSION).toBe(pkgJson.version);
   });
 
-  it("is a valid semver-shaped string", () => {
-    // Must match X.Y.Z (with optional pre-release suffix) — not empty, not "0.0.0"
-    expect(COMPILER_VERSION).toMatch(/^\d+\.\d+\.\d+/);
+  it("is a valid semver-shaped string and not the 0.0.0 placeholder", () => {
+    // Anchored: X.Y.Z with an optional pre-release/build suffix, nothing
+    // else. "0.0.0" is the conventional fallback placeholder when version
+    // resolution fails — a real build must never report it.
+    expect(COMPILER_VERSION).toMatch(
+      /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
+    );
+    expect(COMPILER_VERSION).not.toBe("0.0.0");
   });
 });

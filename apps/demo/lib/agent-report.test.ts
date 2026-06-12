@@ -22,8 +22,12 @@ import {
 // Shared fixtures
 // ---------------------------------------------------------------------------
 
+// Arbitrary version string: these tests validate report FORMATTING, not a
+// specific release number — a real version here would break on every bump.
+const TEST_VERSION = "9.9.9-test";
+
 const BASE_INPUT: ReportInput = {
-  compilerVersion: "0.2.0",
+  compilerVersion: TEST_VERSION,
   mode: "expression",
   context: `export type Context = {\n  user: { role: string };\n};`,
   body: `user.role === "admin"`,
@@ -45,7 +49,7 @@ describe("buildAgentReport — happy path", () => {
   it("includes the compiler version line", () => {
     const report = buildAgentReport(BASE_INPUT);
     expect(report).toContain(
-      "- compiler: @mike-north/celscript-compiler v0.2.0",
+      `- compiler: @mike-north/celscript-compiler v${TEST_VERSION}`,
     );
   });
 
@@ -248,7 +252,7 @@ describe("buildAgentReport — integration with real compile()", () => {
     });
 
     // The admin-check template lowers `user.role === "admin"` to
-    // `user.role == "admin"` (spec §20.1: === → == in CEL).
+    // `user.role == "admin"` (spec §20.2: === → == in CEL).
     expect(rawCel).toBe('user.role == "admin"');
 
     // The report must embed the raw CEL (not Prettier-formatted text)

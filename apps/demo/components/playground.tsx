@@ -291,11 +291,15 @@ export function Playground({
       ...bodyDiagnostics.map((d): PanedDiagnostic => ({ ...d, pane: "body" })),
     ];
 
+    // Live (non-debounced) pane state: the report must match what the user
+    // SEES at click time. The CEL/diagnostics derive from the debounced
+    // compile — when the user clicks mid-debounce they may trail the text
+    // by a beat, but the text itself must never be stale.
     const markdown = buildAgentReport({
       compilerVersion: COMPILER_VERSION,
-      mode: debouncedMode,
-      context: debouncedContext,
-      body: debouncedBody,
+      mode,
+      context,
+      body,
       cel: celResult,
       celDiagnostics: panedDiagnostics,
       editorMarkers,
@@ -311,9 +315,9 @@ export function Playground({
     monaco,
     contextDiagnostics,
     bodyDiagnostics,
-    debouncedMode,
-    debouncedContext,
-    debouncedBody,
+    mode,
+    context,
+    body,
     celResult,
   ]);
 
