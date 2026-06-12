@@ -3,7 +3,9 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import type { Diagnostic } from "@mike-north/celscript-compiler";
+import { CORE_AMBIENT_DTS } from "@mike-north/celscript-compiler";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
+import { CORE_DTS_PATH } from "../lib/monaco-compiler-options";
 import { SHARED_GUTTER_OPTIONS, registerAllThemes } from "./monaco-shared";
 
 const MonacoEditor = dynamic(
@@ -45,17 +47,8 @@ const DEFAULT_MIN_HEIGHT = 160;
 // single keystroke.
 const MAX_EDITOR_HEIGHT_CSS = "calc(100vh - 200px)";
 
-const CORE_DTS = `
-declare module "@mike-north/celscript-core" {
-  export interface Expression<Ctx> {
-    readonly eval: (ctx: Ctx) => unknown;
-    readonly source: string | undefined;
-    readonly cel: string | undefined;
-  }
-  export function expr<Ctx>(fn: (ctx: Ctx) => unknown): Expression<Ctx>;
-}
-`;
-const CORE_DTS_PATH = "file:///node_modules/@mike-north/celscript-core/index.d.ts";
+// CORE_DTS_PATH is imported from monaco-compiler-options so the editor and
+// the parity test register the ambient lib at the same stable virtual path.
 
 export function Editor({
   value,
@@ -142,10 +135,17 @@ export function Editor({
       noUncheckedIndexedAccess: true,
       jsx: monaco.languages.typescript.JsxEmit.Preserve,
       allowNonTsExtensions: true,
+      // Restrict to ES-only libs: DOM globals (Event, location, history, name,
+      // length, …) must not leak into the playground's TS environment or they
+      // shadow Context keys with the same name and produce spurious diagnostics.
+      lib: ["esnext"],
     });
 
+    // Use the exact ambient module text the compiler registers internally.
+    // A stale or incomplete local copy causes spurious TS diagnostics in the
+    // editor while the compiler accepts the same code.
     monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      CORE_DTS,
+      CORE_AMBIENT_DTS,
       CORE_DTS_PATH
     );
 
@@ -197,6 +197,9 @@ export function Editor({
           wordWrap: "on",
           automaticLayout: true,
           tabSize: 2,
+          // Render hover / suggest widgets in a fixed overlay so they escape
+          // overflow:hidden clipping from the pane containers.
+          fixedOverflowWidgets: true,
           // Monaco 0.52 enables an experimental EditContext-API input path by
           // default. It drops certain printable keys (spaces among them) on
           // some browsers — opt back into the classic textarea-backed input.

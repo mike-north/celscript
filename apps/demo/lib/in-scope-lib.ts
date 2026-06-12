@@ -1,4 +1,24 @@
 /**
+ * Synthetic Monaco extra-libs for the Body editor.
+ *
+ * Two libs are generated:
+ *
+ *   1. **In-scope lib** (`generateInScopeLib`): brings destructured Context
+ *      fields into the Body editor's global scope so authors can write bare
+ *      names (`user.role`) instead of `ctx.user.role`.
+ *
+ *   2. **Builtins lib** (`BUILTINS_LIB`): declares the celscript bare
+ *      builtins that the compiler whitelists for call-without-receiver
+ *      (`size(x)`, `matches(x, re)`, `int(x)`, `uint(x)`, `double(x)`,
+ *      `timestamp(iso)`, `duration(d)`, `bytes(b)`) plus the branded types
+ *      (`Timestamp`, `Duration`, `Bytes`, `BmpString`, `AsciiString`) as
+ *      global type aliases. Signatures are derived from `CORE_AMBIENT_DTS`.
+ *
+ * @see packages/compiler/src/compile.ts — CORE_AMBIENT_DTS (authoritative)
+ * @see packages/compiler/src/builtins.ts — WHITELISTED_BUILTINS
+ */
+
+/**
  * Synthetic Monaco extra-lib that brings the destructured Context fields into
  * scope in the Body editor.
  *
@@ -103,3 +123,64 @@ function emptyLib(): string {
 }
 
 export { LIB_PATH };
+
+// ---------------------------------------------------------------------------
+// Builtins lib — static, generated once.
+//
+// Declares the celscript bare builtins as global functions and the branded
+// types as global type aliases in the Body editor's TS environment. The
+// branded type aliases are imported from `@mike-north/celscript-core` (which the
+// editor registers via CORE_AMBIENT_DTS) rather than re-declared, so both
+// the module-qualified types (e.g. `ctx.at: Timestamp` imported by the
+// context pane) and the bare names (`Timestamp` used in the body pane) refer
+// to the **exact same type** — compatible under structural typing and under
+// strict unique-symbol brand checking.
+//
+// Signatures for constructor functions (`timestamp`, `duration`, `bytes`) are
+// derived from CORE_AMBIENT_DTS (packages/compiler/src/compile.ts).
+// When the compiler's ambient declarations change, this must stay in sync.
+// ---------------------------------------------------------------------------
+const BUILTINS_LIB_TEXT = `
+// celscript bare builtins — declared as globals in the Body editor.
+// Branded types use import() type queries against @mike-north/celscript-core so they
+// share the same unique-symbol brands as module-qualified forms used in the
+// context pane. This makes e.g. ctx.at: Timestamp assignable to the bare
+// Timestamp type without a type assertion.
+export {};
+
+declare global {
+  // Branded type aliases — imported from @mike-north/celscript-core so they share
+  // the same unique-symbol brands as module-qualified uses in the context pane.
+  type Timestamp = import("@mike-north/celscript-core").Timestamp;
+  type Duration = import("@mike-north/celscript-core").Duration;
+  type Bytes = import("@mike-north/celscript-core").Bytes;
+  type BmpString = import("@mike-north/celscript-core").BmpString;
+  type AsciiString = import("@mike-north/celscript-core").AsciiString;
+
+  // Constructor functions whitelisted by the compiler for bare calls.
+  // Return types match CORE_AMBIENT_DTS exactly.
+  function timestamp(iso: string): import("@mike-north/celscript-core").Timestamp;
+  function duration(d: string): import("@mike-north/celscript-core").Duration;
+  function bytes(b: string): import("@mike-north/celscript-core").Bytes;
+
+  // CEL numeric cast functions (lower to int(), uint(), double()).
+  function int(value: unknown): number;
+  function uint(value: unknown): number;
+  function double(value: unknown): number;
+
+  // CEL built-in functions available without a receiver.
+  function size(value: string | readonly unknown[] | Record<string, unknown>): number;
+  function matches(str: string, pattern: string): boolean;
+}
+`;
+
+const BUILTINS_LIB_PATH = "file:///celscript-builtins.d.ts";
+
+/** Static extra-lib that declares celscript bare builtins and branded types
+ *  as globals in the Body editor's TS environment. Register this once
+ *  alongside the in-scope lib. */
+export const BUILTINS_LIB: InScopeLib = {
+  text: BUILTINS_LIB_TEXT,
+  path: BUILTINS_LIB_PATH,
+  keys: [],
+};
