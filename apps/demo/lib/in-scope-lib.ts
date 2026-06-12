@@ -9,7 +9,8 @@
  *
  *   2. **Builtins lib** (`BUILTINS_LIB`): declares the celscript bare
  *      builtins that the compiler whitelists for call-without-receiver
- *      (`size(x)`, `matches(x, re)`, `int(x)`, `uint(x)`, `double(x)`,
+ *      (`size(x)`, `matches(x, re)`, `startsWith(s, p)`, `endsWith(s, p)`,
+ *      `contains(s, sub)`, `int(x)`, `uint(x)`, `double(x)`,
  *      `timestamp(iso)`, `duration(d)`, `bytes(b)`) plus the branded types
  *      (`Timestamp`, `Duration`, `Bytes`, `BmpString`, `AsciiString`) as
  *      global type aliases. Signatures are derived from `CORE_AMBIENT_DTS`.
@@ -171,6 +172,9 @@ declare global {
   // CEL built-in functions available without a receiver.
   function size(value: string | readonly unknown[] | Record<string, unknown>): number;
   function matches(str: string, pattern: string): boolean;
+  function startsWith(str: string, prefix: string): boolean;
+  function endsWith(str: string, suffix: string): boolean;
+  function contains(str: string, substring: string): boolean;
 }
 `;
 

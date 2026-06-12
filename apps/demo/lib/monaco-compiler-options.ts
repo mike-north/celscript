@@ -1,12 +1,15 @@
 /**
- * Shared TypeScript compiler options for the playground's Monaco environment.
+ * Shared TypeScript compiler settings for the playground's Monaco
+ * environment — ONE literal both consumers derive from:
  *
- * Exported as plain `ts.CompilerOptions` so they can be shared between:
- *   - `editor.tsx` (which translates them to Monaco's enum-based API), and
- *   - `monaco-env-parity.test.ts` (which uses the real TS API directly).
+ *   - `editor.tsx` calls `monacoCompilerOptions(monaco.languages.typescript)`
+ *     to get Monaco's enum-valued options, and
+ *   - `monaco-env-parity.test.ts` uses `PLAYGROUND_COMPILER_OPTIONS`
+ *     (real `ts.CompilerOptions`).
  *
- * Keeping one definition ensures the parity test exercises the same TS
- * environment the editor presents to the user.
+ * Both are built from `SHARED_SETTINGS` by enum-NAME indexing, so the two
+ * environments cannot silently diverge (a wrong name fails to resolve and
+ * the parity test catches the resulting behavior change).
  *
  * Key decisions:
  * - `lib: ["esnext"]` — no DOM globals. DOM globals (Event, location, name,
@@ -14,23 +17,62 @@
  *   shadow Context keys with the same name, producing spurious diagnostics.
  * - `strict: true` + `noUncheckedIndexedAccess: true` — matches how the
  *   celscript compiler type-checks zones.
- * - `noEmit: true` — the playground never emits JS; checking is the only goal.
  */
 
 import ts from "typescript";
 
-export const PLAYGROUND_COMPILER_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2020,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
+const SHARED_SETTINGS = {
+  target: "ES2020",
+  module: "ESNext",
+  /** Monaco's enum spells Node resolution "NodeJs"; ts 5 spells it Node10. */
+  moduleResolution: "NodeJs",
+  jsx: "Preserve",
   strict: true,
   noUncheckedIndexedAccess: true,
   allowNonTsExtensions: true,
+  /** Lib NAMES as Monaco takes them; the ts side maps to lib file names. */
+  libs: ["esnext"],
+} as const;
+
+/**
+ * The playground's settings as real `ts.CompilerOptions`, for the parity
+ * test. `noEmit` is ts-side only — the test host never emits, and Monaco
+ * ignores the flag entirely.
+ */
+export const PLAYGROUND_COMPILER_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget[SHARED_SETTINGS.target],
+  module: ts.ModuleKind[SHARED_SETTINGS.module],
+  moduleResolution: ts.ModuleResolutionKind.Node10,
+  jsx: ts.JsxEmit[SHARED_SETTINGS.jsx],
+  strict: SHARED_SETTINGS.strict,
+  noUncheckedIndexedAccess: SHARED_SETTINGS.noUncheckedIndexedAccess,
+  allowNonTsExtensions: SHARED_SETTINGS.allowNonTsExtensions,
   noEmit: true,
-  // ES-only libs: no DOM, no DOM.iterable, no DOM.asynciterable.
-  // Matches the `lib: ["esnext"]` set in editor.tsx's setCompilerOptions.
-  lib: ["lib.esnext.d.ts"],
+  lib: SHARED_SETTINGS.libs.map((l) => `lib.${l}.d.ts`),
 };
+
+/**
+ * The same settings as Monaco enum-valued options. Takes the
+ * `monaco.languages.typescript` namespace VALUE so this module stays
+ * importable in Node (the parity test) without pulling Monaco in — the
+ * monaco-editor import below is type-only and erased at runtime.
+ */
+import type { languages } from "monaco-editor";
+
+export function monacoCompilerOptions(
+  monacoTs: typeof languages.typescript,
+): languages.typescript.CompilerOptions {
+  return {
+    target: monacoTs.ScriptTarget[SHARED_SETTINGS.target],
+    module: monacoTs.ModuleKind[SHARED_SETTINGS.module],
+    moduleResolution: monacoTs.ModuleResolutionKind[SHARED_SETTINGS.moduleResolution],
+    jsx: monacoTs.JsxEmit[SHARED_SETTINGS.jsx],
+    strict: SHARED_SETTINGS.strict,
+    noUncheckedIndexedAccess: SHARED_SETTINGS.noUncheckedIndexedAccess,
+    allowNonTsExtensions: SHARED_SETTINGS.allowNonTsExtensions,
+    lib: [...SHARED_SETTINGS.libs],
+  };
+}
 
 /**
  * The virtual path under which Monaco (and the parity test) registers the

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Diagnostic } from "@mike-north/celscript-compiler";
 import { CORE_AMBIENT_DTS } from "@mike-north/celscript-compiler";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
-import { CORE_DTS_PATH } from "../lib/monaco-compiler-options";
+import { CORE_DTS_PATH, monacoCompilerOptions } from "../lib/monaco-compiler-options";
 import { SHARED_GUTTER_OPTIONS, registerAllThemes } from "./monaco-shared";
 
 const MonacoEditor = dynamic(
@@ -134,19 +134,11 @@ export function Editor({
     monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
       noSuggestionDiagnostics: true,
     });
-    monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
-      target: monaco.languages.typescript.ScriptTarget.ES2020,
-      module: monaco.languages.typescript.ModuleKind.ESNext,
-      moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
-      strict: true,
-      noUncheckedIndexedAccess: true,
-      jsx: monaco.languages.typescript.JsxEmit.Preserve,
-      allowNonTsExtensions: true,
-      // Restrict to ES-only libs: DOM globals (Event, location, history, name,
-      // length, …) must not leak into the playground's TS environment or they
-      // shadow Context keys with the same name and produce spurious diagnostics.
-      lib: ["esnext"],
-    });
+    // Shared with the Node-side parity test — see monaco-compiler-options.ts
+    // for the single settings literal both environments derive from.
+    monaco.languages.typescript.typescriptDefaults.setCompilerOptions(
+      monacoCompilerOptions(monaco.languages.typescript),
+    );
 
     // Use the exact ambient module text the compiler registers internally.
     // A stale or incomplete local copy causes spurious TS diagnostics in the

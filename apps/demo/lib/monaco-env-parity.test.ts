@@ -30,8 +30,16 @@ import { generateInScopeLib, BUILTINS_LIB } from "./in-scope-lib";
 import { PLAYGROUND_COMPILER_OPTIONS, CORE_DTS_PATH } from "./monaco-compiler-options";
 
 // Root of the monorepo — used as baseUrl so TypeScript resolves node_modules
-// from the right location regardless of where tests are invoked from.
-const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), "../../..");
+// from the right location regardless of where tests are invoked from. This
+// file lives at apps/demo/lib/, so the root is three directories above the
+// file's DIRECTORY (path.resolve on the file path itself would land on
+// apps/demo).
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+);
 
 // ---------------------------------------------------------------------------
 // TypeScript program builder
@@ -71,7 +79,8 @@ function checkParity(
   const virtualFiles: Record<string, string> = {
     [contextFileName]: contextSource,
     [bodyFileName]: bodySource,
-    // CORE_DTS_PATH uses a `file:///` URL scheme; strip for the TS host.
+    // CORE_DTS_PATH is used verbatim as a stable virtual path — the host
+    // serves it from this map, so the `file:///` scheme never hits the fs.
     [CORE_DTS_PATH]: CORE_AMBIENT_DTS,
     [BUILTINS_LIB.path]: BUILTINS_LIB.text,
     [inScopeLib.path]: inScopeLib.text,
