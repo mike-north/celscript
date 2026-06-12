@@ -121,18 +121,16 @@ describe("sourcemap — identity-mapped tokens", () => {
 });
 
 describe("sourcemap — optional chain (cel.bind lift)", () => {
-  it("maps the synthesized bind wrapper as synthetic anchored to the lifted expression", () => {
+  it("maps the synthesized guard scaffolding as synthetic anchored to the lifted expression", () => {
     const { source, result } = compileExpr("ctx.a?.b");
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error("compile failed");
-    expect(zone.cel).toBe("cel.bind(__t1, a, __t1 == null ? null : __t1.b)");
+    expect(zone.cel).toBe("a == null ? null : a.b");
 
-    // Outer wrap at CEL offset 0 (inside `cel.bind(` scaffolding) is the
-    // synthetic optional-chain anchor — its widest entry is the lifted
-    // expression itself. Lookup at offset 0 returns the smallest entry
-    // covering it, which is the synthetic bind wrap (no narrower entry
-    // exists there).
-    const eWrap = lookup(zone.sourceMap, 0);
+    // The ` == null ? null : ` guard scaffolding has no 1:1 TS character;
+    // it is covered only by the synthetic chain wrap, whose widest entry
+    // is the lifted expression itself. Look up inside `== null`.
+    const eWrap = lookup(zone.sourceMap, zone.cel.indexOf("== null"));
     const lifted = rangeOf(source, "ctx.a?.b");
     expect(eWrap.ts.start).toBe(lifted.start);
     expect(eWrap.ts.end).toBe(lifted.end);
@@ -143,18 +141,18 @@ describe("sourcemap — optional chain (cel.bind lift)", () => {
     const { source, result } = compileExpr("ctx.a?.b");
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error("compile failed");
-    expect(zone.cel).toBe("cel.bind(__t1, a, __t1 == null ? null : __t1.b)");
+    expect(zone.cel).toBe("a == null ? null : a.b");
 
-    // CEL: "cel.bind(__t1, a, __t1 == null ? null : __t1.b)"
-    //       0         1   1
-    //       0123456789012345
-    // The receiver `a` is at CEL offset 15.
-    const receiverPos = zone.cel.indexOf("a, __t1"); // = 15
-    const e = lookup(zone.sourceMap, receiverPos);
+    // CEL: "a == null ? null : a.b" — the guard repeats the trivial
+    // receiver, so BOTH `a` occurrences (offsets 0 and 19) map to the
+    // receiver's TS range.
     const dotA = source.indexOf(".a");
-    expect(e.ts.start).toBe(dotA + 1);
-    expect(e.ts.end).toBe(dotA + 2);
-    expect(e.synthetic).toBe(false);
+    for (const receiverPos of [0, zone.cel.indexOf("a.b")]) {
+      const e = lookup(zone.sourceMap, receiverPos);
+      expect(e.ts.start).toBe(dotA + 1);
+      expect(e.ts.end).toBe(dotA + 2);
+      expect(e.synthetic).toBe(false);
+    }
   });
 
   it("maps the property-name access portion (.b) to the .b TS range", () => {
@@ -171,12 +169,17 @@ describe("sourcemap — optional chain (cel.bind lift)", () => {
     expect(e.synthetic).toBe(false);
   });
 
-  it("marks the synthesized __t bind name as synthetic", () => {
-    const { result } = compileExpr("ctx.a?.b");
+  it("marks the synthesized __t bind name as synthetic (non-trivial root keeps a bind)", () => {
+    // Trivial receivers no longer bind; a non-trivial root (here a
+    // nullish-coalescing expression) still does, and its __t name remains
+    // synthetic.
+    const { result } = compileExpr("(ctx.a ?? ctx.b)?.x");
     const zone = result.zones[0];
     if (zone?.cel == null) throw new Error("compile failed");
+    expect(zone.cel).toBe(
+      "cel.bind(__t1, (a == null ? b : a), __t1 == null ? null : __t1.x)",
+    );
 
-    // Find a __t1 occurrence in the condition — e.g. `__t1 == null`.
     const tPos = zone.cel.indexOf("__t1 == null");
     const e = lookup(zone.sourceMap, tPos);
     expect(e.synthetic).toBe(true);

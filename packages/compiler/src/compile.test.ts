@@ -3039,12 +3039,12 @@ describe("compile — template interpolation type guard (Tier 2 batch L)", () =>
 describe("compile — optional chaining (Tier 3 batch M)", () => {
   it("lowers a single property `?.` to a cel.bind null-guard", () => {
     expect(celOf("ctx.a?.b")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? null : __t1.b)"
+      "a == null ? null : a.b"
     );
   });
   it("lowers `?.[i]` element access", () => {
     expect(celOf("ctx.arr?.[0]")).toBe(
-      "cel.bind(__t1, arr, __t1 == null ? null : __t1[0])"
+      "arr == null ? null : arr[0]"
     );
   });
   it("continues the chain after `?.` without further short-circuiting", () => {
@@ -3052,22 +3052,22 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
     // `.c` access happens normally. So the chain after `?.` folds into the
     // bound expression without a second null guard.
     expect(celOf("ctx.a?.b.c")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? null : __t1.b.c)"
+      "a == null ? null : a.b.c"
     );
   });
   it("emits nested cel.bind for `?.b?.c`", () => {
     expect(celOf("ctx.a?.b?.c")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))"
+      "a == null ? null : (a.b == null ? null : a.b.c)"
     );
   });
   it("handles mixed `?.b?.[0]`", () => {
     expect(celOf("ctx.a?.b?.[0]")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2[0]))"
+      "a == null ? null : (a.b == null ? null : a.b[0])"
     );
   });
   it("composes inside a larger expression", () => {
     expect(celOf('ctx.user?.role === "admin"')).toBe(
-      'cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"'
+      '(user == null ? null : user.role) == "admin"'
     );
   });
   it("rejects strict null comparisons on optional-chain results", () => {
@@ -3099,7 +3099,7 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
         "{ user: { role: string | null } | null }",
         'ctx.user?.role === "admin"',
       )
-    ).toBe('cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"');
+    ).toBe('(user == null ? null : user.role) == "admin"');
   });
   it("still allows explicit optional-chain null normalization before comparison", () => {
     // The direct optional-chain/null comparison is rejected because CEL cannot
@@ -3111,7 +3111,7 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
         "(ctx.user?.role ?? null) === null",
       )
     ).toBe(
-      "(cel.bind(__t1, user, __t1 == null ? null : (__t1.role == null ? null : __t1.role))) == null",
+      "(user == null ? null : (user.role == null ? null : user.role)) == null",
     );
   });
   it("works when the receiver isn't a simple identifier", () => {
@@ -3120,7 +3120,7 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
     // exercised cleanly; cover the case where the receiver is a deeper
     // member chain instead.
     expect(celOf("ctx.user.profile?.name")).toBe(
-      "cel.bind(__t1, user.profile, __t1 == null ? null : __t1.name)"
+      "user.profile == null ? null : user.profile.name"
     );
   });
 });
@@ -3128,7 +3128,7 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
 describe("compile — nullish coalescing (Tier 3 batch M)", () => {
   it("lowers `a ?? d` to cel.bind with a null check", () => {
     expect(celOf('ctx.name ?? "anon"')).toBe(
-      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+      'name == null ? "anon" : name'
     );
   });
   it("fuses with optional chaining at the seam (Batch P)", () => {
@@ -3136,23 +3136,23 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
     // guarded chain: each `?.` step takes the fallback directly, and the
     // final value gets an inline null check.
     expect(celOf('ctx.user?.role ?? "guest"')).toBe(
-      'cel.bind(__t1, user, __t1 == null ? "guest" : (__t1.role == null ? "guest" : __t1.role))'
+      'user == null ? "guest" : (user.role == null ? "guest" : user.role)'
     );
   });
   it("works with a chain of `??` (left-associative per JS spec)", () => {
     // `a ?? b ?? c` parses as `(a ?? b) ?? c`. The outer `??` allocates
     // __t1 first, then the inner `??` allocates __t2.
     expect(celOf('ctx.name ?? ctx.fallback ?? "default"')).toBe(
-      'cel.bind(__t1, cel.bind(__t2, name, __t2 == null ? fallback : __t2), __t1 == null ? "default" : __t1)'
+      'cel.bind(__t1, (name == null ? fallback : name), __t1 == null ? "default" : __t1)'
     );
   });
   it("accepts typed nullish coalescing with compatible fallback result types", () => {
     expect(celOfTyped("{ name?: string }", 'ctx.name ?? "anon"')).toBe(
-      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+      'name == null ? "anon" : name'
     );
     // `0` is a ternary branch value (not comparison/bitwise/index/int()-arg) → double.
     expect(celOfTyped("{ count?: number }", "ctx.count ?? 0")).toBe(
-      "cel.bind(__t1, count, __t1 == null ? 0.0 : __t1)"
+      "count == null ? 0.0 : count"
     );
   });
   it("rejects typed nullish coalescing with an incompatible fallback result type", () => {
@@ -3680,7 +3680,7 @@ describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
   });
   it("composes with optional chaining inside the IIFE body", () => {
     expect(celOf("((u) => u?.name)(ctx.user)")).toBe(
-      "cel.bind(u, user, cel.bind(__t1, u, __t1 == null ? null : __t1.name))"
+      "cel.bind(u, user, u == null ? null : u.name)"
     );
   });
   it("rejects an IIFE with mismatched arg count", () => {
@@ -3714,12 +3714,12 @@ describe("compile — IIFE → cel.bind lift (Tier 3 batch N)", () => {
 describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => {
   it("fuses single-step `a?.b ?? d` into one bind with inline final null check", () => {
     expect(celOf("ctx.a?.b ?? ctx.d")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? d : (__t1.b == null ? d : __t1.b))"
+      "a == null ? d : (a.b == null ? d : a.b)"
     );
   });
   it("fuses two-step `a?.b?.c ?? d` with one bind per `?.` step", () => {
     expect(celOf("ctx.a?.b?.c ?? ctx.d")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? d : cel.bind(__t2, __t1.b, __t2 == null ? d : (__t2.c == null ? d : __t2.c)))"
+      "a == null ? d : (a.b == null ? d : (a.b.c == null ? d : a.b.c))"
     );
   });
   it("fuses `a?.b.c ?? d` (chain continues after `?.` without further short-circuit)", () => {
@@ -3727,18 +3727,18 @@ describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => 
     // first step's success branch and the final inline null check uses the
     // full `.b.c` access.
     expect(celOf("ctx.a?.b.c ?? ctx.d")).toBe(
-      "cel.bind(__t1, a, __t1 == null ? d : (__t1.b.c == null ? d : __t1.b.c))"
+      "a == null ? d : (a.b.c == null ? d : a.b.c)"
     );
   });
   it("fuses `a?.[i] ?? d`", () => {
     expect(celOf('ctx.arr?.[0] ?? "missing"')).toBe(
-      'cel.bind(__t1, arr, __t1 == null ? "missing" : (__t1[0] == null ? "missing" : __t1[0]))'
+      'arr == null ? "missing" : (arr[0] == null ? "missing" : arr[0])'
     );
   });
   it("does NOT fuse a plain `a ?? d` (no optional chain on the left)", () => {
     // Bare nullish coalescing — no fusion target, default Batch M lowering.
     expect(celOf('ctx.name ?? "anon"')).toBe(
-      'cel.bind(__t1, name, __t1 == null ? "anon" : __t1)'
+      'name == null ? "anon" : name'
     );
   });
   it("does NOT fuse when the optional chain is hidden behind a non-pass-through expression", () => {
@@ -3746,14 +3746,14 @@ describe("compile — optional-chain seam optimization (Tier 3 batch P)", () => 
     // optional chain at the top. Fall through to default. Author's parens
     // around the addition are preserved on emit.
     expect(celOf("(ctx.a?.b + ctx.x) ?? ctx.d")).toBe(
-      "cel.bind(__t1, (cel.bind(__t2, a, __t2 == null ? null : __t2.b) + x), __t1 == null ? d : __t1)"
+      "cel.bind(__t1, ((a == null ? null : a.b) + x), __t1 == null ? d : __t1)"
     );
   });
   it("composes correctly when used inside a larger expression", () => {
     // Author wrote parens around the `??` expression; the emitter preserves
     // them. The compose result is still correct CEL.
     expect(celOf('(ctx.user?.role ?? "guest") === "admin"')).toBe(
-      '(cel.bind(__t1, user, __t1 == null ? "guest" : (__t1.role == null ? "guest" : __t1.role))) == "admin"'
+      '(user == null ? "guest" : (user.role == null ? "guest" : user.role)) == "admin"'
     );
   });
 });
@@ -4582,7 +4582,7 @@ describe("compile — destructuring bindings (#8)", () => {
       expect(
         celOfBlock(`  const { a, b } = ctx.obj?.inner;\n  return a + b;`)
       ).toBe(
-        "cel.bind(__t1, cel.bind(__t2, obj, __t2 == null ? null : __t2.inner), cel.bind(a, __t1.a, cel.bind(b, __t1.b, a + b)))"
+        "cel.bind(__t1, obj == null ? null : obj.inner, cel.bind(a, __t1.a, cel.bind(b, __t1.b, a + b)))"
       );
     });
 
@@ -4849,7 +4849,7 @@ export default expr<Ctx>((ctx) => {
 
     it("non-trivial argument gets a temp receiver bind", () => {
       expect(celOf("(({ a }) => a)(ctx.outer?.inner)")).toBe(
-        "cel.bind(__t1, cel.bind(__t2, outer, __t2 == null ? null : __t2.inner), cel.bind(a, __t1.a, a))"
+        "cel.bind(__t1, outer == null ? null : outer.inner, cel.bind(a, __t1.a, a))"
       );
     });
 
@@ -8781,7 +8781,7 @@ describe("compile — CEL reserved words as identifiers (CEL024)", () => {
 
   it("lowers reserved-word member steps in optional chains to index access", () => {
     expect(celOfTyped("{ obj?: { loop?: string } }", 'ctx.obj?.loop ?? ""')).toBe(
-      'cel.bind(__t1, obj, __t1 == null ? "" : (__t1["loop"] == null ? "" : __t1["loop"]))',
+      'obj == null ? "" : (obj["loop"] == null ? "" : obj["loop"])',
     );
   });
 
@@ -8809,7 +8809,7 @@ describe("compile — synthetic bind names avoid user identifiers", () => {
         '{ const __t1 = "guest"; return (ctx.user?.role ?? __t1) === "guest"; }',
       ),
     ).toBe(
-      'cel.bind(__t1, "guest", (cel.bind(__t2, user, __t2 == null ? __t1 : (__t2.role == null ? __t1 : __t2.role))) == "guest")',
+      'cel.bind(__t1, "guest", (user == null ? __t1 : (user.role == null ? __t1 : user.role)) == "guest")',
     );
   });
 
@@ -8839,7 +8839,7 @@ describe("compile — synthetic bind names avoid user identifiers", () => {
       return r.zones[0].cel;
     })();
     expect(cel).toBe(
-      'cel.bind(__t1, "d", cel.bind(__t2, u.x, __t2 == null ? __t1 : (__t2.y == null ? __t1 : __t2.y)))',
+      'cel.bind(__t1, "d", u.x == null ? __t1 : (u.x.y == null ? __t1 : u.x.y))',
     );
   });
 });
@@ -9251,6 +9251,72 @@ describe("compile — operand parenthesization sees through angle-bracket type a
     );
     expect(r.zones[0]?.cel).toBe(
       '(user.role == "admin" || user.role == "editor") && flag',
+    );
+  });
+});
+
+describe("compile — optional chains and ?? over trivial receivers drop their binds", () => {
+  // The per-?.- step cel.bind exists to avoid re-evaluating the receiver,
+  // but CEL is side-effect-free: when the receiver is a trivial expression
+  // (identifier / static member chain) re-evaluation is free, and the
+  // guarded ternary reads like the source. Non-trivial roots keep a single
+  // bind; the bound __tN is itself trivial, so the rest of the chain is
+  // bind-free.
+  it("lowers a trivial-receiver optional chain to a guarded ternary", () => {
+    expect(celOfTyped("{ user?: { role?: string } }", "ctx.user?.role")).toBe(
+      "user == null ? null : user.role",
+    );
+  });
+  it("parenthesizes the ternary in operand position", () => {
+    expect(
+      celOfTyped("{ user?: { role?: string } }", 'ctx.user?.role === "admin"'),
+    ).toBe('(user == null ? null : user.role) == "admin"');
+  });
+  it("nests multi-step chains without binds", () => {
+    expect(
+      celOfTyped("{ a?: { b?: { c?: string } } }", "ctx.a?.b?.c"),
+    ).toBe("a == null ? null : (a.b == null ? null : a.b.c)");
+  });
+  it("fuses the ?? seam without binds for trivial receivers", () => {
+    expect(
+      celOfTyped("{ user?: { role?: string } }", '(ctx.user?.role ?? "guest") === "guest"'),
+    ).toBe(
+      '(user == null ? "guest" : (user.role == null ? "guest" : user.role)) == "guest"',
+    );
+  });
+  it("lowers plain ?? over a trivial LHS to a guarded ternary", () => {
+    expect(
+      celOfTyped("{ name?: string }", 'ctx.name ?? "anon"'),
+    ).toBe('name == null ? "anon" : name');
+    expect(
+      celOfTyped("{ name?: string }", '(ctx.name ?? "anon") === "anon"'),
+    ).toBe('(name == null ? "anon" : name) == "anon"');
+  });
+  it("keeps a single bind for non-trivial roots; the rest of the chain stays bind-free", () => {
+    expect(
+      celOfTyped(
+        "{ flag: boolean; a?: { x?: { y?: string } }; b?: { x?: { y?: string } } }",
+        "(ctx.flag ? ctx.a : ctx.b)?.x?.y",
+      ),
+    ).toBe(
+      "cel.bind(__t1, (flag ? a : b), __t1 == null ? null : (__t1.x == null ? null : __t1.x.y))",
+    );
+  });
+});
+
+describe("compile — seam fusion with leading non-optional steps stays bind-free", () => {
+  // The cheap-receiver flag must survive non-optional chain steps
+  // (regression: `a.b?.c ?? d` re-bound because the flag was dropped on
+  // the non-optional recursion — caught by typecheck, invisible to the
+  // transform-only test runner).
+  it("a.b?.c ?? d over a trivial root inlines fully", () => {
+    expect(
+      celOfTyped(
+        "{ user: { profile?: { name?: string } } }",
+        'ctx.user.profile?.name ?? "anon"',
+      ),
+    ).toBe(
+      'user.profile == null ? "anon" : (user.profile.name == null ? "anon" : user.profile.name)',
     );
   });
 });

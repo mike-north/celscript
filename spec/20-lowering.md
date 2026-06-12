@@ -171,14 +171,17 @@ The strings extension on every reference CEL runtime exposes these names. celscr
 
 ### Optional chaining
 
-Each `?.` step gets exactly one `cel.bind`. The bind name receives the receiver; the body checks it against `null` and either short-circuits or accesses the next step. Chains nest right-associatively.
+A `?.` step guards its receiver against `null`. When the receiver is **trivial** (the same "trivial receiver" predicate defined for destructuring) the guard repeats the receiver text directly — CEL is side-effect-free, so re-evaluation is free — and no `cel.bind` is emitted. A **non-trivial** root binds once to a fresh `__tN`; the bound name is itself trivial, so the rest of the chain continues bind-free. A guarded-ternary continuation nested in an else branch is parenthesized.
 
 | TS | CEL |
 |---|---|
-| `a?.b` | `cel.bind(__t1, <a>, __t1 == null ? null : __t1.b)` |
-| `a?.[I]` | `cel.bind(__t1, <a>, __t1 == null ? null : __t1[<I>])` |
-| `a?.b.c` (chain continues after `?.` without another `?.`) | `cel.bind(__t1, <a>, __t1 == null ? null : __t1.b.c)` |
-| `a?.b?.c` | `cel.bind(__t1, <a>, __t1 == null ? null : cel.bind(__t2, __t1.b, __t2 == null ? null : __t2.c))` |
+| `a?.b` (trivial `a`) | `<a> == null ? null : <a>.b` |
+| `a?.[I]` (trivial `a`) | `<a> == null ? null : <a>[<I>]` |
+| `a?.b.c` (chain continues after `?.` without another `?.`) | `<a> == null ? null : <a>.b.c` |
+| `a?.b?.c` (trivial `a`) | `<a> == null ? null : (<a>.b == null ? null : <a>.b.c)` |
+| `E?.x?.y` (non-trivial `E`) | `cel.bind(__t1, <E>, __t1 == null ? null : (__t1.x == null ? null : __t1.x.y))` — one bind total, not one per `?.` |
+
+A lowered chain whose result is a bare guarded ternary is the loosest CEL precedence tier; in an operand position whose operator binds at least as tightly, it is parenthesized — `a?.b === "x"` lowers to `(<a> == null ? null : <a>.b) == "x"` (same context-tier rule as inlined helper bodies).
 
 An outermost optional-chain result MUST NOT be lowered as either operand of a direct strict `null` comparison (`a?.b === null`, `a?.b !== null`, or reversed forms). JavaScript produces `undefined` when the optional receiver is nullish, but the portable CEL lowering above uses `null` as the short-circuit sentinel. That sentinel is observationally different for strict `null` equality, so these forms MUST emit `DISALLOWED_SYNTAX` instead of `<chain> == null` / `<chain> != null`. Non-null comparisons such as `a?.b === "admin"` and the nullish-coalescing seam below remain supported.
 
@@ -186,7 +189,8 @@ An outermost optional-chain result MUST NOT be lowered as either operand of a di
 
 | TS | CEL |
 |---|---|
-| `a ?? d` (LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
+| `a ?? d` (trivial `a`; LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `<a> == null ? <d> : <a>` (parenthesized in operand position, per the context-tier rule) |
+| `a ?? d` (non-trivial `a`; same conditions) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
 
 ### Optional chain seam fusion
 
@@ -194,11 +198,12 @@ When `??` directly wraps an outermost optional chain, the implementation MUST em
 
 | TS | CEL |
 |---|---|
-| `a?.b ?? d` | `cel.bind(__t1, <a>, __t1 == null ? <d> : (__t1.b == null ? <d> : __t1.b))` |
-| `a?.b?.c ?? d` | `cel.bind(__t1, <a>, __t1 == null ? <d> : cel.bind(__t2, __t1.b, __t2 == null ? <d> : (__t2.c == null ? <d> : __t2.c)))` |
-| `a?.b.c ?? d` (chain continues after `?.`) | `cel.bind(__t1, <a>, __t1 == null ? <d> : (__t1.b.c == null ? <d> : __t1.b.c))` |
+| `a?.b ?? d` (trivial `a`) | `<a> == null ? <d> : (<a>.b == null ? <d> : <a>.b)` |
+| `a?.b?.c ?? d` (trivial `a`) | `<a> == null ? <d> : (<a>.b == null ? <d> : (<a>.b.c == null ? <d> : <a>.b.c))` |
+| `a?.b.c ?? d` (chain continues after `?.`, trivial `a`) | `<a> == null ? <d> : (<a>.b.c == null ? <d> : <a>.b.c)` |
+| `E?.b ?? d` (non-trivial `E`) | `cel.bind(__t1, <E>, __t1 == null ? <d> : (__t1.b == null ? <d> : __t1.b))` |
 
-The fusion saves one `cel.bind` over the naive composition (`cel.bind(__t, <chain>, __t == null ? <d> : __t)` wrapping `<chain>`). The final access expression is inlined twice — celscript is side-effect-free so this is purely a code-size cost, not a correctness one.
+The fusion saves a `cel.bind` over the naive composition (`cel.bind(__t, <chain>, __t == null ? <d> : __t)` wrapping `<chain>`), and trivial receivers save the rest. The fallback and the final access expression are inlined at each substitution point — celscript is side-effect-free so this is purely a code-size cost, not a correctness one. Receiver text repeats once per subsequent guard, so output grows quadratically with chain length for trivial receivers; chains in policy code are short, and a non-trivial root caps the repetition at the bound `__tN` name.
 
 ### IIFE → `cel.bind` lift
 

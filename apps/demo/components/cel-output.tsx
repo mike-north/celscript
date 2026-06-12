@@ -166,7 +166,7 @@ const READ_ONLY_OPTIONS = {
   padding: { top: 4, bottom: 4 },
 } as const;
 
-async function formatCel(cel: string): Promise<string> {
+export async function formatCel(cel: string): Promise<string> {
   try {
     const [prettier, babel, estree] = await Promise.all([
       import("prettier/standalone"),
@@ -184,8 +184,18 @@ async function formatCel(cel: string): Promise<string> {
       semi: false,
       singleQuote: false,
       printWidth: 80,
+      // CEL map keys are expressions: {"a": 1} (string key) and {a: 1}
+      // (identifier key) are DIFFERENT maps. Prettier must not unquote.
+      quoteProps: "preserve",
     });
     let out = formatted.trim();
+    // With semi: false, prettier emits a DEFENSIVE leading `;` when an
+    // expression statement starts with `(` (or `[`). That semicolon is not
+    // valid CEL — and this text feeds the Copy CEL button — so strip it
+    // (before the paren-unwrap below, which expects a leading `(`).
+    if (out.startsWith(";")) {
+      out = out.slice(1).trimStart();
+    }
     if (startsWithBrace && out.startsWith("(") && out.endsWith(")")) {
       out = out.slice(1, -1).trim();
     }

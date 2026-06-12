@@ -1141,9 +1141,23 @@ function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragment {
         const fallback = emit(node.right, ctx);
         return emitOptionalChainWithFallback(left, fallback, node, ctx);
       }
-      const name = freshBindName(ctx);
       const leftCel = emit(node.left, ctx);
       const rightCel = emit(node.right, ctx);
+      // Trivial LHS: repeat its text in the guard instead of binding —
+      // `name == null ? "anon" : name`. CEL is side-effect-free, so the
+      // double evaluation is free; the ternary is parenthesized when the
+      // surrounding operator binds at least as tightly.
+      if (isTrivialReceiverExpression(node.left)) {
+        return parenthesizeForContext(
+          wrap(
+            compose(leftCel, " == null ? ", rightCel, " : ", leftCel),
+            locOf(node),
+            { synthetic: true },
+          ),
+          node,
+        );
+      }
+      const name = freshBindName(ctx);
       // Standalone nullish coalescing — the synthesized cel.bind scaffolding
       // is anchored to the `??` BinaryExpression as a synthetic entry.
       return wrap(
@@ -5256,7 +5270,7 @@ function emitIIFE(
   // parenthesize to preserve the source's grouping (regression:
   // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
   if (result !== null) {
-    const contextTier = callSiteContextTier(call);
+    const contextTier = operandContextTier(call);
     if (contextTier !== null) {
       const bodyTier = celLoosestTopLevelTier(result.cel);
       if (bodyTier !== null && bodyTier <= contextTier) {
@@ -6030,7 +6044,8 @@ function emitOptionalChain(
     return EMPTY_FRAGMENT;
   }
   const receiver = emit(cursor as ts.Expression, ctx);
-  return buildChain(receiver, steps, ctx);
+  const cheap = isTrivialReceiverExpression(cursor as ts.Expression);
+  return parenthesizeForContext(buildChain(receiver, steps, ctx, cheap), top);
 }
 
 /**
@@ -6091,10 +6106,14 @@ function emitOptionalChainWithFallback(
     return EMPTY_FRAGMENT;
   }
   const receiver = emit(cursor as ts.Expression, ctx);
-  return wrap(
-    buildChainWithFallback(receiver, steps, fallback, ctx),
-    locOf(outerNode),
-    { synthetic: true },
+  const cheap = isTrivialReceiverExpression(cursor as ts.Expression);
+  return parenthesizeForContext(
+    wrap(
+      buildChainWithFallback(receiver, steps, fallback, ctx, cheap),
+      locOf(outerNode),
+      { synthetic: true },
+    ),
+    outerNode,
   );
 }
 
@@ -6102,7 +6121,8 @@ function buildChainWithFallback(
   receiver: Fragment,
   steps: readonly ChainStep[],
   fallback: Fragment,
-  ctx: EmitContext
+  ctx: EmitContext,
+  cheapReceiver: boolean,
 ): Fragment {
   if (steps.length === 0) {
     // Final null check on the chain's value — inlined (not bound) so the
@@ -6112,13 +6132,38 @@ function buildChainWithFallback(
   const [step, ...rest] = steps;
   if (!step) return receiver;
   if (step.optional) {
+    // Cheap receiver: repeat its text in the guard instead of binding —
+    // see buildChain.
+    if (cheapReceiver) {
+      const innerRaw = buildChainWithFallback(
+        applyStep(receiver, step),
+        rest,
+        fallback,
+        ctx,
+        true,
+      );
+      const inner =
+        celLoosestTopLevelTier(innerRaw.cel) === 0
+          ? compose("(", innerRaw, ")")
+          : innerRaw;
+      return wrap(
+        compose(receiver, " == null ? ", fallback, " : ", inner),
+        locOf(step.accessNode),
+        { synthetic: true },
+      );
+    }
     const name = freshBindName(ctx);
-    const inner = buildChainWithFallback(
+    const innerRaw = buildChainWithFallback(
       applyStep(frag(name, locOf(step.accessNode), { synthetic: true }), step),
       rest,
       fallback,
       ctx,
+      true,
     );
+    const inner =
+      celLoosestTopLevelTier(innerRaw.cel) === 0
+        ? compose("(", innerRaw, ")")
+        : innerRaw;
     return wrap(
       compose(
         "cel.bind(",
@@ -6137,24 +6182,50 @@ function buildChainWithFallback(
       { synthetic: true },
     );
   }
-  return buildChainWithFallback(applyStep(receiver, step), rest, fallback, ctx);
+  return buildChainWithFallback(applyStep(receiver, step), rest, fallback, ctx, cheapReceiver);
 }
 
 function buildChain(
   receiver: Fragment,
   steps: readonly ChainStep[],
   ctx: EmitContext,
+  cheapReceiver: boolean,
 ): Fragment {
   if (steps.length === 0) return receiver;
   const [step, ...rest] = steps;
   if (!step) return receiver;
   if (step.optional) {
+    // Cheap receiver (trivial root expression, or a previously-bound __tN
+    // threaded through earlier steps): CEL is side-effect-free, so the
+    // guard can repeat the receiver text instead of binding it —
+    // `user == null ? null : user.role`. The inner continuation is
+    // parenthesized when it is itself a guarded ternary, mirroring the
+    // seam-fused style.
+    if (cheapReceiver) {
+      const inner = buildChain(applyStep(receiver, step), rest, ctx, true);
+      const innerWrapped =
+        celLoosestTopLevelTier(inner.cel) === 0
+          ? compose("(", inner, ")")
+          : inner;
+      return wrap(
+        compose(receiver, " == null ? null : ", innerWrapped),
+        locOf(step.accessNode),
+        { synthetic: true },
+      );
+    }
+    // Non-trivial receiver: bind once. The bound name is itself cheap, so
+    // the rest of the chain continues bind-free.
     const name = freshBindName(ctx);
-    const inner = buildChain(
+    const innerRaw = buildChain(
       applyStep(frag(name, locOf(step.accessNode), { synthetic: true }), step),
       rest,
       ctx,
+      true,
     );
+    const inner =
+      celLoosestTopLevelTier(innerRaw.cel) === 0
+        ? compose("(", innerRaw, ")")
+        : innerRaw;
     return wrap(
       compose(
         "cel.bind(",
@@ -6171,7 +6242,7 @@ function buildChain(
       { synthetic: true },
     );
   }
-  return buildChain(applyStep(receiver, step), rest, ctx);
+  return buildChain(applyStep(receiver, step), rest, ctx, cheapReceiver);
 }
 
 function applyStep(
@@ -6585,14 +6656,32 @@ function celLoosestTopLevelTier(cel: string): number | null {
 }
 
 /**
- * CEL precedence tier the call's surrounding context imposes, or null when
- * the position is delimited (zone top, call argument, list element, map
- * value, ternary branch, …) and any body is safe bare. Walks up through
- * type-only wrappers; an author-written parenthesized expression emits its
- * own parens, so it also returns null.
+ * CEL precedence tier the expression's surrounding context imposes, or
+ * null when the position is delimited (zone top, call argument, list
+ * element, map value, ternary branch, …) and any body is safe bare. Walks
+ * up through type-only wrappers; an author-written parenthesized
+ * expression emits its own parens, so it also returns null. Used wherever
+ * a lowering replaces an atomic TS form (a call, a `?.` chain, a `??`)
+ * with a body that may bind looser than its surroundings.
  */
-function callSiteContextTier(call: ts.CallExpression): number | null {
-  let node: ts.Node = call;
+/**
+ * Parenthesize `result` when its loosest top-level operator binds no
+ * tighter than the operator context surrounding `node`. The lowerings
+ * that replace an atomic TS form with a non-atomic CEL body (inlined
+ * helper bodies, bind-elided chains and `??` ternaries) all route here.
+ */
+function parenthesizeForContext(result: Fragment, node: ts.Expression): Fragment {
+  const contextTier = operandContextTier(node);
+  if (contextTier === null) return result;
+  const bodyTier = celLoosestTopLevelTier(result.cel);
+  if (bodyTier !== null && bodyTier <= contextTier) {
+    return compose("(", result, ")");
+  }
+  return result;
+}
+
+function operandContextTier(expr: ts.Expression): number | null {
+  let node: ts.Node = expr;
   let parent = node.parent;
   while (
     ts.isAsExpression(parent) ||
@@ -8867,7 +8956,7 @@ function tryInlineCelFnCall(
   // parenthesize to preserve the source's grouping (regression:
   // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
   if (result !== null) {
-    const contextTier = callSiteContextTier(call);
+    const contextTier = operandContextTier(call);
     if (contextTier !== null) {
       const bodyTier = celLoosestTopLevelTier(result.cel);
       if (bodyTier !== null && bodyTier <= contextTier) {
@@ -9875,7 +9964,7 @@ function inlineSubstitutedFunctionParam(
   // parenthesize to preserve the source's grouping (regression:
   // `isElevated(u) && c` with body `a || b` emitted `a || b && c`).
   if (result !== null) {
-    const contextTier = callSiteContextTier(call);
+    const contextTier = operandContextTier(call);
     if (contextTier !== null) {
       const bodyTier = celLoosestTopLevelTier(result.cel);
       if (bodyTier !== null && bodyTier <= contextTier) {

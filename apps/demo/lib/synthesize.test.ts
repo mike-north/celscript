@@ -173,7 +173,7 @@ describe("synthesizeZone — end-to-end compile", () => {
     // compiler preserves the grouping in the CEL output to match
     // precedence faithfully (spec § 20.2 — operators pass through).
     expect(celOf(zone)).toBe(
-      `(cel.bind(__t1, user, __t1 == null ? defaults.role : (__t1.role == null ? defaults.role : __t1.role))) == "admin"`,
+      `(user == null ? defaults.role : (user.role == null ? defaults.role : user.role)) == "admin"`,
     );
   });
 
