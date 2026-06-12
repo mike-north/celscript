@@ -168,7 +168,7 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 | 🆕 `a?.b?.c` | `a == null ? null : (a.b == null ? null : a.b.c)` | nested guards, one per `?.`; a non-trivial root binds once (`cel.bind(__t1, E, __t1 == null ? null : (__t1.b == null ? null : __t1.b.c))`) and the rest of the chain stays bind-free |
 | 🆕 `a ?? d` | `a == null ? d : a` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback family must match the non-null `a` result family; non-trivial LHS binds (`cel.bind(__t1, E, __t1 == null ? d : __t1)`) |
 
-Requires the **bindings** extension on the host (same one used by `const`). Each `?.` introduces one `cel.bind` so the receiver is evaluated exactly once even when it appears in both the null check and the success branch.
+Trivial receivers need no `cel.bind` at all — zones whose only chain/`??` forms are over plain fields don't require the **bindings** extension for them. Only a **non-trivial** root (a ternary, a `??` result, …) introduces a single `cel.bind` (same host extension as `const`) so that receiver is evaluated exactly once; the bound name carries the rest of the chain bind-free.
 
 When `??` directly wraps an optional chain, the seam is fused: the fallback is inlined into each `?.` step's null branch and into a final inline null check, saving one `cel.bind` over the naive composition.
 
