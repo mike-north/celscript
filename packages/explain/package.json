@@ -1,0 +1,48 @@
+{
+  "name": "@mike-north/celscript-explain",
+  "version": "0.1.0",
+  "description": "Deterministic, template-based human-readable explanations of celscript zones",
+  "license": "MIT",
+  "author": "Mike North <michael.l.north@gmail.com>",
+  "homepage": "https://github.com/mike-north/celscript#readme",
+  "bugs": "https://github.com/mike-north/celscript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/celscript.git",
+    "directory": "packages/explain"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch src",
+    "test": "vitest run && tsd",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit --skipLibCheck",
+    "lint": "eslint src",
+    "clean": "rimraf dist .turbo *.tsbuildinfo"
+  },
+  "tsd": {
+    "directory": "test-d"
+  },
+  "dependencies": {
+    "@mike-north/celscript-compiler": "workspace:*",
+    "typescript": "^5.7.2"
+  }
+}
