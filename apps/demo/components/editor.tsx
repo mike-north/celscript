@@ -127,6 +127,13 @@ export function Editor({
     editorRef.current = editor;
     monacoRef.current = monaco;
 
+    // Suggestion-class diagnostics (faded "unused import" hints, etc.)
+    // are wrong for the playground's split panes: the Context pane's
+    // imports are consumed by the BODY pane, so per-model unused analysis
+    // produces false hints the cross-model program wouldn't.
+    monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
+      noSuggestionDiagnostics: true,
+    });
     monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
       target: monaco.languages.typescript.ScriptTarget.ES2020,
       module: monaco.languages.typescript.ModuleKind.ESNext,
