@@ -11,9 +11,14 @@ import {
 import { compile, type Diagnostic } from "@mike-north/celscript-compiler";
 import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
 import { tsToChipAst, type ChipNode } from "@mike-north/celscript-chip-ast";
+import {
+  explainSource,
+  type ExplanationResult,
+} from "@mike-north/celscript-explain";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
+import { Explanation } from "./explanation";
 import { FormulaBar } from "./formula-bar";
 import { TemplatePicker } from "./template-picker";
 import { ThemePicker } from "./theme-picker";
@@ -174,6 +179,7 @@ export function Playground({
     bodyDiagnostics,
     destructuredKeys,
     hasContextType,
+    explanation,
   } = useMemo(() => {
     const zone = synthesizeZone({
       context: debouncedContext,
@@ -183,6 +189,13 @@ export function Playground({
 
     const c = compile(zone.source);
     const a = analyze(zone.source);
+
+    let explanation: ExplanationResult | null = null;
+    try {
+      explanation = explainSource(zone.source)[0] ?? null;
+    } catch (err) {
+      console.error("explain failed", err);
+    }
     const firstZone = c.zones[0];
 
     // Map compiler diagnostics back to the user-facing panes. A diag
@@ -231,6 +244,7 @@ export function Playground({
       hasContextType:
         debouncedContext.trim() !== "" &&
         /\b(?:type|interface)\s+Context\b/.test(debouncedContext),
+      explanation,
     };
   }, [debouncedContext, debouncedBody, debouncedMode]);
 
@@ -390,6 +404,9 @@ export function Playground({
         style={isBlocked ? undefined : { height: TREE_PANEL_HEIGHT }}
       >
         <DecisionTree tree={tree} blocked={isBlocked} />
+      </Panel>
+      <Panel title="Explanation" autoHeight blocked={isBlocked}>
+        <Explanation result={explanation} blocked={isBlocked} />
       </Panel>
     </main>
   );
@@ -750,4 +767,4 @@ function EmptyBodyChipsPlaceholder(): React.JSX.Element {
   );
 }
 
-export type { Diagnostic, DecisionNode };
+export type { Diagnostic, DecisionNode, ExplanationResult };

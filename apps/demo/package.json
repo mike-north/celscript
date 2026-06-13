@@ -19,6 +19,7 @@
     "@mike-north/celscript-chip-ast": "workspace:*",
     "@mike-north/celscript-compiler": "workspace:*",
     "@mike-north/celscript-core": "workspace:*",
+    "@mike-north/celscript-explain": "workspace:*",
     "@monaco-editor/react": "^4.6.0",
     "@xyflow/react": "^12.3.5",
     "dagre": "^0.8.5",

@@ -1,0 +1,73 @@
+.explanation-root {
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--page-text);
+}
+
+.explanation-sentence {
+  margin: 0 0 10px 0;
+  font-size: 14px;
+  color: var(--page-text);
+}
+
+.explanation-sentence code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: var(--panel-header-text);
+}
+
+.explanation-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px 0;
+}
+
+.explanation-block {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.explanation-block code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: var(--panel-header-text);
+}
+
+.explanation-block strong {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--panel-header-text);
+}
+
+.explain-marker {
+  font-size: 11px;
+  color: var(--panel-header-text, #9aa4b2);
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.explanation-coverage-note {
+  margin: 6px 0 0 0;
+  font-size: 11px;
+  color: var(--panel-header-text, #9aa4b2);
+  opacity: 0.75;
+  font-style: italic;
+}
+
+.explanation-empty {
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--panel-header-text, #9aa4b2);
+  font-style: italic;
+}
