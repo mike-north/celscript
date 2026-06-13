@@ -28,3 +28,13 @@ export type {
   WhereBinding,
   WhereBindingClause,
 } from "./types.js";
+
+export type { CelZone } from "@mike-north/celscript-compiler";
+
+export { explainZone } from "./walker.js";
+export { explainSource } from "./source.js";
+
+export type { InlineRun, RenderBlock } from "./render/render-tree.js";
+export type { RenderOutlineOptions } from "./render/outline.js";
+export { renderOutline } from "./render/outline.js";
+export { renderSentence } from "./render/sentence.js";
