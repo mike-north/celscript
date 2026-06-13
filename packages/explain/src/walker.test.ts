@@ -108,23 +108,28 @@ describe("ternary / ifThenElse", () => {
 });
 
 describe("bail-out / opaque defaults", () => {
-  it("produces an OpaqueClause for an unrecognized construct (IIFE call)", () => {
+  it("produces a ComparisonClause for IIFE === path — IIFE left operand becomes a code phrase", () => {
+    // With the comparison template in place, === is handled. The IIFE call
+    // ((x: number) => x)(ctx.n) cannot be phrased as a path, so it becomes
+    // a CodePhrase — but the clause itself is a comparison, not opaque.
     const result = rootOf("{ n: number }", "((x: number) => x)(ctx.n) === ctx.n");
-    // The whole expression is an opaque node because there is no comparison
-    // template yet and the top-level binary expression is not a connective.
-    expect(result.root.kind).toBe("opaque");
-    if (result.root.kind !== "opaque") throw new Error("narrowing");
-    // Exact source text — not weakened to typeof/length checks
-    expect(result.root.source).toBe("((x: number) => x)(ctx.n) === ctx.n");
-    expect(result.root.reason).toBe("unrecognized-construct");
-    // Coverage: exactly one clause node, and it is opaque
+    expect(result.root.kind).toBe("comparison");
+    if (result.root.kind !== "comparison") throw new Error("narrowing");
+    expect(result.root.op).toBe("eq");
+    // Left is a code phrase (the IIFE call is unphraseable)
+    expect(result.root.left.kind).toBe("code");
+    // Right is a path phrase (ctx.n → "n")
+    expect(result.root.right.kind).toBe("path");
+    // Coverage: 1 clause, 0 opaque, 1 code phrase
     expect(result.coverage.clauses).toBe(1);
-    expect(result.coverage.opaqueClauses).toBe(1);
+    expect(result.coverage.opaqueClauses).toBe(0);
+    expect(result.coverage.codePhrases).toBe(1);
   });
 
-  it("emits a NotClause when negating an already-opaque construct", () => {
+  it("emits a negated ComparisonClause when negating a comparison construct", () => {
     // ctx.a && !(ctx.n === ((x) => x)(ctx.n))
-    // The inner ===  is opaque (no comparison template); ! of opaque → NotClause
+    // With the comparison template: the inner === produces a comparison leaf.
+    // ! of a leaf toggles negated, NOT a NotClause wrapper.
     const result = rootOf(
       "{ a: boolean; n: number }",
       "ctx.a && !(ctx.n === ((x: number) => x)(ctx.n))"
@@ -132,22 +137,28 @@ describe("bail-out / opaque defaults", () => {
     expect(result.root.kind).toBe("allOf");
     if (result.root.kind !== "allOf") throw new Error("narrowing");
     const second = result.root.children[1];
-    expect(second?.kind).toBe("not");
-    if (second?.kind !== "not") throw new Error("narrowing");
-    expect(second.templateId).toBe("not");
-    // The not.child is the opaque inner expression
-    expect(second.child.kind).toBe("opaque");
+    // Leaf negation: the comparison itself has negated:true, no NotClause wrapper
+    expect(second?.kind).toBe("comparison");
+    if (second?.kind !== "comparison") throw new Error("narrowing");
+    expect(second.negated).toBe(true);
+    expect(second.op).toBe("eq");
   });
 
-  it("wraps a bitwise expression in an OpaqueClause (no comparison template)", () => {
+  it("wraps a bitwise === in a ComparisonClause — bitwise left operand becomes code phrase", () => {
+    // (ctx.n & 3) === 1: the === is handled; (ctx.n & 3) is unphraseable → code phrase.
     const result = rootOf("{ n: number }", "(ctx.n & 3) === 1");
-    expect(result.root.kind).toBe("opaque");
-    if (result.root.kind !== "opaque") throw new Error("narrowing");
-    expect(result.root.reason).toBe("unrecognized-construct");
+    expect(result.root.kind).toBe("comparison");
+    if (result.root.kind !== "comparison") throw new Error("narrowing");
+    expect(result.root.op).toBe("eq");
+    expect(result.root.left.kind).toBe("code");
+    expect(result.root.right.kind).toBe("literal");
   });
 
   it("never throws on a deeply exotic zone body", () => {
-    // new Date().getTime() > 0 — no template handles this
+    // new Date().getTime() > 0 — > is a comparison operator; left is a
+    // call expression (code phrase), right is literal 0. With the comparison
+    // template in place, this produces a comparison clause, not opaque.
+    // The key invariant is: must not throw.
     expect(() => {
       const results = explainSource(
         [
@@ -157,8 +168,8 @@ describe("bail-out / opaque defaults", () => {
         ].join("\n")
       );
       expect(results.length).toBe(1);
-      // Root must be opaque — but most importantly no throw
-      expect(results[0]?.root.kind).toBe("opaque");
+      // Root is a comparison clause (not opaque, since > is handled)
+      expect(results[0]?.root.kind).toBe("comparison");
     }).not.toThrow();
   });
 });
@@ -199,11 +210,12 @@ describe("metadata", () => {
   });
 
   it("coverage counts align with tree structure", () => {
-    // a && b → allOf with 2 opaque children (no leaf templates yet)
+    // a && b → allOf with 2 booleanField children (the predicate template now handles
+    // bare boolean paths; no opaque nodes in this expression)
     const result = rootOf("{ a: boolean; b: boolean }", "ctx.a && ctx.b");
-    // 3 clause nodes: the allOf root + 2 opaque children
+    // 3 clause nodes: the allOf root + 2 booleanField children
     expect(result.coverage.clauses).toBe(3);
-    expect(result.coverage.opaqueClauses).toBe(2);
+    expect(result.coverage.opaqueClauses).toBe(0);
   });
 });
 
@@ -250,23 +262,22 @@ describe("explainSource — package boundary never-throw", () => {
 describe("block body handling", () => {
   it("{ return E; } dispatches through the return expression (no block-shape opaque)", () => {
     // A block body with a single return. The returned expression is ctx.a (a bare
-    // property access). Since there is no booleanField template yet the result
-    // is opaque — but the reason must NOT be "block-shape"; it must come from
-    // the dispatch of ctx.a itself.
+    // boolean property access). The predicate template handles bare boolean paths
+    // as a booleanField clause. The key check is that it's NOT block-shape opaque.
     const result = rootOf("{ a: boolean }", "{ return ctx.a; }");
-    expect(result.root.kind).toBe("opaque");
-    if (result.root.kind !== "opaque") throw new Error("narrowing");
-    // The raw source should be the return expression, not the whole block
-    expect(result.root.reason).not.toBe("block-shape");
-    expect(result.root.source).toBe("ctx.a");
+    // The result is a booleanField, not opaque — the block was unwrapped and
+    // the inner expression was dispatched correctly.
+    expect(result.root.kind).toBe("booleanField");
+    if (result.root.kind !== "booleanField") throw new Error("narrowing");
+    // The field path should be "a" (stripped of the ctx prefix)
+    expect(result.root.field.path).toBe("a");
   });
 
-  it("{ const x = …; return …; } produces opaque with reason block-shape", () => {
-    // A block with a const declaration cannot be dispatched by the simple
-    // `{return E}` path (that's for tryBuildBinding to handle later).
+  it("{ const x = …; return …; } is handled by the binding template (whereBinding)", () => {
+    // A block with a const declaration is handled by tryBuildBinding, which
+    // produces a whereBinding clause. The simple `{return E}` path is only for
+    // single-statement return blocks with no prior declarations.
     const result = rootOf("{ n: number }", "{ const x = ctx.n; return x > 0; }");
-    expect(result.root.kind).toBe("opaque");
-    if (result.root.kind !== "opaque") throw new Error("narrowing");
-    expect(result.root.reason).toBe("block-shape");
+    expect(result.root.kind).toBe("whereBinding");
   });
 });
