@@ -467,11 +467,11 @@ function diagnosticOverlapsRange(
  * String prototype, etc.) degrade to `any`; that matches existing
  * graceful-degradation behavior for the in-browser demo.
  */
-function buildProgram(
+export function buildProgram(
   source: string,
   fileName: string,
   hostMode: "auto" | "node" | "browser",
-  additionalFiles: Readonly<Record<string, string>> | undefined
+  additionalFiles: Readonly<Record<string, string>> | undefined,
 ): ts.Program {
   const virtual = new Map<string, string>([
     [AMBIENT_PATH, CORE_AMBIENT_DTS],

@@ -14,6 +14,22 @@ export { COMPILER_VERSION } from "./version.js";
 
 export { compile, CORE_AMBIENT_DTS } from "./compile.js";
 export type { CompileOptions, CompileResult, CompiledZone } from "./compile.js";
+
+export { extractZones } from "./extract.js";
+export type { CelZone } from "./extract.js";
+export { createZoneProgram } from "./program.js";
+export type { ZoneProgram, ZoneProgramOptions } from "./program.js";
+export {
+  isAssignableToString,
+  isBrandedType,
+  isOpaqueType,
+  isArrayLikeReceiverType,
+  typeHasKnownListSemantics,
+  typeHasKnownStringValueSemantics,
+  typeHasObjectKeysReceiverSemantics,
+  typeHasStringLengthSemantics,
+  typeAllowsBooleanCondition,
+} from "./recognizers.js";
 export type {
   SourceMap,
   SourceMapEntry,

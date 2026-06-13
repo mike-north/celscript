@@ -9,17 +9,15 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import {
-  compile,
-  COMPILER_VERSION,
-  type Diagnostic,
-} from "@mike-north/celscript-compiler";
+import { compile, COMPILER_VERSION, type Diagnostic } from "@mike-north/celscript-compiler";
 import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
 import { tsToChipAst, type ChipNode } from "@mike-north/celscript-chip-ast";
+import { explainSource, type ExplanationResult } from "@mike-north/celscript-explain";
 import { useMonaco } from "@monaco-editor/react";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
 import { DecisionTree } from "./decision-tree";
+import { Explanation } from "./explanation";
 import { FormulaBar } from "./formula-bar";
 import { TemplatePicker } from "./template-picker";
 import { ThemePicker } from "./theme-picker";
@@ -40,11 +38,7 @@ import {
 } from "../lib/statement-guidance";
 import { generateInScopeLib, BUILTINS_LIB } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
-import {
-  buildAgentReport,
-  type EditorMarker,
-  type PanedDiagnostic,
-} from "../lib/agent-report";
+import { buildAgentReport, type EditorMarker, type PanedDiagnostic } from "../lib/agent-report";
 
 /**
  * Which authoring view is active in the body pane.
@@ -89,15 +83,11 @@ const THEME_STORAGE_KEY = "celscript:theme";
  * wrapper from the Context pane), then the expression authoring rule.
  * Exported for tests.
  */
-export function bodySubtitle(
-  view: ChipView,
-  inScopeKeys: readonly string[],
-): string {
+export function bodySubtitle(view: ChipView, inScopeKeys: readonly string[]): string {
   if (view === "chips") {
     return "Read-only chip render of the body text. Edits in Monaco refresh the chip strip on debounce; bidirectional editing ships in a later PR.";
   }
-  const scope =
-    inScopeKeys.length > 0 ? `In scope: ${inScopeKeys.join(", ")}` : "";
+  const scope = inScopeKeys.length > 0 ? `In scope: ${inScopeKeys.join(", ")}` : "";
   const rules =
     "A single expression. For statements (switch, loops, const), wrap them in a zero-arg IIFE: `(() => { … })()`.";
   return scope === "" ? rules : `${scope} — ${rules}`;
@@ -147,10 +137,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
 
   // Regenerate the in-scope lib whenever the Context pane settles. The
   // path is stable, so addExtraLib replaces the previous version atomically.
-  const inScopeLib = useMemo(
-    () => generateInScopeLib(debouncedContext),
-    [debouncedContext],
-  );
+  const inScopeLib = useMemo(() => generateInScopeLib(debouncedContext), [debouncedContext]);
 
   // Parse the debounced body into a chip-AST whenever the body settles.
   // The chip view consumes this directly — it stays in sync with the
@@ -162,7 +149,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
   // placeholder unknown chip.
   const chipAst: ChipNode | null = useMemo(
     () => (debouncedBody.trim() === "" ? null : tsToChipAst(debouncedBody)),
-    [debouncedBody],
+    [debouncedBody]
   );
 
   // Detect the "typed statements into an expression slot" case so we can show
@@ -171,7 +158,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
   // produce. Computed off the debounced body (same cadence as the compile).
   const statementGuidance: StatementGuidance | null = useMemo(
     () => detectStatementGuidance(debouncedBody),
-    [debouncedBody],
+    [debouncedBody]
   );
 
   const handleWrapInIife = useCallback(() => {
@@ -180,67 +167,69 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
 
   // Synthesize + compile + analyze. The pure-logic path is independent of
   // the editor state — only `debouncedContext / Body` flow in.
-  const {
-    celResult,
-    tree,
-    contextDiagnostics,
-    bodyDiagnostics,
-    destructuredKeys,
-  } = useMemo(() => {
-    const zone = synthesizeZone({
-      context: debouncedContext,
-      body: debouncedBody,
-    });
+  const { celResult, tree, contextDiagnostics, bodyDiagnostics, destructuredKeys, explanation } =
+    useMemo(() => {
+      const zone = synthesizeZone({
+        context: debouncedContext,
+        body: debouncedBody,
+      });
 
-    const c = compile(zone.source);
-    const a = analyze(zone.source);
-    const firstZone = c.zones[0];
+      const c = compile(zone.source);
+      const a = analyze(zone.source);
 
-    // Map compiler diagnostics back to the user-facing panes. A diag
-    // whose range falls inside the body region maps to the Body editor;
-    // a diag whose range falls inside the Context region (the
-    // `contextBlock` we splice verbatim) maps to the Context editor;
-    // everything else (synthesizer-wrapper issues) is silently dropped
-    // because the user can't directly fix it.
-    const bodyDiags: Diagnostic[] = [];
-    const ctxDiags: Diagnostic[] = [];
-    const contextStart =
-      `import { expr } from "@mike-north/celscript-core";\n\n`.length;
-    const contextEnd = contextStart + debouncedContext.trim().length;
-
-    for (const d of c.diagnostics) {
-      if (d.severity === "info") continue;
-      const mapped = mapRangeToBody(d.range, zone.bodyMapping);
-      if (mapped) {
-        bodyDiags.push({ ...d, range: mapped });
-        continue;
+      let explanation: ExplanationResult | null = null;
+      try {
+        explanation = explainSource(zone.source)[0] ?? null;
+      } catch (err) {
+        console.error("explain failed", err);
       }
-      if (
-        debouncedContext.trim() !== "" &&
-        d.range.start >= contextStart &&
-        d.range.end <= contextEnd
-      ) {
-        ctxDiags.push({
-          ...d,
-          range: {
-            start: d.range.start - contextStart,
-            end: d.range.end - contextStart,
-          },
-        });
-      }
-      // Anything else (e.g. wrapper-level INVALID_ZONE_SHAPE) is dropped —
-      // the synthesizer's wrapper is always well-formed, so wrapper-level
-      // diagnostics indicate an internal bug, not author error.
-    }
+      const firstZone = c.zones[0];
 
-    return {
-      celResult: firstZone?.cel ?? null,
-      tree: a.tree,
-      bodyDiagnostics: bodyDiags,
-      contextDiagnostics: ctxDiags,
-      destructuredKeys: zone.destructuredKeys,
-    };
-  }, [debouncedContext, debouncedBody]);
+      // Map compiler diagnostics back to the user-facing panes. A diag
+      // whose range falls inside the body region maps to the Body editor;
+      // a diag whose range falls inside the Context region (the
+      // `contextBlock` we splice verbatim) maps to the Context editor;
+      // everything else (synthesizer-wrapper issues) is silently dropped
+      // because the user can't directly fix it.
+      const bodyDiags: Diagnostic[] = [];
+      const ctxDiags: Diagnostic[] = [];
+      const contextStart = `import { expr } from "@mike-north/celscript-core";\n\n`.length;
+      const contextEnd = contextStart + debouncedContext.trim().length;
+
+      for (const d of c.diagnostics) {
+        if (d.severity === "info") continue;
+        const mapped = mapRangeToBody(d.range, zone.bodyMapping);
+        if (mapped) {
+          bodyDiags.push({ ...d, range: mapped });
+          continue;
+        }
+        if (
+          debouncedContext.trim() !== "" &&
+          d.range.start >= contextStart &&
+          d.range.end <= contextEnd
+        ) {
+          ctxDiags.push({
+            ...d,
+            range: {
+              start: d.range.start - contextStart,
+              end: d.range.end - contextStart,
+            },
+          });
+        }
+        // Anything else (e.g. wrapper-level INVALID_ZONE_SHAPE) is dropped —
+        // the synthesizer's wrapper is always well-formed, so wrapper-level
+        // diagnostics indicate an internal bug, not author error.
+      }
+
+      return {
+        celResult: firstZone?.cel ?? null,
+        tree: a.tree,
+        bodyDiagnostics: bodyDiags,
+        contextDiagnostics: ctxDiags,
+        destructuredKeys: zone.destructuredKeys,
+        explanation,
+      };
+    }, [debouncedContext, debouncedBody]);
 
   const isBlocked = celResult === null;
   const monacoTheme = getMonacoThemeName(themeKey);
@@ -258,9 +247,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
     if (monaco) {
       for (const raw of monaco.editor.getModelMarkers({ owner: "typescript" })) {
         const uri = raw.resource.toString();
-        const pane: "context" | "body" | null = uri.includes(
-          "/playground-context.ts",
-        )
+        const pane: "context" | "body" | null = uri.includes("/playground-context.ts")
           ? "context"
           : uri.includes("/playground-body.ts")
             ? "body"
@@ -326,12 +313,10 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
       }}
     >
       <header>
-        <h1 style={{ margin: 0, fontSize: 18 }}>
-          celscript — TypeScript subset → Google CEL
-        </h1>
+        <h1 style={{ margin: 0, fontSize: 18 }}>celscript — TypeScript subset → Google CEL</h1>
         <p style={{ margin: "4px 0 0 0", color: "#9aa4b2", fontSize: 13 }}>
-          Define a Context type, then write a TypeScript expression against
-          it. The compiled CEL appears below.
+          Define a Context type, then write a TypeScript expression against it. The compiled CEL
+          appears below.
         </p>
       </header>
       <div
@@ -411,14 +396,9 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
               ]}
             />
             {statementGuidance && (
-              <StatementGuidanceBanner
-                guidance={statementGuidance}
-                onWrap={handleWrapInIife}
-              />
+              <StatementGuidanceBanner guidance={statementGuidance} onWrap={handleWrapInIife} />
             )}
-            <StatusBar
-              diagnostics={[...bodyDiagnostics, ...contextDiagnostics]}
-            />
+            <StatusBar diagnostics={[...bodyDiagnostics, ...contextDiagnostics]} />
           </div>
         )}
       </Panel>
@@ -433,6 +413,9 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
         style={isBlocked ? undefined : { height: TREE_PANEL_HEIGHT }}
       >
         <DecisionTree tree={tree} blocked={isBlocked} />
+      </Panel>
+      <Panel title="Explanation" autoHeight blocked={isBlocked}>
+        <Explanation result={explanation} blocked={isBlocked} />
       </Panel>
     </main>
   );
@@ -450,10 +433,7 @@ interface CodeChipsToggleProps {
 /**
  * Toggle between the Monaco code editor and the read-only chip view.
  */
-function CodeChipsToggle({
-  value,
-  onChange,
-}: CodeChipsToggleProps): React.JSX.Element {
+function CodeChipsToggle({ value, onChange }: CodeChipsToggleProps): React.JSX.Element {
   return (
     <div
       role="radiogroup"
@@ -543,9 +523,7 @@ function Panel({
   style,
 }: PanelProps) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const [measuredHeight, setMeasuredHeight] = useState<number | undefined>(
-    undefined,
-  );
+  const [measuredHeight, setMeasuredHeight] = useState<number | undefined>(undefined);
 
   useLayoutEffect(() => {
     if (!autoHeight) {
@@ -567,13 +545,9 @@ function Panel({
   }, [autoHeight, children]);
 
   const background = blocked ? PANEL_PALETTE.blockedBg : PANEL_PALETTE.panelBg;
-  const borderColor = blocked
-    ? PANEL_PALETTE.blockedBorder
-    : PANEL_PALETTE.panelBorder;
+  const borderColor = blocked ? PANEL_PALETTE.blockedBorder : PANEL_PALETTE.panelBorder;
   const headerBg = blocked ? PANEL_PALETTE.blockedBg : PANEL_PALETTE.headerBg;
-  const headerText = blocked
-    ? PANEL_PALETTE.blockedHeaderText
-    : PANEL_PALETTE.headerText;
+  const headerText = blocked ? PANEL_PALETTE.blockedHeaderText : PANEL_PALETTE.headerText;
 
   return (
     <div
@@ -726,4 +700,4 @@ function severityLabel(severity: number): string {
   return "hint";
 }
 
-export type { Diagnostic, DecisionNode };
+export type { Diagnostic, DecisionNode, ExplanationResult };

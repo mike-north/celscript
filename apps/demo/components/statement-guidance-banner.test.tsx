@@ -31,9 +31,7 @@ vi.mock("./editor", () => ({
     <textarea
       // The playground renders two editors (context + body); key the stub off
       // the body model path so the test targets the right one.
-      data-testid={
-        modelPath?.includes("playground-body") ? "body-editor" : "context-editor"
-      }
+      data-testid={modelPath?.includes("playground-body") ? "body-editor" : "context-editor"}
       value={value}
       onChange={(e) => {
         onChange(e.target.value);
@@ -45,6 +43,11 @@ vi.mock("./editor", () => ({
 vi.mock("./cel-output", () => ({
   CelOutput: ({ cel }: { cel: string | null }) => (
     <div data-testid="cel-output">{cel ?? "(blocked)"}</div>
+  ),
+  // The Explanation pane (rendered by the playground) reuses BlockedBanner
+  // from this module, so the mock must provide it.
+  BlockedBanner: ({ message }: { message: string }) => (
+    <div data-testid="blocked-banner">{message}</div>
   ),
 }));
 
@@ -76,10 +79,7 @@ describe("statement-guidance banner", () => {
 
   it("shows the banner for a statement-shaped body and hides it after Wrap in IIFE", () => {
     const { container, getByTestId, queryByTestId } = render(
-      <Playground
-        initialContext="type Context = { role: string }"
-        initialBody={SWITCH_BODY}
-      />,
+      <Playground initialContext="type Context = { role: string }" initialBody={SWITCH_BODY} />
     );
 
     // The banner derives from the debounced body — advance past the 200ms timer.
@@ -91,7 +91,7 @@ describe("statement-guidance banner", () => {
     expect(banner.textContent).toContain("`switch` is a statement");
 
     const wrapBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent === "Wrap in IIFE",
+      (b) => b.textContent === "Wrap in IIFE"
     );
     expect(wrapBtn).toBeTruthy();
     if (!wrapBtn) return;
@@ -118,7 +118,7 @@ describe("statement-guidance banner", () => {
       <Playground
         initialContext="type Context = { user: { role: string } }"
         initialBody='user.role === "admin"'
-      />,
+      />
     );
     act(() => {
       vi.advanceTimersByTime(250);

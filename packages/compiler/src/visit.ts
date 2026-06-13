@@ -33,6 +33,25 @@ import {
   packExitsFor,
   withPackEnablers,
 } from "./packs/string-capabilities.js";
+import {
+  DURATION_ACCESSOR_MAP,
+  OBJECT_KEYS_RECEIVER_METHODS,
+  TIMESTAMP_ACCESSOR_MAP,
+  expressionAllowsBooleanCondition,
+  isArrayLikeReceiverType,
+  isAssignableToString,
+  isBrandedType,
+  isOpaqueType,
+  typeAllowsBooleanCondition,
+  typeAllowsBooleanConditionType,
+  typeHasKnownListSemantics,
+  typeHasKnownListSemanticsType,
+  typeHasKnownStringValueSemantics,
+  typeHasObjectKeysReceiverSemantics,
+  typeHasStringLengthSemantics,
+  typeHasStringLengthSemanticsType,
+  unwrapParens,
+} from "./recognizers.js";
 
 /** Expand the set of fired packs to its dependency closure and stamp versions. */
 function packRequirementsFor(usedPacks: ReadonlySet<string>): PackRequirement[] {
@@ -143,53 +162,6 @@ const INT64_MIN_LITERAL = `-${INT64_MIN_LITERAL_MAGNITUDE}`;
 function isBrandedConstructorName(name: string): name is BrandedConstructorName {
   return (BRANDED_CONSTRUCTOR_NAMES as readonly string[]).includes(name);
 }
-
-/**
- * Accessor methods exposed on a CEL `Timestamp` receiver (issue #6).
- *
- * Each entry maps the JS method name to the CEL method name; they're
- * identical for the supported accessors, but the indirection keeps the
- * pattern consistent with `STRING_METHOD_MAP` and makes adding renames
- * trivial.
- *
- * The CEL spec defines these as core (no extension needed): every
- * reference runtime (cel-go, cel-cpp, cel-java) exposes them on the
- * timestamp type. The TZ-aware overload `.getX(tz)` is intentionally
- * NOT exposed in v0.1 — the brand declarations don't take a string
- * argument, and supporting it would require a more nuanced dispatch.
- */
-const TIMESTAMP_ACCESSOR_MAP: Record<string, string> = {
-  getFullYear: "getFullYear",
-  getMonth: "getMonth",
-  getDate: "getDate",
-  getHours: "getHours",
-  getMinutes: "getMinutes",
-  getSeconds: "getSeconds",
-  getMilliseconds: "getMilliseconds",
-  getDayOfWeek: "getDayOfWeek",
-  getDayOfYear: "getDayOfYear",
-};
-
-/**
- * Accessor methods exposed on a CEL `Duration` receiver (issue #6).
- *
- * CEL durations expose only the "absolute total" accessors — there's no
- * `getYears` / `getMonths` (those aren't well-defined for a duration
- * since month length varies). Same renaming convention as
- * `TIMESTAMP_ACCESSOR_MAP`.
- */
-const DURATION_ACCESSOR_MAP: Record<string, string> = {
-  getHours: "getHours",
-  getMinutes: "getMinutes",
-  getSeconds: "getSeconds",
-  getMilliseconds: "getMilliseconds",
-};
-
-/**
- * `Object.keys(m)` is only lowerable when the following method can be mapped
- * onto CEL's native map-key iteration or key membership operations.
- */
-const OBJECT_KEYS_RECEIVER_METHODS = new Set(["some", "every", "includes"]);
 
 /**
  * Reference-counted multiset of bound identifier names.
@@ -5879,13 +5851,6 @@ function emitTypeOfCheck(
   }
 }
 
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(expr)) {
-    expr = expr.expression;
-  }
-  return expr;
-}
-
 function unwrapTransparentExpression(expr: ts.Expression): ts.Expression {
   while (
     ts.isParenthesizedExpression(expr) ||
@@ -6758,25 +6723,6 @@ function reserveAuthorBindNames(root: ts.Node, ctx: EmitContext): void {
   visit(root);
 }
 
-/**
- * True iff `t` is `string`, a string literal type, or a union whose every
- * branch is one of those — i.e. every value of `t` is a JS string.
- *
- * Used by Tier 2 disambiguation (e.g. `.includes()`) to route a JS-overloaded
- * method to the matching CEL primitive. When the receiver type is `any`,
- * `unknown`, or a union mixing strings with non-strings, this returns false
- * and the caller falls back to its untyped default.
- */
-function isAssignableToString(t: ts.Type): boolean {
-  if (t.flags & ts.TypeFlags.StringLike) return true;
-  if (t.isUnion()) return t.types.every(isAssignableToString);
-  return false;
-}
-
-function isOpaqueType(t: ts.Type): boolean {
-  return (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0;
-}
-
 function typeHasStringValueSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
   return typeHasStringValueSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
@@ -6858,48 +6804,6 @@ function typeHasKnownBooleanCastSemanticsType(
   return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
 }
 
-function typeHasObjectKeysReceiverSemantics(
-  checker: ts.TypeChecker,
-  expr: ts.Expression,
-): boolean {
-  return typeHasObjectKeysReceiverSemanticsType(
-    checker,
-    checker.getTypeAtLocation(expr),
-    new Set(),
-  );
-}
-
-function typeHasObjectKeysReceiverSemanticsType(
-  checker: ts.TypeChecker,
-  t: ts.Type,
-  seen: Set<ts.Type>,
-): boolean {
-  if (seen.has(t)) return false;
-  seen.add(t);
-  if (isOpaqueType(t)) return true;
-  if (t.isUnion()) {
-    return t.types.every((part) =>
-      typeHasObjectKeysReceiverSemanticsType(checker, part, new Set(seen)),
-    );
-  }
-  if (t.isIntersection()) {
-    return t.types.every((part) =>
-      typeHasObjectKeysReceiverSemanticsType(checker, part, new Set(seen)),
-    );
-  }
-  const constraint = checker.getBaseConstraintOfType(t);
-  if (constraint && constraint !== t) {
-    return typeHasObjectKeysReceiverSemanticsType(checker, constraint, seen);
-  }
-  // `Object.keys(arrayOrString)` enumerates JS property names such as
-  // `"0"`, while the CEL lifts below operate on map keys or map macro
-  // bindings. Only map/object-shaped receivers preserve that meaning.
-  if (checker.isTypeAssignableTo(t, checker.getStringType()) || isArrayLikeReceiverType(checker, t)) {
-    return false;
-  }
-  return (t.flags & ts.TypeFlags.Object) !== 0;
-}
-
 function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {
   // Null is included: JS String(null) === "null". The emitter handles null
   // specially (emitting the literal "null") because CEL has no string(null)
@@ -6912,45 +6816,6 @@ function hasStringCastPrimitiveSemantics(t: ts.Type): boolean {
     ts.TypeFlags.BooleanLike |
     ts.TypeFlags.Null;
   return (t.flags & safeFlags) !== 0;
-}
-
-function typeHasKnownStringValueSemantics(
-  checker: ts.TypeChecker,
-  expr: ts.Expression,
-): boolean {
-  return typeHasKnownStringValueSemanticsType(
-    checker,
-    checker.getTypeAtLocation(expr),
-    new Set(),
-  );
-}
-
-function typeHasKnownStringValueSemanticsType(
-  checker: ts.TypeChecker,
-  t: ts.Type,
-  seen: Set<ts.Type>,
-): boolean {
-  if (seen.has(t)) return false;
-  seen.add(t);
-  if (isOpaqueType(t)) return false;
-  if (isBrandedType(t, "Timestamp") || isBrandedType(t, "Duration") || isBrandedType(t, "Bytes")) {
-    return false;
-  }
-  if (t.isUnion()) {
-    return t.types.every((part) =>
-      typeHasKnownStringValueSemanticsType(checker, part, new Set(seen)),
-    );
-  }
-  if (t.isIntersection()) {
-    return t.types.some((part) =>
-      typeHasKnownStringValueSemanticsType(checker, part, new Set(seen)),
-    );
-  }
-  const constraint = checker.getBaseConstraintOfType(t);
-  if (constraint && constraint !== t) {
-    return typeHasKnownStringValueSemanticsType(checker, constraint, seen);
-  }
-  return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
 }
 
 function typeHasStringValueSemanticsType(
@@ -6975,104 +6840,6 @@ function typeHasStringValueSemanticsType(
     return typeHasStringValueSemanticsType(checker, constraint, seen);
   }
   return isAssignableToString(t) || checker.isTypeAssignableTo(t, checker.getStringType());
-}
-
-/**
- * True iff `expr` can safely appear in a CEL boolean context (`!`, `&&`,
- * `||`, or a ternary condition) without relying on JavaScript truthiness.
- *
- * JavaScript accepts arbitrary values here and coerces or returns them;
- * CEL boolean operators require bool operands. Opaque values keep the
- * untyped/demo fallback, but statically-known non-boolean branches reject.
- */
-function typeAllowsBooleanCondition(checker: ts.TypeChecker, expr: ts.Expression): boolean {
-  return expressionAllowsBooleanCondition(checker, expr);
-}
-
-function unwrapBooleanConditionSyntax(expr: ts.Expression): ts.Expression {
-  let current = unwrapParens(expr);
-  for (;;) {
-    if (
-      ts.isAsExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isSatisfiesExpression(current)
-    ) {
-      current = unwrapParens(current.expression);
-    } else {
-      return current;
-    }
-  }
-}
-
-function expressionAllowsBooleanCondition(
-  checker: ts.TypeChecker,
-  expr: ts.Expression,
-): boolean {
-  const unwrapped = unwrapBooleanConditionSyntax(expr);
-  const resultTypeAllowed = typeAllowsBooleanConditionType(
-    checker,
-    checker.getTypeAtLocation(unwrapped),
-    new Set(),
-  );
-  if (!resultTypeAllowed) return false;
-
-  // CEL boolean slots do not perform JavaScript truthiness conversion. When
-  // syntax such as `!`, `&&`, `||`, or `?:` can manufacture a boolean from a
-  // non-boolean operand, validate the contributing operands structurally too.
-  if (
-    ts.isPrefixUnaryExpression(unwrapped) &&
-    unwrapped.operator === ts.SyntaxKind.ExclamationToken
-  ) {
-    return expressionAllowsBooleanCondition(checker, unwrapped.operand);
-  }
-
-  if (
-    ts.isBinaryExpression(unwrapped) &&
-    (unwrapped.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-      unwrapped.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  ) {
-    return (
-      expressionAllowsBooleanCondition(checker, unwrapped.left) &&
-      expressionAllowsBooleanCondition(checker, unwrapped.right)
-    );
-  }
-
-  if (ts.isConditionalExpression(unwrapped)) {
-    return (
-      expressionAllowsBooleanCondition(checker, unwrapped.condition) &&
-      expressionAllowsBooleanCondition(checker, unwrapped.whenTrue) &&
-      expressionAllowsBooleanCondition(checker, unwrapped.whenFalse)
-    );
-  }
-
-  return true;
-}
-
-function typeAllowsBooleanConditionType(
-  checker: ts.TypeChecker,
-  t: ts.Type,
-  seen: Set<ts.Type>,
-): boolean {
-  if (seen.has(t)) return false;
-  seen.add(t);
-  // Opaque `any` / `unknown` values are not safe as CEL conditions. JavaScript
-  // coerces or returns arbitrary operands; CEL boolean slots require booleans.
-  if (isOpaqueType(t)) return false;
-  if (t.isUnion()) {
-    return t.types.every((part) =>
-      typeAllowsBooleanConditionType(checker, part, new Set(seen)),
-    );
-  }
-  if (t.isIntersection()) {
-    return t.types.some((part) =>
-      typeAllowsBooleanConditionType(checker, part, new Set(seen)),
-    );
-  }
-  const constraint = checker.getBaseConstraintOfType(t);
-  if (constraint && constraint !== t) {
-    return typeAllowsBooleanConditionType(checker, constraint, seen);
-  }
-  return checker.isTypeAssignableTo(t, checker.getBooleanType());
 }
 
 /**
@@ -7333,10 +7100,6 @@ function typeHasListMethodSemantics(checker: ts.TypeChecker, expr: ts.Expression
   return typeHasListMethodSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
 }
 
-function typeHasKnownListSemantics(checker: ts.TypeChecker, expr: ts.Expression): boolean {
-  return typeHasKnownListSemanticsType(checker, checker.getTypeAtLocation(expr), new Set());
-}
-
 /**
  * True iff the type, or ANY union/intersection branch of the type
  * (recursively), is an array-like type (mutable or readonly array, tuple).
@@ -7417,28 +7180,6 @@ function typeHasKnownConcatScalarSemantics(checker: ts.TypeChecker, expr: ts.Exp
     checker.getTypeAtLocation(expr),
     new Set(),
   );
-}
-
-function typeHasKnownListSemanticsType(
-  checker: ts.TypeChecker,
-  t: ts.Type,
-  seen: Set<ts.Type>,
-): boolean {
-  if (seen.has(t)) return false;
-  seen.add(t);
-  if (isOpaqueType(t)) return false;
-  if (t.isUnion()) {
-    return t.types.every((part) => typeHasKnownListSemanticsType(checker, part, new Set(seen)));
-  }
-  if (t.isIntersection()) {
-    return t.types.some((part) => typeHasKnownListSemanticsType(checker, part, new Set(seen)));
-  }
-  const constraint = checker.getBaseConstraintOfType(t);
-  if (constraint && constraint !== t) {
-    return typeHasKnownListSemanticsType(checker, constraint, seen);
-  }
-  if (checker.isTypeAssignableTo(t, checker.getStringType())) return false;
-  return isArrayLikeReceiverType(checker, t);
 }
 
 function typeHasKnownConcatArraySemanticsType(
@@ -7643,59 +7384,6 @@ function typeHasKnownNumericOperatorSemanticsType(
     return typeHasKnownNumericOperatorSemanticsType(checker, constraint, seen);
   }
   return checker.isTypeAssignableTo(t, checker.getNumberType());
-}
-
-function isArrayLikeReceiverType(checker: ts.TypeChecker, t: ts.Type): boolean {
-  return checker.isArrayType(t) || checker.isTupleType(t) || checker.isArrayLikeType(t);
-}
-
-/**
- * True iff every branch of `t` is the named branded type from
- * `@mike-north/celscript-core` (issue #6).
- *
- * Walks both alias resolution (the user wrote `Timestamp` directly) and
- * the structural form (the intersection `string & { __celTimestampBrand
- * }` reached via property access through a Context). For union types,
- * every branch must be the branded type — a single non-branded branch
- * disqualifies the whole expression.
- *
- * Used by the timestamp / duration accessor dispatch in `emitCall` to
- * confirm the receiver is one of our branded types before emitting the
- * CEL method form.
- */
-function isBrandedType(
-  t: ts.Type,
-  brandName: "Timestamp" | "Duration" | "Bytes" | "BmpString" | "AsciiString",
-): boolean {
-  if (t.isUnion()) return t.types.every((b) => isBrandedType(b, brandName));
-  // Direct alias reference: `let t: Timestamp = …`.
-  if (t.aliasSymbol?.name === brandName) {
-    return declarationsAreFromCelscriptCore(t.aliasSymbol.declarations);
-  }
-  // Indirect reference via property access — the alias is preserved
-  // along the chain, so the apparent symbol's name still matches.
-  const sym = t.getSymbol();
-  if (sym?.name === brandName) {
-    return declarationsAreFromCelscriptCore(sym.declarations);
-  }
-  return false;
-}
-
-function declarationsAreFromCelscriptCore(
-  decls: readonly ts.Declaration[] | undefined,
-): boolean {
-  if (!decls) return false;
-  for (const decl of decls) {
-    const fileName = decl.getSourceFile().fileName;
-    if (
-      fileName.includes("__celscript_ambient__") ||
-      fileName.includes("@mike-north/celscript-core") ||
-      fileName.includes("celscript/core")
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -8116,60 +7804,6 @@ function recordStringDomainPrecondition(
   if (!ctx.usedPreconditions.some((p) => p.kind === "string-domain" && p.detail === detail)) {
     ctx.usedPreconditions.push({ kind: "string-domain", detail });
   }
-}
-
-function typeHasStringLengthSemantics(
-  checker: ts.TypeChecker,
-  expr: ts.Expression
-): boolean {
-  const t = checker.getTypeAtLocation(expr);
-  return typeHasStringLengthSemanticsType(checker, t, new Set());
-}
-
-function typeHasStringLengthSemanticsType(
-  checker: ts.TypeChecker,
-  t: ts.Type,
-  seen: Set<ts.Type>
-): boolean {
-  if (seen.has(t)) return false;
-  seen.add(t);
-
-  const opaque = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never;
-  if (t.flags & opaque) return false;
-  if (t.isUnion()) {
-    return t.types.some((part) =>
-      typeHasStringLengthSemanticsType(checker, part, new Set(seen))
-    );
-  }
-  if (t.isIntersection()) {
-    return t.types.some((part) =>
-      typeHasStringLengthSemanticsType(checker, part, new Set(seen))
-    );
-  }
-
-  const constraint = checker.getBaseConstraintOfType(t);
-  if (
-    constraint &&
-    constraint !== t &&
-    typeHasStringLengthSemanticsType(checker, constraint, seen)
-  ) {
-    return true;
-  }
-
-  return (
-    (t.flags & ts.TypeFlags.StringLike) !== 0 ||
-    isBoxedStringObjectType(checker, t) ||
-    checker.isTypeAssignableTo(t, checker.getStringType())
-  );
-}
-
-function isBoxedStringObjectType(checker: ts.TypeChecker, t: ts.Type): boolean {
-  // The boxed `String` interface has a numeric index signature like arrays do,
-  // but its `.length` still has JavaScript string semantics.
-  return (
-    t.getSymbol()?.getName() === "String" ||
-    checker.getApparentType(t).getSymbol()?.getName() === "String"
-  );
 }
 
 function typeHasSizeLengthType(
