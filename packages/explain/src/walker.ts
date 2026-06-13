@@ -17,6 +17,7 @@
  */
 import ts from "typescript";
 import { buildPhrase } from "./phrases.js";
+import { unwrapParens } from "./templates/ast-helpers.js";
 import { tryBuildBinding } from "./templates/binding.js";
 import { tryBuildComparison } from "./templates/comparison.js";
 import { tryBuildMembership } from "./templates/membership.js";
@@ -300,9 +301,15 @@ function buildNAry(
 function dispatchNot(expr: ts.PrefixUnaryExpression, ctx: WalkContext): ClauseNode {
   const operand = expr.operand;
 
-  // Double negation: !!X → dispatch X unchanged (the two ! cancel).
-  if (ts.isPrefixUnaryExpression(operand) && operand.operator === ts.SyntaxKind.ExclamationToken) {
-    return dispatchClause(operand.operand, ctx);
+  // Double negation: !!X → dispatch X unchanged (the two ! cancel). Unwrap
+  // parentheses first so `!(!X)` / `!!(X)` also take the fast-path instead of
+  // producing a redundant not(not(...)).
+  const unwrapped = unwrapParens(operand);
+  if (
+    ts.isPrefixUnaryExpression(unwrapped) &&
+    unwrapped.operator === ts.SyntaxKind.ExclamationToken
+  ) {
+    return dispatchClause(unwrapped.operand, ctx);
   }
 
   const inner = dispatchClause(operand, ctx);

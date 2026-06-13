@@ -2,8 +2,6 @@
 
 Renders deterministic, template-based, human-readable explanations of [celscript](https://github.com/mike-north/celscript) zones for non-technical reviewers. Given a celscript zone, it walks the expression tree and produces natural-language sentences describing what the policy does — no CEL knowledge required to read the output. See the [expression explanations design spec](../../docs/superpowers/specs/2026-06-12-expression-explanations-design.md) for the full template catalogue and rendering rules.
 
-> **Note:** The `explainSource` / `explainZone` implementations land in subsequent tasks. The snippet below documents the spec'd API shape.
-
 ## Install
 
 Packages are published to GitHub Packages under the `@mike-north` scope.

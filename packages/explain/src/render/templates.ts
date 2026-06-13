@@ -84,7 +84,9 @@ function renderPathPhrase(phrase: PathPhrase): readonly InlineRun[] {
 function renderLiteralPhrase(phrase: LiteralPhrase): readonly InlineRun[] {
   const { value } = phrase;
   if (typeof value === "string") {
-    return [code(`"${value}"`)];
+    // JSON.stringify produces correct, deterministic double-quoted output
+    // with embedded quotes / backslashes / control chars escaped.
+    return [code(JSON.stringify(value))];
   }
   if (value === null) {
     return [code("null")];

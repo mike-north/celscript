@@ -187,6 +187,16 @@ describe("negation routing", () => {
       expect(child.kind).not.toBe("not"); // at most one level of not
     }
   });
+
+  it("!(!X) parenthesized double negation also cancels — booleanField, not not(not())", () => {
+    // The inner `!` is wrapped in parentheses; the cancellation must unwrap
+    // parens so it takes the same fast-path as `!!X`.
+    const result = rootOf("{ a: boolean }", "!(!ctx.a)");
+    expect(result.root.kind).toBe("booleanField");
+    if (result.root.kind !== "booleanField") throw new Error("narrowing");
+    // Cancelled cleanly: positive boolean field, no negation, no not-wrapper.
+    expect(result.root.negated).toBe(false);
+  });
 });
 
 describe("metadata", () => {

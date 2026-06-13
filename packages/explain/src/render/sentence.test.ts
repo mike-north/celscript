@@ -175,6 +175,13 @@ describe("renderSentence — leaf clauses", () => {
     expect(renderSentence(node)).toBe('`user.role` is not `"admin"`');
   });
 
+  it("JSON-escapes string literals containing quotes/backslashes (deterministic, not raw interpolation)", () => {
+    // A value with an embedded quote must render with the quote escaped, not
+    // as an ambiguous `"a"b"`.
+    expect(renderSentence(eqClause("user.role", 'a"b'))).toBe('`user.role` is `"a\\"b"`');
+    expect(renderSentence(eqClause("user.path", "a\\b"))).toBe('`user.path` is `"a\\\\b"`');
+  });
+
   it("renders comparison.neq positive as 'is not'", () => {
     const node: ComparisonClause = {
       kind: "comparison",

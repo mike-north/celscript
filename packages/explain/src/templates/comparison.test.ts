@@ -328,6 +328,18 @@ describe("object === bail-out", () => {
     if (root.kind !== "comparison") throw new Error("narrowing");
     expect(root.op).toBe("eq");
   });
+
+  it("ctx.a === ctx.b where both are unknown → opaque (opaque may be an object at runtime)", () => {
+    // never-wrong: any/unknown can hold an object/array where JS reference
+    // equality diverges from CEL value equality, so eq/neq must bail to opaque.
+    const root = rootOf("{ a: unknown; b: unknown }", "ctx.a === ctx.b");
+    expect(root.kind).toBe("opaque");
+  });
+
+  it("ctx.a !== ctx.b where both are any → opaque (same reason)", () => {
+    const root = rootOf("{ a: any; b: any }", "ctx.a !== ctx.b");
+    expect(root.kind).toBe("opaque");
+  });
 });
 
 // ---------------------------------------------------------------------------

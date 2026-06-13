@@ -52,6 +52,12 @@ const OP_TOKEN_MAP = new Map<ts.SyntaxKind, ComparisonOp>([
  * Conservative: when unsure, returns true (→ bail out to opaque).
  */
 function typeIsStructural(checker: ts.TypeChecker, t: ts.Type): boolean {
+  // Opaque types (any / unknown) may hold an object/array at runtime, where
+  // JS `===` is reference equality but CEL `==` is value equality. Treat them
+  // as structural so eq/neq bails to opaque rather than claiming "is" — the
+  // "never wrong, possibly silent" invariant.
+  if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true;
+
   // Primitives are safe: string, number, boolean, null, undefined, void, never
   const primitiveFlags =
     ts.TypeFlags.String |
@@ -63,9 +69,7 @@ function typeIsStructural(checker: ts.TypeChecker, t: ts.Type): boolean {
     ts.TypeFlags.Null |
     ts.TypeFlags.Undefined |
     ts.TypeFlags.Void |
-    ts.TypeFlags.Never |
-    ts.TypeFlags.Any |
-    ts.TypeFlags.Unknown;
+    ts.TypeFlags.Never;
   if (t.flags & primitiveFlags) return false;
 
   // Enum members are numeric/string at runtime — safe
