@@ -27,7 +27,7 @@ import { TEMPLATES } from "./templates";
 function compileTemplate(id: string) {
   const t = TEMPLATES.find((tmpl) => tmpl.id === id);
   if (!t) throw new Error(`Template "${id}" not found in TEMPLATES`);
-  const zone = synthesizeZone({ context: t.context, body: t.body, mode: t.mode });
+  const zone = synthesizeZone({ context: t.context, body: t.body });
   const result = compile(zone.source);
   return { result, zone };
 }
@@ -242,7 +242,7 @@ describe("valid templates compile without errors under the browser host", () => 
     it(`${tmpl.id}: "${tmpl.name}"`, () => {
       const t = TEMPLATES.find((x) => x.id === tmpl.id);
       if (!t) throw new Error("unreachable");
-      const zone = synthesizeZone({ context: t.context, body: t.body, mode: t.mode });
+      const zone = synthesizeZone({ context: t.context, body: t.body });
       const result = compile(zone.source, { host: "browser" });
       const errors = result.diagnostics.filter((d) => d.severity === "error");
       expect(
