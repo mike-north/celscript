@@ -21,6 +21,15 @@ function stubClipboard(impl: { writeText: (t: string) => Promise<void> } | undef
   });
 }
 
+/** A promise plus its resolver, so a test can resolve a write on demand. */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 /** Flush pending microtasks (the clipboard `.then`) under fake timers. */
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
@@ -113,5 +122,28 @@ describe("useCopyFeedback", () => {
       vi.advanceTimersByTime(500); // full 1500 of the 2nd window
     });
     expect(result.current.status).toBe("idle");
+  });
+
+  it("does not touch state (no revert timer) when a write resolves after unmount", async () => {
+    // Regression for the unmount race: `clip.writeText(...)` is async, so its
+    // `.then` can run after the component unmounts. Without the mountedRef
+    // guard, settle() would call setStatus on an unmounted component AND
+    // schedule a 1500ms revert timer. The observable proof the guard works:
+    // no timer is left scheduled after the late resolution.
+    const write = deferred();
+    stubClipboard({ writeText: () => write.promise });
+    const { result, unmount } = renderHook(() => useCopyFeedback());
+
+    act(() => {
+      result.current.copy("x");
+    });
+    expect(vi.getTimerCount()).toBe(0); // write still pending — nothing scheduled yet
+
+    unmount();
+    write.resolve(); // success arrives only after the hook is gone
+    await flushMicrotasks();
+
+    // Guard short-circuited settle(): no revert timer scheduled post-unmount.
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

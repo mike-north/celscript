@@ -26,15 +26,21 @@ export interface CopyFeedback {
 export function useCopyFeedback(resetMs = 1500): CopyFeedback {
   const [status, setStatus] = useState<CopyStatus>("idle");
   // Track the pending revert timer so a rapid second click clears the first
-  // (otherwise an earlier timer could revert the state mid-feedback), and so
-  // we never call setStatus after unmount.
+  // (otherwise an earlier timer could revert the state mid-feedback).
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Guard against state updates after unmount. The clipboard write is async, so
+  // its `.then` (and the revert timer) can fire after the component is gone;
+  // `settle` short-circuits in that case rather than calling `setStatus` on an
+  // unmounted component.
+  const mountedRef = useRef(true);
 
   const settle = useCallback(
     (next: Exclude<CopyStatus, "idle">) => {
+      if (!mountedRef.current) return;
       setStatus(next);
       if (timerRef.current !== null) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
+        if (!mountedRef.current) return;
         setStatus("idle");
         timerRef.current = null;
       }, resetMs);
@@ -66,7 +72,11 @@ export function useCopyFeedback(resetMs = 1500): CopyFeedback {
   );
 
   useEffect(() => {
+    // Re-assert mounted on setup so a StrictMode remount (mount → cleanup →
+    // mount in dev) restores the guard after the first cleanup flipped it.
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
   }, []);
