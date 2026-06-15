@@ -8,6 +8,7 @@ import {
   SHARED_GUTTER_OPTIONS,
   registerAllThemes,
 } from "./monaco-shared";
+import { useCopyFeedback } from "../lib/use-copy-feedback";
 
 const MonacoEditor = dynamic(
   () => import("@monaco-editor/react").then((m) => m.default),
@@ -28,7 +29,7 @@ const MIN_MONACO_HEIGHT = 40;
 export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
   const [displayed, setDisplayed] = useState<string | null>(cel);
   const [editorHeight, setEditorHeight] = useState<number>(MIN_MONACO_HEIGHT);
-  const [copied, setCopied] = useState(false);
+  const { status: copyStatus, copy } = useCopyFeedback();
 
   // Format the CEL via Prettier in the background. Falls back to the raw
   // string if Prettier can't parse it (or hasn't loaded yet).
@@ -55,13 +56,8 @@ export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
   const handleCopy = useCallback(() => {
     const text = displayed ?? cel;
     if (!text) return;
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => {
-        setCopied(false);
-      }, 1500);
-    });
-  }, [displayed, cel]);
+    copy(text);
+  }, [displayed, cel, copy]);
 
   if (blocked) {
     return <BlockedBanner message="Resolve the source errors to see compiled CEL." />;
@@ -138,7 +134,11 @@ export function CelOutput({ cel, blocked = false, theme }: CelOutputProps) {
             alignSelf: "flex-start",
           }}
         >
-          {copied ? "Copied ✓" : "Copy CEL"}
+          {copyStatus === "copied"
+            ? "Copied ✓"
+            : copyStatus === "error"
+              ? "Copy failed"
+              : "Copy CEL"}
         </button>
       )}
     </div>
