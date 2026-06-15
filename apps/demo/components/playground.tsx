@@ -39,6 +39,7 @@ import {
 import { generateInScopeLib, BUILTINS_LIB } from "../lib/in-scope-lib";
 import type { Template } from "../lib/templates";
 import { buildAgentReport, type EditorMarker, type PanedDiagnostic } from "../lib/agent-report";
+import { useCopyFeedback } from "../lib/use-copy-feedback";
 
 /**
  * Which authoring view is active in the body pane.
@@ -238,7 +239,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
   // runtime. It returns null on first render (SSR / before the dynamic import
   // completes). We use it to read model markers at click time.
   const monaco = useMonaco();
-  const [reportCopied, setReportCopied] = useState(false);
+  const { status: reportCopyStatus, copy: copyReport } = useCopyFeedback();
 
   const handleCopyReport = useCallback(() => {
     // Collect Monaco "typescript" owner markers from both editor panes at the
@@ -288,13 +289,8 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
       editorMarkers,
     });
 
-    void navigator.clipboard.writeText(markdown).then(() => {
-      setReportCopied(true);
-      setTimeout(() => {
-        setReportCopied(false);
-      }, 1500);
-    });
-  }, [monaco, contextDiagnostics, bodyDiagnostics, context, body, celResult]);
+    copyReport(markdown);
+  }, [monaco, contextDiagnostics, bodyDiagnostics, context, body, celResult, copyReport]);
 
   const handleLoadTemplate = (template: Template): void => {
     setContext(template.context);
@@ -344,7 +340,11 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
             cursor: "pointer",
           }}
         >
-          {reportCopied ? "Copied ✓" : "Copy report"}
+          {reportCopyStatus === "copied"
+            ? "Copied ✓"
+            : reportCopyStatus === "error"
+              ? "Copy failed"
+              : "Copy report"}
         </button>
       </div>
 
