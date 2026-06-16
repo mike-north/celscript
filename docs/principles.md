@@ -35,7 +35,7 @@ This is the load-bearing contract. The whole product proposition — "write Type
 The base extension envelope is:
 
 - **CEL spec core** — operators, ternary, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, the type casts (`int`, `double`, `string`, `bool`, etc.), `size()`.
-- **strings** extension — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`.
+- **strings** extension — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`, `charAt`, `indexOf`, `lastIndexOf`.
 - **math** extension — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.sign`, `math.bitAnd`, etc.
 - **bindings** extension — `cel.bind`.
 

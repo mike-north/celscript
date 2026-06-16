@@ -503,7 +503,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | celscript | Notes |
 |---|---|---|
 | `new Date(…)`, `Date.now`, `Date.parse` | ❌ | JavaScript `Date` objects and host-clock reads remain out of scope; construct CEL time values with the branded `Timestamp` / `Duration` / `Bytes` surface from `@mike-north/celscript-core` instead |
-| `timestamp(...)`, `duration(...)`, and `bytes(...)` | ✅ | Recognized constructors lower to CEL `timestamp(...)`, `duration(...)`, and byte literals when imported from `@mike-north/celscript-core`; local functions with the same names are not treated as constructors |
+| `timestamp(...)`, `duration(...)`, and `bytes(...)` | ✅ | Recognized constructors lower to CEL `timestamp(...)`, `duration(...)`, and `bytes(b"...")` for string-literal byte payloads when imported from `@mike-north/celscript-core`; local functions with the same names are not treated as constructors |
 | Branded timestamp/duration accessors | ✅ | `Timestamp` supports CEL accessors such as `.getFullYear()` / `.getMonth()` / `.getDayOfYear()`; `Duration` supports `.getHours()` / `.getMinutes()` / `.getSeconds()` / `.getMilliseconds()` |
 | `Date.prototype` methods such as `.toISOString()` | ❌ | JavaScript object methods and locale/host formatting are not part of CEL's timestamp family |
 
