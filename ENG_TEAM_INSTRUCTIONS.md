@@ -5,16 +5,25 @@ this to ~one page; every rule traces to a real failure mode. The PM maintains it
 
 ## The queue
 
+> **Tooling.** The `gh-queue.mjs` and `issue-*.sh` commands below are bounded, pre-approvable
+> wrappers from the **`github-fleet-tools`** plugin (install it for autonomous fleet
+> operation). They are conveniences, not requirements: each maps to a plain `gh` command,
+> shown in parentheses, so a contributor without the plugin can follow every step. They are
+> not checked into this repo.
+
 1. **GitHub issues are the only work queue.** Anything not filed as an issue does not get
-   built. Ranked ready list: `gh-queue.mjs list` (deadline → priority label → number).
-2. **Before starting an issue, run `gh-queue.mjs ground-truth <N>`.** If safe, claim it:
-   `issue-label.sh <N> add "in progress"` + `issue-comment.sh <N> "<intent>"`. Never start
-   work that duplicates an open PR or another claimed issue.
+   built. Ranked ready list: `gh-queue.mjs list` (deadline → priority → number) — or
+   `gh issue list --state open --label P0 --label P1`.
+2. **Before starting an issue, confirm it's safe to claim** — `gh-queue.mjs ground-truth <N>`,
+   or manually verify no open PR or `in progress` claim already covers it. Then claim it:
+   `issue-label.sh <N> add "in progress"` + `issue-comment.sh <N> "<intent>"`
+   (or `gh issue edit <N> --add-label "in progress"` + `gh issue comment <N> --body "<intent>"`).
 3. **Labels mean what they say.** `needs-decision` (design unresolved) and `backlog`
    (deferred / blocked on a dependency) are **not for pickup** — if you think one is ready,
    ask the PM to unlabel it; don't build around it. Priority: `P0` > `P1` > unlabeled.
-4. **Blocked or descoping? Say so** (`issue-comment.sh`) and release the claim
-   (`issue-label.sh <N> remove "in progress"`). Never go silent on a claimed issue.
+4. **Blocked or descoping? Say so** (`issue-comment.sh` / `gh issue comment`) and release the
+   claim (`issue-label.sh <N> remove "in progress"` / `gh issue edit <N> --remove-label
+   "in progress"`). Never go silent on a claimed issue.
 
 ## Acceptance criteria are the contract
 
@@ -53,8 +62,10 @@ this to ~one page; every rule traces to a real failure mode. The PM maintains it
 
 ## Commits, PRs, review, merge
 
-12. **Commit authorship:** always `--author="Mike North <michael.l.north@gmail.com>"`.
-    Never add AI-attribution trailers (`Co-authored-by`, `Assisted-by`, etc.).
+12. **Commit authorship.** Autonomous fleet agents committing *on Mike's behalf* set
+    `--author="Mike North <michael.l.north@gmail.com>"`. **Human contributors commit under
+    their own name and email** — don't impersonate. Either way, never add AI-attribution
+    trailers (`Co-authored-by`, `Assisted-by`, etc.).
 13. **Reference issues with `Refs #N`, never `Closes #N`/`Fixes #N`** unless the PR
     completes the issue's full acceptance criteria — closing keywords close tracking issues
     out from under the queue.
