@@ -435,14 +435,14 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | TS | CEL | Batch | Notes |
 |---|---|---|---|
 | `String(x)` cast | `string(x)` | T1/D + 2026-05-31 | statically string, boolean, or integer-valued operands only. Dynamic `number`/`double` rejected — JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge for large/small/scientific/`-0`/`Infinity` values. |
-| `.length` | `size(s)` (under a domain assertion) | T1 baseline + Phase 2 | shared with Array; **requires `BmpString`/`AsciiString` typed operand or `assumeStringDomain` compile option** — without a domain assertion, rejects with `PACK_REQUIRED` (`CEL023`) because UTF-16 code units ≠ Unicode code points for astral text |
+| `.length` | `size(s)` under a domain assertion; `strings16.length(s)` with the `advanced-strings` pack | T1 baseline + Phase 2 + Phase 3a | shared with Array. `BmpString`/`AsciiString` or `assumeStringDomain` lowers to base CEL and records a `string-domain` precondition. Plain `string` lowers through the shipped `advanced-strings` pack when enabled; otherwise it rejects with `PACK_REQUIRED` (`CEL023`) because UTF-16 code units ≠ Unicode code points for astral text |
 | `.toLowerCase`, `.toUpperCase` | 🟡 | Phase 2b (#98 ASCII portion) | Under an **ASCII domain assertion** (`AsciiString` field or `assumeStringDomain: "ascii"`), lowers to `lowerAscii()` / `upperAscii()` — value-equivalent because JS and CEL agree on `A–Z` / `a–z` case pairs for ASCII-only strings. A BMP assertion is insufficient (BMP includes non-ASCII case pairs). Without an ASCII assertion, rejects with `PACK_REQUIRED` (`CEL023`). Non-ASCII Unicode case-fold deferred to a future Unicode-case pack. |
 | `.trim` | 🟡 | Phase 2b (#98 ASCII portion) | Under an **ASCII domain assertion** (`AsciiString` field or `assumeStringDomain: "ascii"`), lowers to CEL `trim()` — value-equivalent because the ECMA-262 and Go `unicode.IsSpace` whitespace sets agree for ASCII whitespace. A BMP assertion is insufficient. Without an ASCII assertion, rejects with `PACK_REQUIRED` (`CEL023`). |
 | `.startsWith`, `.endsWith`, `.contains`, `.matches` | identical | T1 baseline | method form takes one string argument; function form takes two string arguments |
 | `.split("separator")`, `.split("separator", 0)` | identical | T1 baseline | static non-empty separator required; explicit limits other than `0` rejected |
 | `.replace(search, replacement)` | `.replace(search, replacement, 1)` | T1 baseline | replacement must be a static literal without `$` tokens; limit preserves JS first-match string replacement |
 | `.substring`, `.charAt` | identical (under a domain assertion) | T1/C + Phase 2 | **Requires `BmpString`/`AsciiString` or `assumeStringDomain`**; without a domain assertion rejects with `PACK_REQUIRED` (`CEL023`). With a domain assertion: unsafe static bounds (reversed, out-of-range, astral-boundary) still rejected. Records `string-domain` precondition. |
-| `.indexOf`, `.lastIndexOf` | identical (under a domain assertion) | T1/C + Phase 2 | **Requires a domain assertion** (same rule). With a domain assertion: missing search strings, extra arguments, statically unsafe offsets rejected; empty-search-with-offset still rejected. |
+| `.indexOf`, `.lastIndexOf` | identical under a domain assertion; `strings16.indexOf` / `strings16.lastIndexOf` with the `advanced-strings` pack | T1/C + Phase 2 + Phase 3b | A BMP/ASCII domain assertion lowers to base CEL and records a `string-domain` precondition. Plain `string` lowers through the shipped `advanced-strings` pack when enabled; otherwise it rejects with `PACK_REQUIRED` (`CEL023`). Missing search strings, extra arguments, and statically unsafe offsets reject in both paths; empty-search-with-offset is accepted only through the pack path, whose host functions preserve JS clamping semantics. |
 | `.slice(start, end?)` | `.substring(start, end?)` (under a domain assertion) | T1/C + Phase 2 | **Requires a domain assertion** (same rule). With a domain assertion: negative/reversed/out-of-range/astral-boundary-crossing indices still rejected. |
 | `.substr` | ❌ | T1/C | deprecated in JS |
 | `.includes(sub)` (substring) | `.contains(sub)` | T2/H | type-aware — string receiver routes to `.contains` when `sub` is statically string-typed or opaque |
@@ -502,8 +502,10 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | celscript | Notes |
 |---|---|---|
-| `new Date(…)`, `Date.now`, `Date.parse` | ❌ | celscript v0 doesn't model CEL timestamps. Future work: branded `Timestamp<Ctx>` types lowering to CEL `timestamp(…)` casts |
-| `.getFullYear`, `.toISOString`, etc. | ❌ | same |
+| `new Date(…)`, `Date.now`, `Date.parse` | ❌ | JavaScript `Date` objects and host-clock reads remain out of scope; construct CEL time values with the branded `Timestamp` / `Duration` / `Bytes` surface from `@mike-north/celscript-core` instead |
+| `timestamp(...)`, `duration(...)`, and `bytes(...)` | ✅ | Recognized constructors lower to CEL `timestamp(...)`, `duration(...)`, and byte literals when imported from `@mike-north/celscript-core`; local functions with the same names are not treated as constructors |
+| Branded timestamp/duration accessors | ✅ | `Timestamp` supports CEL accessors such as `.getFullYear()` / `.getMonth()` / `.getDayOfYear()`; `Duration` supports `.getHours()` / `.getMinutes()` / `.getSeconds()` / `.getMilliseconds()` |
+| `Date.prototype` methods such as `.toISOString()` | ❌ | JavaScript object methods and locale/host formatting are not part of CEL's timestamp family |
 
 ### `RegExp` (ECMA § 22.2)
 
@@ -570,6 +572,19 @@ All celscript-specific compile errors carry one of these codes. The catalog also
 | `CEL008 INVALID_ZONE_SHAPE` | Missing `export default expr(…)`, or a block body that doesn't end with `return` |
 | `CEL009 IN_OVER_ARRAY` | `val in [array literal]` |
 | `CEL010 STATIC_TYPE_MISMATCH` | `===` / `!==` between operands whose types share no values (T2/I) |
+| `CEL011 NON_CELFN_HELPER` | External function call that is not marked with `celFn(...)` |
+| `CEL012 HELPER_BODY_INVALID` | `celFn(...)` helper body uses out-of-subset forms or unsupported recursion |
+| `CEL013 HELPER_PARAMETER_INVALID` | `celFn(...)` helper parameters or call-site arity do not match the supported helper shape |
+| `CEL015 UNREACHABLE_CASE_FALLTHROUGH` | Empty `switch` case falls through into `default` |
+| `CEL016 DESTRUCTURE_REST_UNSUPPORTED` | `...rest` in an object or array destructuring pattern |
+| `CEL017 DESTRUCTURE_NESTED_UNSUPPORTED` | Nested destructuring pattern |
+| `CEL018 DESTRUCTURE_COMPUTED_KEY` | Computed key in an object destructuring pattern |
+| `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` | Destructured parameter in an array macro callback or destructured loop variable in a macro-lift loop |
+| `CEL020 RECURSION_NOT_TAIL_CALL` | Recursive `celFn(...)` helper call appears outside tail position |
+| `CEL021 RECURSION_SHAPE_UNSUPPORTED` | Tail-recursive `celFn(...)` helper does not match the foldable shrinking-list shape |
+| `CEL022 TYPESCRIPT_TYPE_ERROR` | TypeScript rejects a typed celscript zone expression |
+| `CEL023 PACK_REQUIRED` | Governed form needs a domain assertion or extension pack to preserve value equivalence |
+| `CEL024 RESERVED_CEL_IDENTIFIER` | Binding, macro variable, or context field must become a CEL identifier but is reserved by CEL |
 | `CEL999 INTERNAL_UNHANDLED` | Compiler bug — unhandled AST node kind |
 
 ---
@@ -597,12 +612,12 @@ Forms where shipping is plausible but currently deferred:
 | Comma operator | Currently falls through to the generic "operator not supported" message. A targeted message saying "use `const` to sequence intermediate values" would be a small UX improvement |
 | Bare `return;` (no expression) | Currently rejected by `INVALID_ZONE_SHAPE`. Could be rejected at the parse stage with a more targeted message |
 | ~~`Object.keys`, `Object.values`, `Object.entries`~~ | ✅ Order-insensitive `Object.keys(m)` idioms shipped (`.length`, `.some`, `.every`, `.includes`); list-valued `.filter` / `.map`, `.values`, and `.entries` remain out of scope (no faithful CEL primitive). |
-| `Date` / timestamp / duration | Would need branded types in `@mike-north/celscript-core` (`Timestamp<Ctx>`, `Duration<Ctx>`) that lower to CEL `timestamp(…)` / `duration(…)` casts |
+| ~~`Date` / timestamp / duration / bytes branded surface~~ | ✅ Shipped — JavaScript `Date` constructors remain out of scope, but branded `Timestamp`, `Duration`, and `Bytes` values plus `timestamp(...)`, `duration(...)`, and `bytes(...)` constructors are supported. |
 | ~~Reject `for-in` over a typed array~~ | ✅ Shipped (2026-05-31 gap sweep) — `for-in` over an array receiver, or over a union whose **any** branch is an array/tuple, is now rejected with `DISALLOWED_SYNTAX` and redirected to `for-of`. `for-in` over a nullable/undefinable receiver is also rejected (JS no-op vs CEL runtime error). `in` over a union-with-array-branch receiver is rejected as `CEL009 IN_OVER_ARRAY`. The latent P1 violation is resolved. |
 | ~~Numeric `int` / `double` discipline~~ | ✅ Shipped (#7) — one-world double-domain model. Every `number` is `double`; `/` is real division; integer literals emit as `double` except in int-required slots; `%` requires statically integer operands; `int()`/`uint()` round HALF_UP. See `spec/10-subset.md` and `spec/20-lowering.md`. |
 | ~~String UTF-16 indexing (`.length`, `substring`, `charAt`, `indexOf`, `lastIndexOf`, `slice`)~~ | ✅ Shipped (Phase 2, string base tier) — index-exposing string ops lower to base CEL when the operand is statically `BmpString` / `AsciiString`, or a plain `string` under `assumeStringDomain`. Without a domain assertion they now reject with `PACK_REQUIRED` (`CEL023`) rather than silently emitting divergent CEL. Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. |
 | ~~String relational ordering (`<` / `>` on strings)~~ | ✅ Shipped (Phase 2b) — both operands statically BMP/ASCII unlocks base CEL comparison; for BMP, UTF-16 code-unit order equals Unicode code-point order. Without a domain assertion on both operands, rejects with `PACK_REQUIRED` (`CEL023`). |
 | ~~ASCII `toLowerCase` / `toUpperCase` / `trim` (#98 — ASCII portion)~~ | ✅ Shipped (Phase 2b) — under an **ASCII** domain assertion (`AsciiString` or `assumeStringDomain: "ascii"`), lowers to `lowerAscii()` / `upperAscii()` / `trim()`. BMP is insufficient. Non-ASCII Unicode case-fold deferred to a future Unicode-case pack. |
-| `advanced-strings` pack (arbitrary/astral text) | Deferred to Phase 3 — requires host-registered `strings16.*` functions; no pack enabler ships in Phase 2. |
+| ~~`advanced-strings` pack (arbitrary/astral text indexing)~~ | ✅ Shipped — enabling `packs: ["advanced-strings"]` lowers plain-string `.length`, `.indexOf`, and `.lastIndexOf` to host-registered `strings16.*` functions with JavaScript UTF-16 code-unit semantics. Substring-producing operations (`substring`, `slice`, `charAt`) remain domain-only because they can produce lone surrogates, which CEL strings cannot represent. |
 
 None of these are blocking — every shipped batch closes off the previously-blocking unknowns. The remaining surface is *optional polish*, and the principles in `principles.md` are the rubric for deciding whether to add each one.
