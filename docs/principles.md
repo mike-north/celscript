@@ -24,29 +24,30 @@ This is the load-bearing contract. The whole product proposition — "write Type
 - ✅ `===` and `!==` compile to CEL `==` and `!=` — strict equality has matching semantics.
 - ❌ `==` is rejected — JS coerces (`"5" == 5` → true), CEL doesn't (`"5" == 5` → type error). Different values.
 - ❌ `in [array literal]` is rejected — JS checks index properties (`"foo" in ["foo"]` is false), CEL checks value membership (true). Different values.
-- ✅ Template literals lower to `"head" + string(x) + "tail"` — JS `${x}` and CEL `string(x)` produce the same character sequence for primitives.
+- 🟡 Template literals lower to string concatenation only when each interpolation has value-equivalent stringification semantics. Dynamic `number` / `double` interpolation is rejected because JS `Number::toString` and CEL `string(double)` diverge; use `int(...)` first when integer semantics are intended.
 
 ---
 
 ## 2. Stay inside CEL's capability envelope
 
-> **The compiled CEL must run on a standard CEL environment with at most the well-supported extension libraries enabled. Don't emit anything that requires custom function registration.**
+> **The compiled CEL must run on a CEL environment with the documented base extensions enabled, plus any extension packs the author explicitly opts into. Don't emit functions the host has not declared.**
 
-The supported extension libraries are:
+The base extension envelope is:
 
 - **CEL spec core** — operators, ternary, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, the type casts (`int`, `double`, `string`, `bool`, etc.), `size()`.
-- **strings** extension — `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`.
+- **strings** extension — `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`, `charAt`, `indexOf`, `lastIndexOf`.
 - **math** extension — `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.sign`, `math.bitAnd`, etc.
 - **bindings** extension — `cel.bind`.
 
-These libraries are shipped by every major CEL implementation (cel-go, cel-cpp, cel-java) and can be enabled with one line of host configuration. We document the required set in the runtime requirements section of the [language roadmap](./language-roadmap.md).
+These libraries are shipped by every major CEL implementation (cel-go, cel-cpp, cel-java) and can be enabled with one line of host configuration. We document the required set in the runtime requirements section of the [language roadmap](./language-roadmap.md). Forms outside the base envelope can ship only through declared extension packs, such as `advanced-strings`, where the compiler records the required pack and the CEL host registers the corresponding functions.
 
-If a TS feature would require us to invent a custom CEL function or assume something beyond these extensions, **don't ship it** — even if the feature would be useful. Out-of-envelope code makes the compiler output unportable, which defeats the purpose of compiling down to CEL in the first place.
+If a TS feature would require us to invent an undeclared CEL function or assume something beyond the base envelope and declared extension packs, **don't ship it** — even if the feature would be useful. Out-of-envelope code makes the compiler output unportable, which defeats the purpose of compiling down to CEL in the first place.
 
 **Examples in action**
 
 - ✅ `Math.min(a, b)` → `math.least(a, b)` — uses the math extension that hosts already enable.
-- ❌ `s.toLowerCase()` / `s.toUpperCase()` are rejected — JavaScript case conversion is Unicode-aware, but CEL only exposes ASCII-only case helpers.
+- ✅ Plain-string `.length` / `.indexOf()` can lower to `strings16.*` only when the `advanced-strings` pack is enabled and declared in the compiled output.
+- 🟡 ASCII-only `s.toLowerCase()` / `s.toUpperCase()` lower to CEL `lowerAscii()` / `upperAscii()` under an `AsciiString` or `assumeStringDomain: "ascii"` assertion. Without that assertion they are rejected, because JavaScript case conversion is Unicode-aware but CEL only exposes ASCII-only case helpers.
 - 🟡 `**` exponentiation is deferred to Tier 3 only after we confirm `math.pow` is in the math extension. If it weren't, we'd reject `**` permanently.
 - ❌ `JSON.parse` is rejected — no CEL extension provides JSON parsing across runtimes.
 
@@ -62,7 +63,7 @@ This principle is what makes the project feel like TypeScript and not "TypeScrip
 
 **Examples in action**
 
-- ✅ `arr.includes(x)`, `x in arr` (when `arr` is a context-typed array), and `arr.some(y => y === x)` all compile and all express the same membership check. No spelling is preferred.
+- ✅ `arr.includes(x)` and `arr.some(y => y === x)` both compile for array membership, while `x in obj` compiles for object/map membership. `x in arr` is rejected because JavaScript checks array index properties, not element membership.
 - ✅ `Math.min(a, b)` and `a <= b ? a : b` both compile cleanly. Either is fine.
 - ✅ Method form (`s.startsWith(p)`) and function form (`startsWith(s, p)`) of builtin string ops both work — CEL accepts both, so we do too.
 

@@ -42,28 +42,29 @@ A spec violation surfaces as one input producing different non-error values on t
 
 ## P2 — Capability envelope
 
-> **The compiled CEL MUST run on a CEL environment whose extension set is at most: CEL spec core + `strings` + `math` + `bindings`. No emitted form requires custom function registration or any other extension.**
+> **The compiled CEL MUST run on a CEL environment whose base extension set is at most: CEL spec core + `strings` + `math` + `bindings`, plus any extension packs the author explicitly opts into and the compiled zone declares. No emitted form may require undeclared host functions or implicit extensions.**
 
-This makes celscript output portable across every major CEL runtime (cel-go, cel-cpp, cel-java) without per-host configuration beyond enabling three well-known extensions.
+This makes celscript output portable across every major CEL runtime (cel-go, cel-cpp, cel-java) without per-host configuration beyond enabling three well-known extensions and any explicitly declared pack functions required by a compiled zone.
 
 ### Normative obligations
 
 | The emitter MAY produce | The emitter MUST NOT produce |
 |---|---|
-| Any operator or built-in defined by the CEL spec core (ternary, equality, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, `size()`, `type()`, `int(x)`, `double(x)`, `uint(x)`, `bool(x)`, `string(x)`, `bytes(x)`, `timestamp(x)`, `duration(x)`) | Any function not in the listed extension set, including: `JSON.parse`, `RegExp.test`, application-specific predicates, host-injected helpers |
+| Any operator or built-in defined by the CEL spec core (ternary, equality, `has()`, `all()`, `exists()`, `exists_one()`, `filter()`, `map()`, `size()`, `type()`, `int(x)`, `double(x)`, `uint(x)`, `bool(x)`, `string(x)`, `bytes(x)`, `timestamp(x)`, `duration(x)`) | Any undeclared function, including: `JSON.parse`, `RegExp.test`, application-specific predicates, host-injected helpers |
 | `strings` extension: `lowerAscii`, `upperAscii`, `trim`, `split`, `replace`, `contains`, `startsWith`, `endsWith`, `matches`, `substring`, `charAt`, `indexOf`, `lastIndexOf` | Identity references to runtime functions outside this set, even if a particular host environment provides them |
 | `math` extension: `math.least`, `math.greatest`, `math.abs`, `math.floor`, `math.ceil`, `math.trunc`, `math.sign`, `math.sqrt`, `math.bitAnd`, `math.bitOr`, `math.bitXor`, `math.bitNot`, `math.bitShiftLeft`, `math.bitShiftRight` | Math primitives not portable or not JavaScript-equivalent across the three reference runtimes (e.g. `math.pow`, `math.log`, trig functions, `math.round`) |
 | `bindings` extension: `cel.bind(NAME, VALUE, BODY)` | — |
+| Functions from an enabled extension pack that the compiled zone records in `requiredPacks`, such as `strings16.length` / `strings16.indexOf` / `strings16.lastIndexOf` from `advanced-strings` | Pack functions when the pack was not requested, not recognized, or not recorded in the compiled zone |
 
 ### Future-extension policy
 
-If a future principle change widens the envelope (e.g. to include the `optionals` extension), it MUST be a major-version bump and the spec MUST add the new extension to this table.
+If a future principle change widens the base envelope (e.g. to include the `optionals` extension), it MUST be a major-version bump and the spec MUST add the new extension to this table. Adding a declared extension pack is a minor-version change when the pack's host-function contract and compiler opt-in are documented.
 
-Extension availability is not enough to accept a TypeScript spelling. For example, `lowerAscii` and `upperAscii` are in the CEL strings extension, but JavaScript `.toLowerCase()` / `.toUpperCase()` are Unicode-aware and therefore MUST be rejected rather than lowered to ASCII-only CEL helpers.
+Extension availability is not enough to accept a TypeScript spelling. For example, `lowerAscii` and `upperAscii` are in the CEL strings extension, but JavaScript `.toLowerCase()` / `.toUpperCase()` lower through those helpers only under an ASCII domain assertion; without that assertion they MUST be rejected rather than lowered to ASCII-only CEL helpers.
 
 ### Validation handle
 
-For every form listed in [`20-lowering.md`](./20-lowering.md), the right-hand-side CEL MUST parse and type-check under a CEL environment configured with exactly the four-set envelope. Any out-of-envelope reference in the conformance test suite is a P2 violation.
+For every form listed in [`20-lowering.md`](./20-lowering.md), the right-hand-side CEL MUST parse and type-check under a CEL environment configured with exactly the base envelope plus any packs recorded in the compiled zone. Any undeclared out-of-envelope reference in the conformance test suite is a P2 violation.
 
 ---
 
