@@ -248,28 +248,7 @@ export function isOptionalChainResultExpression(expr: ts.Expression): boolean {
 }
 
 export function unwrapTypeOnlySyntax(expr: ts.Expression): ts.Expression {
-  // Import note: uses unwrapParens from recognizers.ts — but unwrapParens
-  // is already imported in visit.ts from recognizers. We need it here too.
-  // Since the task says to skip unwrapParens (it's from recognizers.ts),
-  // we inline the unwrap-parens logic here locally.
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) {
-    current = current.expression;
-  }
-  for (;;) {
-    if (
-      ts.isAsExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isSatisfiesExpression(current)
-    ) {
-      current = current.expression;
-      while (ts.isParenthesizedExpression(current)) {
-        current = current.expression;
-      }
-    } else {
-      return current;
-    }
-  }
+  return unwrapTransparentExpression(expr);
 }
 
 export function unwrapTransparentExpression(expr: ts.Expression): ts.Expression {

@@ -62,9 +62,9 @@ import { resolveCallableArg } from "./celfn-inlining.js";
 //     return SELF(tail);
 //   -> xs.all(head, P(head))   (! removed for the natural .all idiom)
 //
-// Phase 1: single-parameter (iterable-only) helpers. The function-typed
-// predicate parameter variant (e.g. `anyNodeMatching(xs, predicate)`) is
-// a planned follow-up.
+// Supports both single-parameter (iterable-only) helpers and multi-parameter
+// helpers with extra params (including function-typed predicate parameters
+// that are inlined at the call site).
 //
 // Helpers that recurse but don't match the shape are rejected with
 // CEL020 (recursion not in tail position) or CEL021 (recursion is in
