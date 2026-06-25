@@ -6,7 +6,7 @@ import {
   DIAGNOSTIC_CODES,
 } from "./diagnostics.js";
 import { extractZones, type CelZone } from "./extract.js";
-import { emitCel } from "./visit.js";
+import { emitCel } from "./visit/index.js";
 import { type SourceMap, emptySourceMap } from "./sourcemap.js";
 import { resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
