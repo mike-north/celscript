@@ -353,7 +353,7 @@ export function typeHasKnownListSemanticsType(
  * True iff `expr` has string `.length` semantics (UTF-16 code-unit count).
  *
  * Used by the `.length` property-access guard to decide whether to lower
- * to CEL's `size()` function (which counts UTF-8 bytes for strings).
+ * to CEL's `size()` function (which counts Unicode code points for strings).
  *
  * @see spec/20-lowering.md § 20.4 Method calls — string and array
  */
