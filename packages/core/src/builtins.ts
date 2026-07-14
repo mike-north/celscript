@@ -11,7 +11,11 @@
 
 export function size(value: string | readonly unknown[] | Readonly<Record<string, unknown>>): number {
   if (typeof value === "string") {
-    return Array.from(value).length;
+    let count = 0;
+    for (const _codePoint of value) {
+      count += 1;
+    }
+    return count;
   }
   if (Array.isArray(value)) {
     return value.length;

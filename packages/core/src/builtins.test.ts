@@ -1,5 +1,5 @@
 /**
- * Tests for the JS reference implementations of CEL numeric casts.
+ * Tests for the JS reference implementations of CEL builtins.
  *
  * P1 (value equivalence): `expr.eval(ctx)` in JS must produce the SAME value as
  * the compiled CEL. Since PR #107 the compiler lowers `int(x)` / `uint(x)` to
