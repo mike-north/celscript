@@ -108,6 +108,7 @@ type Expr = BoolExpr;
 /** A boolean-valued expression (the top of the grammar). */
 type BoolExpr =
   | { kind: "numCmp"; op: NumCmpOp; left: NumExpr; right: NumExpr }
+  | { kind: "strSizeCmp"; op: NumCmpOp; name: "s" | "t"; value: number }
   | { kind: "strEq"; op: "===" | "!=="; left: "s" | "t"; right: "s" | "t" }
   | { kind: "and"; left: BoolExpr; right: BoolExpr }
   | { kind: "or"; left: BoolExpr; right: BoolExpr }
@@ -157,6 +158,8 @@ function renderBool(e: BoolExpr): string {
   switch (e.kind) {
     case "numCmp":
       return `(${renderNum(e.left)} ${e.op} ${renderNum(e.right)})`;
+    case "strSizeCmp":
+      return `(size(ctx.${e.name}) ${e.op} ${String(e.value)})`;
     case "strEq":
       return `(ctx.${e.left} ${e.op} ctx.${e.right})`;
     case "and":
@@ -263,6 +266,9 @@ const boolExprArb: fc.Arbitrary<BoolExpr> = fc.letrec<{ bool: BoolExpr }>((tie) 
       .tuple(numCmpOpArb, numExprArb, numExprArb)
       .map(([op, left, right]): BoolExpr => ({ kind: "numCmp", op, left, right })),
     fc
+      .tuple(numCmpOpArb, strFieldArb, fc.integer({ min: 0, max: 4 }))
+      .map(([op, name, value]): BoolExpr => ({ kind: "strSizeCmp", op, name, value })),
+    fc
       .tuple(strEqOpArb, strFieldArb, strFieldArb)
       .map(([op, left, right]): BoolExpr => ({ kind: "strEq", op, left, right })),
     fc.constant<BoolExpr>({ kind: "flag" }),
@@ -341,8 +347,19 @@ function compileToCel(exprSrc: string): string {
 /** Evaluate the TS expression body as a JS function over the context. */
 function evalJs(exprSrc: string, ctx: FuzzCtx): unknown {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const fn = new Function("ctx", `return ${exprSrc};`) as (c: FuzzCtx) => unknown;
-  return fn(ctx);
+  const fn = new Function("ctx", "size", `return ${exprSrc};`) as (
+    c: FuzzCtx,
+    size_: typeof countCodePoints
+  ) => unknown;
+  return fn(ctx, countCodePoints);
+}
+
+function countCodePoints(value: string): number {
+  let count = 0;
+  for (const _codePoint of value) {
+    count += 1;
+  }
+  return count;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 /**
- * Tests for the JS reference implementations of CEL numeric casts.
+ * Tests for the JS reference implementations of CEL builtins.
  *
  * P1 (value equivalence): `expr.eval(ctx)` in JS must produce the SAME value as
  * the compiled CEL. Since PR #107 the compiler lowers `int(x)` / `uint(x)` to
@@ -15,7 +15,23 @@
  * @see docs/superpowers/specs/2026-05-29-int-double-discipline-design.md
  */
 import { describe, it, expect } from "vitest";
-import { int, uint, double } from "./builtins.js";
+import { size, int, uint, double } from "./builtins.js";
+
+describe("size() — counts string code points, not UTF-16 code units", () => {
+  it("counts ASCII characters", () => {
+    expect(size("hello")).toBe(5);
+  });
+
+  it("counts astral-plane characters as one code point", () => {
+    expect(size("\u{1F600}")).toBe(1);
+    expect(size("a\u{1F600}b")).toBe(3);
+  });
+
+  it("keeps array and object sizing unchanged", () => {
+    expect(size([1, 2, 3])).toBe(3);
+    expect(size({ a: 1, b: 2 })).toBe(2);
+  });
+});
 
 describe("int() — rounds half away from zero (matches CEL int(math.round(x)))", () => {
   it("rounds positive fractions to nearest", () => {

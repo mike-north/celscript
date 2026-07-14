@@ -1,5 +1,5 @@
 /**
- * Whitelisted helpers callable inside a `cel()` zone.
+ * Whitelisted helpers callable inside an `expr()` zone.
  *
  * These are TypeScript stubs whose signatures mirror the corresponding
  * CEL builtin / standard-function. The runtime implementations evaluate
@@ -10,7 +10,14 @@
  */
 
 export function size(value: string | readonly unknown[] | Readonly<Record<string, unknown>>): number {
-  if (typeof value === "string" || Array.isArray(value)) {
+  if (typeof value === "string") {
+    let count = 0;
+    for (const _codePoint of value) {
+      count += 1;
+    }
+    return count;
+  }
+  if (Array.isArray(value)) {
     return value.length;
   }
   return Object.keys(value).length;
