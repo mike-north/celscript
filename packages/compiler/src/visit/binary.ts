@@ -75,6 +75,7 @@ import {
   validateNullishCoalescingBranches,
 } from "./control-flow.js";
 import { isTrivialReceiverExpression } from "./blocks-destructuring.js";
+import { optionalField, rejectTopLevelOptional, presenceOf, guardedRead } from "./optional-fields.js";
 
 export function requireBooleanCondition(
   expr: ts.Expression,
@@ -98,6 +99,14 @@ export function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragmen
   switch (op) {
     case ts.SyntaxKind.EqualsEqualsToken:
     case ts.SyntaxKind.ExclamationEqualsToken:
+      if (op === ts.SyntaxKind.EqualsEqualsToken) {
+        const field = optionalField(node.left, ctx) ?? optionalField(node.right, ctx);
+        const other = field?.access === unwrapTypeOnlySyntax(node.left) ? node.right : node.left;
+        if (field && isNullLiteralExpression(other)) {
+          if (rejectTopLevelOptional(field, ctx)) return EMPTY_FRAGMENT;
+          return parenthesizeForContext(wrap(compose("!", presenceOf(field, ctx), " || ", guardedRead(field, ctx), " == null"), locOf(node), { synthetic: true }), node);
+        }
+      }
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.LOOSE_EQUALITY,
@@ -188,6 +197,18 @@ export function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragmen
         return EMPTY_FRAGMENT;
       }
       const celOp = op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "==" : "!=";
+      const field = optionalField(node.left, ctx) ?? optionalField(node.right, ctx);
+      if (field) {
+        if (rejectTopLevelOptional(field, ctx)) return EMPTY_FRAGMENT;
+        const leftField = optionalField(node.left, ctx) !== null;
+        const other = leftField ? node.right : node.left;
+        const presence = presenceOf(field, ctx);
+        if (ts.isIdentifier(unwrapTypeOnlySyntax(other)) && unwrapTypeOnlySyntax(other).getText() === "undefined") {
+          return parenthesizeForContext(wrap(compose(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "!" : "", presence), locOf(node), { synthetic: true }), node);
+        }
+        const comparison = compose(leftField ? guardedRead(field, ctx) : emit(other, ctx), ` ${celOp} `, leftField ? emit(other, ctx) : guardedRead(field, ctx));
+        return parenthesizeForContext(wrap(compose(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "" : "!", presence, op === ts.SyntaxKind.EqualsEqualsEqualsToken ? " && " : " || ", comparison), locOf(node), { synthetic: true }), node);
+      }
       return wrap(
         compose(emit(node.left, ctx), ` ${celOp} `, emit(node.right, ctx)),
         locOf(node),
@@ -395,6 +416,14 @@ export function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragmen
       // naive composition (which would bind both the chain result and then
       // null-check it against the fallback).
       const left = unwrapParens(node.left);
+      const field = optionalField(left, ctx);
+      if (field) {
+        if (rejectTopLevelOptional(field, ctx)) return EMPTY_FRAGMENT;
+        const presence = presenceOf(field, ctx);
+        const read = guardedRead(field, ctx);
+        const fallback = emit(node.right, ctx);
+        return parenthesizeForContext(wrap(compose(presence, " && ", read, " != null ? ", read, " : ", fallback), locOf(node), { synthetic: true }), node);
+      }
       if (
         (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) &&
         isOutermostOptionalChain(left)

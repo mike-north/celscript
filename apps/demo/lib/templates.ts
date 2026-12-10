@@ -88,7 +88,7 @@ const optionalChainFallback: Template = {
     "Null-safe access with a default. The compiler fuses ?. and ?? into one guarded chain — the body and CEL line up.",
   kind: "valid",
   context: `export type Context = {
-  user?: { role?: string };
+  user: { role?: string } | null;
   defaults: { role: string };
 };`,
   // The destructured `user` and `defaults` collapse to bare names in the

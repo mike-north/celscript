@@ -42,6 +42,7 @@ import {
   validateElementAccessIndex,
   validateObjectKeysReceiver,
 } from "./control-flow.js";
+import { optionalField, rejectTopLevelOptional } from "./optional-fields.js";
 import {
   emitArrayLiteral,
   emitObjectLiteral,
@@ -247,8 +248,20 @@ export function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (isOutermostOptionalChain(node)) {
       return emitOptionalChain(node, ctx);
     }
+    const optionalProperty = optionalField(node, ctx);
+    if (optionalProperty && !ctx.optionalReadDepth) {
+      if (rejectTopLevelOptional(optionalProperty, ctx)) return EMPTY_FRAGMENT;
+      ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or test field presence before reading it.`, node));
+      return EMPTY_FRAGMENT;
+    }
     const member = node.name.text;
     if (isContextParamReference(node.expression, ctx)) {
+      if ((ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(node.expression), member)?.flags ?? 0) & ts.SymbolFlags.Optional) {
+        ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `Optional top-level context field \`${member}\` cannot be read safely: CEL has no has() test for a bare variable. Put it inside a required record or supply a defined value before evaluation.`, node));
+        return EMPTY_FRAGMENT;
+      }
       // A context field becomes a *top-level* CEL identifier — there is no
       // index-access spelling for top-level variables, so a name CEL cannot
       // spell as an identifier (a reserved word, or a TS-legal name outside
@@ -354,8 +367,20 @@ export function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (isOutermostOptionalChain(node)) {
       return emitOptionalChain(node, ctx);
     }
+    const optionalElement = optionalField(node, ctx);
+    if (optionalElement && !ctx.optionalReadDepth) {
+      if (rejectTopLevelOptional(optionalElement, ctx)) return EMPTY_FRAGMENT;
+      ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or test field presence before reading it.`, node));
+      return EMPTY_FRAGMENT;
+    }
     if (isContextParamReference(node.expression, ctx)) {
       const index = unwrapTransparentExpression(node.argumentExpression);
+      if (ts.isStringLiteralLike(index) && ((ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(node.expression), index.text)?.flags ?? 0) & ts.SymbolFlags.Optional)) {
+        ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+          `Optional top-level context field \`${index.text}\` cannot be read safely: CEL has no has() test for a bare variable. Put it inside a required record or supply a defined value before evaluation.`, node));
+        return EMPTY_FRAGMENT;
+      }
       if (ts.isStringLiteralLike(index) && isValidCelIdentifier(index.text)) {
         return wrap(frag(index.text, locOf(index)), locOf(node));
       }

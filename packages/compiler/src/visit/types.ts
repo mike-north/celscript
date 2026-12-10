@@ -30,6 +30,8 @@ export class BoundIdentifierSet {
 }
 
 export interface EmitContext {
+  /** Allows a field read only while a surrounding presence branch owns it. */
+  optionalReadDepth?: number;
   readonly contextParamName: string | undefined;
   readonly boundIdentifiers: BoundIdentifierSet;
   readonly diagnostics: Diagnostic[];

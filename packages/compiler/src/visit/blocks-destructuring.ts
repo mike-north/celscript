@@ -256,7 +256,7 @@ export function expandDestructuringBinding(
   }
 
   const contextReceiver = isContextParamReference(initializer, ctx);
-  if (contextReceiver && !validateRootContextDestructuring(pattern, ctx)) {
+  if (contextReceiver && !validateRootContextDestructuring(pattern, initializer, ctx)) {
     return null;
   }
   const trivialReceiver = contextReceiver
@@ -319,6 +319,7 @@ export function expandDestructuringBinding(
 
 function validateRootContextDestructuring(
   pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern,
+  initializer: ts.Expression,
   ctx: EmitContext,
 ): boolean {
   if (ts.isArrayBindingPattern(pattern)) {
@@ -339,6 +340,11 @@ function validateRootContextDestructuring(
     const keyText = ts.isIdentifier(sourceKey) || ts.isStringLiteralLike(sourceKey)
       ? sourceKey.text
       : null;
+    if (keyText !== null && (ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(initializer), keyText)?.flags ?? 0) & ts.SymbolFlags.Optional) {
+      ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+        `Optional top-level context field \`${keyText}\` cannot be destructured: CEL has no has() test for a bare variable. Put it inside a required record or supply a defined value before evaluation.`, element));
+      ok = false;
+    }
     if (keyText === null || !isValidCelIdentifier(keyText)) {
       ctx.diagnostics.push(
         diag(

@@ -187,6 +187,24 @@ An outermost optional-chain result MUST NOT be lowered as either operand of a di
 
 ### Nullish coalescing
 
+An optional field may be omitted from a CEL map. Its absence is distinct from
+an explicitly present `null`: JavaScript reads `undefined` for the former.
+For a nested optional field `a.f` (including `a["f"]`), the compiler MUST
+test presence before reading it. With a valid CEL selector, presence is
+`has(a.f)`; otherwise it is `"f" in a`. At a direct `??` site the lowering is
+`has(a.f) && a.f != null ? a.f : d`. Strict equality to `null` is
+`has(a.f) && a.f == null`; strict equality to `undefined` is `!has(a.f)`.
+For non-null strict equality, absence produces `false`; for inequality it
+produces `true`. The reversed operand order has the same absence branch.
+The narrow `a.f == null` form means `!has(a.f) || a.f == null`; other loose
+equality remains rejected. An optional-chain `??` seam applies the same
+presence test at its final optional field after guarding each nullable
+receiver. These branches preserve P1 without inventing a CEL `undefined` value.
+An optional top-level context field, including a binding destructured from
+the root context, MUST reject: CEL cannot apply `has()` to a bare variable.
+Authors can put the optional field inside a required record or supply a
+defined value before CEL evaluation.
+
 | TS | CEL |
 |---|---|
 | `a ?? d` (trivial `a`; LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `<a> == null ? <d> : <a>` (parenthesized in operand position, per the context-tier rule) |

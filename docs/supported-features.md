@@ -168,6 +168,8 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 | 🆕 `a?.b?.c` | `a == null ? null : (a.b == null ? null : a.b.c)` | nested guards, one per `?.`; a non-trivial root binds once (`cel.bind(__t1, E, __t1 == null ? null : (__t1.b == null ? null : __t1.b.c))`) and the rest of the chain stays bind-free |
 | 🆕 `a ?? d` | `a == null ? d : a` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback family must match the non-null `a` result family; non-trivial LHS binds (`cel.bind(__t1, E, __t1 == null ? d : __t1)`) |
 
+Declared optional fields inside a required record use a presence branch at each comparison or coalesce site. For example, `a.f ?? d` becomes `has(a.f) && a.f != null ? a.f : d`, while `a.f === null` becomes `has(a.f) && a.f == null`. A missing field stays distinct from an explicit `null`. A bare read, including a bare optional-chain result, is rejected when its final field is optional. Optional fields at the top level of `Context`, including root-destructured bindings, are rejected because CEL cannot test whether a bare variable exists. Put such fields in a required record or supply a defined value before evaluation.
+
 Trivial receivers need no `cel.bind` at all — zones whose only chain/`??` forms are over plain fields don't require the **bindings** extension for them. Only a **non-trivial** root (a ternary, a `??` result, …) introduces a single `cel.bind` (same host extension as `const`) so that receiver is evaluated exactly once; the bound name carries the rest of the chain bind-free.
 
 When `??` directly wraps an optional chain, the seam is fused: the fallback is inlined into each `?.` step's null branch and into a final inline null check, saving one `cel.bind` over the naive composition.
