@@ -3126,6 +3126,16 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
 });
 
 describe("compile — nullish coalescing (Tier 3 batch M)", () => {
+  it("emits plain reads after TypeScript narrows an optional property to present", () => {
+    const type = '{ a: { f?: string | null } }';
+    expect(celOfTyped(type, 'ctx.a.f !== undefined && ctx.a.f !== null && ctx.a.f.startsWith("x")')).toBe('has(a.f) && a.f != null && a.f.startsWith("x")');
+    expect(celOfTyped(type, 'ctx.a.f !== undefined ? ctx.a.f ?? "n" : "d"')).toBe('has(a.f) ? (a.f == null ? "n" : a.f) : "d"');
+  });
+  it("rejects if-return blocks, which are outside the supported block shape", () => {
+    const result = compileTyped('{ a: { f?: string | null } }', '{ if (ctx.a.f !== undefined) return ctx.a.f ?? "n"; return "d"; }');
+    expect(result.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(result.zones[0]?.cel).toBeNull();
+  });
   it("preserves absent and explicit null at optional member use sites", () => {
     const type = '{ a: { f?: string | null; g: { h?: string | null } | null } }';
     expect(celOfTyped(type, 'ctx.a.f ?? "d"')).toBe('has(a.f) && a.f != null ? a.f : "d"');
@@ -3153,7 +3163,8 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
       expect(result.diagnostics.some((d) =>
         d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
         d.message.includes('optional field') &&
-        d.message.includes(`${body} ?? fallback`)
+        d.message.includes(`${body} ?? fallback`) &&
+        d.message.includes('!== undefined')
       )).toBe(true);
       expect(result.zones[0]?.cel).toBeNull();
     }

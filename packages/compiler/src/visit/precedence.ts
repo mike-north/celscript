@@ -151,9 +151,9 @@ export function operandContextTier(expr: ts.Expression): number | null {
   if (ts.isPrefixUnaryExpression(parent)) return 6;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return 6;
   if (ts.isElementAccessExpression(parent) && parent.expression === node) return 6;
-  // Ternary: branches are delimited (`?`/`:` bound the body; the false
-  // branch absorbs right-associatively), but a ternary-shaped body in the
-  // CONDITION would re-associate.
-  if (ts.isConditionalExpression(parent) && parent.condition === node) return 0;
+  // CEL's middle operand is conditionalOr, so a ternary-shaped true branch
+  // must be parenthesized. The false branch absorbs right-associatively.
+  if (ts.isConditionalExpression(parent) &&
+      (parent.condition === node || parent.whenTrue === node)) return 0;
   return null;
 }

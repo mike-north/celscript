@@ -22,6 +22,8 @@ const rules = [
   ['"f" in ctx.a', [false, true, true]],
   ['ctx.a["f"] ?? "d"', ['d', 'd', 'x']],
   ['ctx.a.g?.h ?? "d"', ['d', 'd', 'x']],
+  ['ctx.a.f !== undefined && ctx.a.f !== null && ctx.a.f.startsWith("x")', [false, false, true]],
+  ['ctx.a.f !== undefined ? ctx.a.f ?? "n" : "d"', ['d', 'n', 'x']],
 ] as const;
 /** The same three records exercise every rule, including an absent `g` receiver. */
 const records = [

@@ -205,6 +205,18 @@ the root context, MUST reject: CEL cannot apply `has()` to a bare variable.
 Authors can put the optional field inside a required record or supply a
 defined value before CEL evaluation.
 
+At each read, TypeScript's flow-narrowed type is authoritative for whether a
+declared optional field can still be absent. When its declared type contains
+`undefined` but the read's flow type does not, emit the plain field access;
+for example `a.f !== undefined && a.f !== null && a.f.startsWith("x")`
+becomes `has(a.f) && a.f != null && a.f.startsWith("x")`. CEL's `&&` and
+conditional branches short-circuit as JavaScript does, so later reads cannot
+observe an omitted field. If exact optional property types make the declared
+type omit `undefined`, retain the presence guard instead of inferring that
+the read was narrowed. A `??` lowering in the true branch of a CEL conditional
+MUST be parenthesized because that branch's grammar accepts `conditionalOr`,
+not an unparenthesized nested conditional.
+
 | TS | CEL |
 |---|---|
 | `a ?? d` (trivial `a`; LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `<a> == null ? <d> : <a>` (parenthesized in operand position, per the context-tier rule) |
@@ -413,7 +425,7 @@ A call site whose callee resolves to a `celFn(...)`-marked declaration lowers by
 
 `<BODY>` is compiled in the calling zone's emit context with the helper's bound parameters added to scope and its substituted parameters resolved through the substitution map. Substituted arguments are emitted once, at the call site, in the caller's scope.
 
-**Operand parenthesization:** a helper call is atomic in TS precedence, but the bare body that substitution (or identity-bind elision, or an elided IIFE) puts in its place may not be. When the call sits in an operand position and the body's loosest top-level operator binds no tighter than the surrounding operator, the implementation MUST parenthesize the inlined body — `isElevated(ctx.user) && c` with body `a || b` lowers to `(a || b) && c`, and `!isAdmin(ctx.user)` to `!(a)`-style wrapping. Delimited positions (the zone top, call arguments, list elements, ternary branches) take the bare body.
+**Operand parenthesization:** a helper call is atomic in TS precedence, but the bare body that substitution (or identity-bind elision, or an elided IIFE) puts in its place may not be. When the call sits in an operand position and the body's loosest top-level operator binds no tighter than the surrounding operator, the implementation MUST parenthesize the inlined body — `isElevated(ctx.user) && c` with body `a || b` lowers to `(a || b) && c`, and `!isAdmin(ctx.user)` to `!(a)`-style wrapping. Delimited positions (the zone top, call arguments, list elements, and a ternary's false branch) take the bare body; a ternary-shaped true branch MUST be parenthesized for CEL's `conditionalOr` grammar.
 
 **Sourcemap attribution for substituted occurrences:** each substituted occurrence of `<A>` in the output maps to the call-site argument's source range (the zone), not the helper-file parameter reference — sourcemaps serve runtime-error attribution, and the substituted text is the argument's value source. Helper-body fragments around it keep their helper-file attribution.
 

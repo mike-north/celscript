@@ -706,7 +706,7 @@ export function emitOptionalChain(
 ): Fragment {
   if (optionalField(top, ctx, true)) {
     ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-      `A bare optional field read can produce undefined in JavaScript but has no CEL value for absence. Use \`${top.getText()} ?? fallback\` or test field presence before reading it.`, top));
+      `A bare optional field read can produce undefined in JavaScript but has no CEL value for absence. Use \`${top.getText()} ?? fallback\` or narrow the receiver and field with \`!== undefined\` before a plain read.`, top));
     return EMPTY_FRAGMENT;
   }
   const steps: ChainStep[] = [];

@@ -43,6 +43,7 @@ import {
   validateObjectKeysReceiver,
 } from "./control-flow.js";
 import { optionalField, rejectTopLevelOptional } from "./optional-fields.js";
+import { parenthesizeForContext } from "./precedence.js";
 import {
   emitArrayLiteral,
   emitObjectLiteral,
@@ -252,7 +253,7 @@ export function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (optionalProperty && !ctx.optionalReadDepth) {
       if (rejectTopLevelOptional(optionalProperty, ctx)) return EMPTY_FRAGMENT;
       ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or test field presence before reading it.`, node));
+        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or narrow with \`${node.getText()} !== undefined\` before reading it.`, node));
       return EMPTY_FRAGMENT;
     }
     const member = node.name.text;
@@ -371,7 +372,7 @@ export function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     if (optionalElement && !ctx.optionalReadDepth) {
       if (rejectTopLevelOptional(optionalElement, ctx)) return EMPTY_FRAGMENT;
       ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
-        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or test field presence before reading it.`, node));
+        `A bare optional field read can throw in CEL when the field is absent. Use \`${node.getText()} ?? fallback\` or narrow with \`${node.getText()} !== undefined\` before reading it.`, node));
       return EMPTY_FRAGMENT;
     }
     if (isContextParamReference(node.expression, ctx)) {
@@ -489,7 +490,7 @@ export function emit(node: ts.Expression, ctx: EmitContext): Fragment {
     }
     if (!validateConditionalBranches(node, ctx)) return EMPTY_FRAGMENT;
     const cond = emit(node.condition, ctx);
-    const t = emit(node.whenTrue, ctx);
+    const t = parenthesizeForContext(emit(node.whenTrue, ctx), node.whenTrue);
     const f = emit(node.whenFalse, ctx);
     return wrap(compose(cond, " ? ", t, " : ", f), locOf(node));
   }

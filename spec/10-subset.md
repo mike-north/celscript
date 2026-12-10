@@ -152,7 +152,7 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 |---|---|
 | Optional chaining `a?.b`, `a?.[i]`, chains | Supported (P3 + P5), except direct strict `null` comparisons — see [Optional chain limitations](#optional-chain-limitations) |
 | Nullish coalescing `a ?? d` | Supported |
-| Optional object field reads | Supported at comparison and `??` sites when the receiver is addressable by CEL `has()` or map membership; a bare optional read (including an optional-chain result) and an optional top-level or destructured context field MUST reject with `CEL001`. A top-level variable has no presence-test expression. |
+| Optional object field reads | Supported at comparison and `??` sites when the receiver is addressable by CEL `has()` or map membership. A read whose flow-narrowed type excludes `undefined` after a declared optional type included it is a plain read: TypeScript has proved presence, and CEL `&&`/ternary short-circuiting preserves that proof. A bare read that can still be absent (including an optional-chain result) and an optional top-level or destructured context field MUST reject with `CEL001`. A top-level variable has no presence-test expression. |
 | Optional chain + `??` seam (`a?.b ?? d`) | Supported (fused — see [`20-lowering.md`](./20-lowering.md)) |
 | Optional call `a?.()` | **Rejected** — celscript does not allow arbitrary calls; no shape to short-circuit |
 | `((p1, p2, …) => body)(a1, a2, …)` (IIFE) | Supported with limitations (no rest params, no defaults; object/array destructuring is accepted on parameters per [§ Destructuring bindings](#destructuring-bindings)) |

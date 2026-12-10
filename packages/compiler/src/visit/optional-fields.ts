@@ -18,7 +18,14 @@ export interface OptionalField {
   readonly topLevel: boolean;
 }
 
-/** Only a declared optional property can be absent on a well-typed record. */
+/** `undefined` in a union is the flow signal that a declared key may be absent. */
+function includesUndefined(type: ts.Type): boolean {
+  return type.isUnion()
+    ? type.types.some(includesUndefined)
+    : (type.flags & ts.TypeFlags.Undefined) !== 0;
+}
+
+/** A declared optional property needs a guard until flow analysis proves presence. */
 export function optionalField(expression: ts.Expression, ctx: EmitContext, allowChain = false): OptionalField | null {
   let node = expression;
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
@@ -32,6 +39,17 @@ export function optionalField(expression: ts.Expression, ctx: EmitContext, allow
   const receiverType = ctx.checker.getNonNullableType(ctx.checker.getTypeAtLocation(node.expression));
   const symbol = ctx.checker.getPropertyOfType(receiverType, name);
   if (!symbol || !(symbol.flags & ts.SymbolFlags.Optional)) return null;
+  // An optional declaration can omit `undefined` when exact optional property
+  // types are enabled. Only remove the presence guard when the declaration
+  // itself includes `undefined` and flow analysis removes it at this read.
+  const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+  const declaredType = declaration
+    ? ctx.checker.getTypeOfSymbolAtLocation(symbol, declaration)
+    : null;
+  const flowType = ctx.checker.getTypeAtLocation(node);
+  if (declaredType && includesUndefined(declaredType) && !includesUndefined(flowType)) {
+    return null;
+  }
   return { access: node, receiver: node.expression, name, topLevel: isContextParamReference(node.expression, ctx) };
 }
 
