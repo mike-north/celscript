@@ -187,6 +187,13 @@ An outermost optional-chain result MUST NOT be lowered as either operand of a di
 
 ### Nullish coalescing
 
+| TS | CEL |
+|---|---|
+| `a ?? d` (trivial `a`; LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `<a> == null ? <d> : <a>` (parenthesized in operand position, per the context-tier rule) |
+| `a ?? d` (non-trivial `a`; same conditions) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
+
+### Optional fields
+
 An optional field may be omitted from a CEL map. Its absence is distinct from
 an explicitly present `null`: JavaScript reads `undefined` for the former.
 For a nested optional field `a.f` (including `a["f"]`), the compiler MUST
@@ -198,12 +205,21 @@ For non-null strict equality, absence produces `false`; for inequality it
 produces `true`. The reversed operand order has the same absence branch.
 The narrow `a.f == null` form means `!has(a.f) || a.f == null`; other loose
 equality remains rejected. An optional-chain `??` seam applies the same
-presence test at its final optional field after guarding each nullable
-receiver. These branches preserve P1 without inventing a CEL `undefined` value.
+presence test at every declared optional step after guarding its nullable
+receiver. When a key requires `"key" in map`, absence MUST group the membership
+test as `!("key" in map)` so CEL does not parse the negation as an operand of
+`in`. A non-trivial chain receiver MUST be bound before testing its field's
+presence. These branches preserve P1 without inventing a CEL `undefined` value.
 An optional top-level context field, including a binding destructured from
 the root context, MUST reject: CEL cannot apply `has()` to a bare variable.
 Authors can put the optional field inside a required record or supply a
 defined value before CEL evaluation.
+
+Any object destructuring pattern that binds a declared optional key MUST
+reject with `CEL001`, including patterns over nested records and defaulted
+bindings. Destructuring reads the key before a later expression can test its
+presence, and a default cannot preserve explicit `null` while representing
+omission. Authors can read `a.f ?? fallback` at the use site instead.
 
 At each read, TypeScript's flow-narrowed type is authoritative for whether a
 declared optional field can still be absent. When its declared type contains
@@ -216,11 +232,6 @@ type omit `undefined`, retain the presence guard instead of inferring that
 the read was narrowed. A `??` lowering in the true branch of a CEL conditional
 MUST be parenthesized because that branch's grammar accepts `conditionalOr`,
 not an unparenthesized nested conditional.
-
-| TS | CEL |
-|---|---|
-| `a ?? d` (trivial `a`; LHS is not an outermost optional chain; non-null `a` and `d` have compatible CEL result families) | `<a> == null ? <d> : <a>` (parenthesized in operand position, per the context-tier rule) |
-| `a ?? d` (non-trivial `a`; same conditions) | `cel.bind(__t1, <a>, __t1 == null ? <d> : __t1)` |
 
 ### Optional chain seam fusion
 
@@ -278,8 +289,8 @@ Every other node shape — call expressions, ternaries, optional chains (`?.`), 
 | `const { a, b } = OBJ;` (trivial OBJ) | `cel.bind(a, <OBJ>.a, cel.bind(b, <OBJ>.b, <BODY>))` |
 | `const { a, b } = OBJ;` (non-trivial OBJ) | `cel.bind(__t1, <OBJ>, cel.bind(a, __t1.a, cel.bind(b, __t1.b, <BODY>)))` |
 | `const { a: renamed } = OBJ;` (trivial OBJ) | `cel.bind(renamed, <OBJ>.a, <BODY>)` |
-| `const { a = D } = OBJ;` (trivial OBJ, source type excludes `null`) | `cel.bind(a, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
-| `const { a: renamed = D } = OBJ;` (trivial OBJ, source type excludes `null`) | `cel.bind(renamed, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+| `const { a = D } = OBJ;` (trivial OBJ, required source property excludes `null`) | `cel.bind(a, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
+| `const { a: renamed = D } = OBJ;` (trivial OBJ, required source property excludes `null`) | `cel.bind(renamed, <OBJ>.a == null ? <D> : <OBJ>.a, <BODY>)` |
 
 Defaulted object destructuring MUST reject when the source property type can include `null`. JavaScript destructuring defaults only fire for `undefined`, while the portable CEL guard above uses `null` for a missing field. If explicit `null` can arrive, the lowering would replace it with the default instead of preserving it.
 

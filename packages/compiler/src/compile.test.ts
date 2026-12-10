@@ -3150,6 +3150,25 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
     expect(celOfTyped(type, 'ctx.a.g?.h ?? "d"')).toBe('a.g == null ? "d" : (has(a.g.h) && a.g.h != null ? a.g.h : "d")');
     expect(celOfTyped('{ a: { g?: { h?: string | null } } }', 'ctx.a.g?.h ?? "d"')).toBe('!has(a.g) ? "d" : (a.g == null ? "d" : (has(a.g.h) && a.g.h != null ? a.g.h : "d"))');
   });
+  it("groups negated presence for keys that require CEL membership", () => {
+    const type = '{ a: { loop?: string | null; "my-key"?: string | null } }';
+    expect(celOfTyped(type, 'ctx.a.loop !== "x"')).toBe('!("loop" in a) || a["loop"] != "x"');
+    expect(celOfTyped(type, 'ctx.a.loop === undefined')).toBe('!("loop" in a)');
+    expect(celOfTyped(type, 'ctx.a.loop == null')).toBe('!("loop" in a) || a["loop"] == null');
+    expect(celOfTyped(type, 'ctx.a["my-key"] !== "x"')).toBe('!("my-key" in a) || a["my-key"] != "x"');
+    expect(celOfTyped('{ a: { loop?: { h?: string | null } | null } }', 'ctx.a.loop?.h ?? "d"')).toBe('!("loop" in a) ? "d" : (a["loop"] == null ? "d" : (has(a["loop"].h) && a["loop"].h != null ? a["loop"].h : "d"))');
+  });
+  it("guards optional fields at every fused chain step", () => {
+    expect(celOfTyped('{ u: { g?: { h?: string } } | null }', 'ctx.u?.g?.h ?? "d"')).toBe('u == null ? "d" : (!has(u.g) ? "d" : (u.g == null ? "d" : (has(u.g.h) && u.g.h != null ? u.g.h : "d")))');
+    expect(celOfTyped('{ flag: boolean; a: { f?: string } | null; b: { f?: string } | null }', '(ctx.flag ? ctx.a : ctx.b)?.f ?? "d"')).toBe('cel.bind(__t1, (flag ? a : b), __t1 == null ? "d" : (has(__t1.f) && __t1.f != null ? __t1.f : "d"))');
+  });
+  it("rejects optional keys in nested object destructuring", () => {
+    for (const body of ['{ const { f } = ctx.a; return f ?? "d"; }', '{ const { f } = ctx.a; return f === null; }', '{ const { f = "d" } = ctx.a; return f; }']) {
+      const result = compileTyped('{ a: { f?: string | null } }', body);
+      expect(result.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX && d.message.includes('ctx.a.f ?? fallback'))).toBe(true);
+      expect(result.zones[0]?.cel).toBeNull();
+    }
+  });
   it("rejects absent top-level optional fields without a CEL presence test", () => {
     for (const body of ['ctx.f', 'ctx.f ?? "d"', 'ctx["f"] ?? "d"', 'ctx.f !== ""', '(() => { const { f } = ctx; return f ?? "d"; })()']) {
       const result = compileTyped('{ f?: string | null }', body);
@@ -4665,7 +4684,7 @@ describe("compile — destructuring bindings (#8)", () => {
 
     it("rejects object defaults whose family cannot share the generated CEL conditional type", () => {
       const r = compileTypedBlock(
-        "{ obj: { a?: number } }",
+        "{ obj: { a: number } }",
         `  const { a = "zero" } = ctx.obj;\n  return a;`
       );
       expect(
@@ -4679,11 +4698,12 @@ describe("compile — destructuring bindings (#8)", () => {
       expect(r.zones[0]?.cel).toBeNull();
     });
 
-    it("allows object destructuring defaults when the source cannot be null", () => {
-      // `5` is a ternary branch value → double; `1` is arithmetic → double.
+    it("allows object destructuring defaults on a required non-null source", () => {
+      // A required source cannot be omitted in a well-typed context; the
+      // conditional still keeps the default and source in one CEL family.
       expect(
         celOfTypedBlock(
-          "{ obj: { a?: number } }",
+          "{ obj: { a: number } }",
           `  const { a = 5 } = ctx.obj;\n  return a + 1;`,
         )
       ).toBe("cel.bind(a, obj.a == null ? 5.0 : obj.a, a + 1.0)");

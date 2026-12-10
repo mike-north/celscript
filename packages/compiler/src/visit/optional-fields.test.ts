@@ -1,14 +1,14 @@
-/** Checks that presence detection respects flow types under both optional-property modes. */
+/** Checks presence detection under the compiler's TypeScript defaults. */
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { EmitContext } from "./types.js";
 import { optionalField } from "./optional-fields.js";
 
-/** Build a checker with the requested TypeScript option while keeping the source fixed. */
-function fieldAccesses(exactOptionalPropertyTypes: boolean) {
+/** The compiler does not inherit a caller's tsconfig, so use its default optional-property mode. */
+function fieldAccesses() {
   const fileName = "/optional-flow.ts";
   const source = 'declare const a: { f?: string | null }; a.f !== undefined && a.f;';
-  const options: ts.CompilerOptions = { strict: true, exactOptionalPropertyTypes, noEmit: true };
+  const options: ts.CompilerOptions = { strict: true, noEmit: true };
   const host = ts.createCompilerHost(options);
   const originalGetSourceFile = host.getSourceFile.bind(host);
   host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) =>
@@ -29,14 +29,9 @@ function fieldAccesses(exactOptionalPropertyTypes: boolean) {
 }
 
 describe("optional-field flow types", () => {
-  for (const exact of [false, true]) {
-    it(`keeps the unguarded read guarded and handles && flow safely (exact=${String(exact)})`, () => {
-      const [unguarded, narrowed] = fieldAccesses(exact);
-      expect(unguarded).not.toBeNull();
-      // With exact optional property types, the declared type alone cannot
-      // prove that `undefined` was removed by flow, so retain the guard.
-      if (exact) expect(narrowed).not.toBeNull();
-      else expect(narrowed).toBeNull();
-    });
-  }
+  it("guards an unguarded read and honors a preceding definedness check", () => {
+    const [unguarded, narrowed] = fieldAccesses();
+    expect(unguarded).not.toBeNull();
+    expect(narrowed).toBeNull();
+  });
 });

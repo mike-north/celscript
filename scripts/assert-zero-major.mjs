@@ -8,8 +8,9 @@
 // before it can merge. Remove this guard on purpose when 1.0 ships.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const problems = [];
 
 for (const group of ["packages", "apps"]) {

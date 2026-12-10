@@ -315,9 +315,6 @@ const PROGRAM_OPTIONS: ts.CompilerOptions = {
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   strict: true,
-  // Flow-narrowed optional reads rely on unguarded optional declarations
-  // including `undefined`; exact mode gets a conservative presence guard.
-  exactOptionalPropertyTypes: false,
   noEmit: true,
   skipLibCheck: true,
 };

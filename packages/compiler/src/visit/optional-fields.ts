@@ -4,7 +4,7 @@
  * Callers must branch on presence at the operation that consumes the value.
  */
 import ts from "typescript";
-import { type Fragment, compose, frag, wrap } from "../sourcemap.js";
+import { type Fragment, compose, wrap } from "../sourcemap.js";
 import { DIAGNOSTIC_CODES } from "../diagnostics.js";
 import type { EmitContext } from "./types.js";
 import { diag, isContextParamReference, isValidCelIdentifier, locOf } from "./utils.js";
@@ -63,10 +63,27 @@ export function rejectTopLevelOptional(field: OptionalField, ctx: EmitContext): 
 
 /** `has` accepts identifier selectors only; membership handles other keys. */
 export function presenceOf(field: OptionalField, ctx: EmitContext): Fragment {
-  const receiver = emit(field.receiver, ctx);
+  return presenceOnReceiver(field, emit(field.receiver, ctx));
+}
+
+/** A chain can substitute a bound receiver while retaining the same static field name. */
+export function presenceOnReceiver(field: OptionalField, receiver: Fragment): Fragment {
   return isValidCelIdentifier(field.name)
     ? wrap(compose("has(", receiver, ".", field.name, ")"), locOf(field.access), { synthetic: true })
     : wrap(compose(JSON.stringify(field.name), " in ", receiver), locOf(field.access), { synthetic: true });
+}
+
+/** Negation must group membership because CEL parses a bare `!"key" in map` as `(!"key") in map`. */
+export function absenceOf(field: OptionalField, ctx: EmitContext): Fragment {
+  return absenceOnReceiver(field, emit(field.receiver, ctx));
+}
+
+/** Test absence against the receiver actually emitted by a fused chain. */
+export function absenceOnReceiver(field: OptionalField, receiver: Fragment): Fragment {
+  const presence = presenceOnReceiver(field, receiver);
+  return isValidCelIdentifier(field.name)
+    ? compose("!", presence)
+    : compose("!(", presence, ")");
 }
 
 /** Read text is used only inside a branch where presence has been established. */
@@ -74,9 +91,4 @@ export function guardedRead(field: OptionalField, ctx: EmitContext): Fragment {
   ctx.optionalReadDepth = (ctx.optionalReadDepth ?? 0) + 1;
   try { return emit(field.access, ctx); }
   finally { ctx.optionalReadDepth = (ctx.optionalReadDepth ?? 1) - 1; }
-}
-
-/** A synthetic CEL true/false branch for the absent-field result. */
-export function branchOnPresence(field: OptionalField, present: Fragment, absent: string, ctx: EmitContext): Fragment {
-  return wrap(compose(presenceOf(field, ctx), " ? ", present, " : ", frag(absent, locOf(field.access), { synthetic: true })), locOf(field.access), { synthetic: true });
 }

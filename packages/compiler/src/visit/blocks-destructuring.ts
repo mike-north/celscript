@@ -259,6 +259,9 @@ export function expandDestructuringBinding(
   if (contextReceiver && !validateRootContextDestructuring(pattern, initializer, ctx)) {
     return null;
   }
+  if (!contextReceiver && ts.isObjectBindingPattern(pattern) && !validateNestedOptionalDestructuring(pattern, initializer, ctx)) {
+    return null;
+  }
   const trivialReceiver = contextReceiver
     ? EMPTY_FRAGMENT
     : isTrivialReceiverExpression(initializer)
@@ -315,6 +318,26 @@ export function expandDestructuringBinding(
   }
 
   return bindings;
+}
+
+/** A destructured optional key would read an omitted map member before any use can guard it. */
+function validateNestedOptionalDestructuring(
+  pattern: ts.ObjectBindingPattern,
+  initializer: ts.Expression,
+  ctx: EmitContext,
+): boolean {
+  const receiverType = ctx.checker.getNonNullableType(ctx.checker.getTypeAtLocation(initializer));
+  let valid = true;
+  for (const element of pattern.elements) {
+    const sourceKey = element.propertyName ?? element.name;
+    const key = ts.isIdentifier(sourceKey) || ts.isStringLiteralLike(sourceKey) ? sourceKey.text : null;
+    if (key === null || !((ctx.checker.getPropertyOfType(receiverType, key)?.flags ?? 0) & ts.SymbolFlags.Optional)) continue;
+    const access = isValidCelIdentifier(key) ? `${initializer.getText()}.${key}` : `${initializer.getText()}[${JSON.stringify(key)}]`;
+    ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `Optional field \`${key}\` cannot be destructured because an omitted key has no CEL value. Use \`${access} ?? fallback\` at the consuming expression instead.`, element));
+    valid = false;
+  }
+  return valid;
 }
 
 function validateRootContextDestructuring(

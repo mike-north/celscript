@@ -75,7 +75,7 @@ import {
   validateNullishCoalescingBranches,
 } from "./control-flow.js";
 import { isTrivialReceiverExpression } from "./blocks-destructuring.js";
-import { optionalField, rejectTopLevelOptional, presenceOf, guardedRead } from "./optional-fields.js";
+import { optionalField, rejectTopLevelOptional, presenceOf, absenceOf, guardedRead } from "./optional-fields.js";
 
 export function requireBooleanCondition(
   expr: ts.Expression,
@@ -104,7 +104,7 @@ export function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragmen
         const other = field?.access === unwrapTypeOnlySyntax(node.left) ? node.right : node.left;
         if (field && isNullLiteralExpression(other)) {
           if (rejectTopLevelOptional(field, ctx)) return EMPTY_FRAGMENT;
-          return parenthesizeForContext(wrap(compose("!", presenceOf(field, ctx), " || ", guardedRead(field, ctx), " == null"), locOf(node), { synthetic: true }), node);
+          return parenthesizeForContext(wrap(compose(absenceOf(field, ctx), " || ", guardedRead(field, ctx), " == null"), locOf(node), { synthetic: true }), node);
         }
       }
       ctx.diagnostics.push(
@@ -204,10 +204,10 @@ export function emitBinary(node: ts.BinaryExpression, ctx: EmitContext): Fragmen
         const other = leftField ? node.right : node.left;
         const presence = presenceOf(field, ctx);
         if (ts.isIdentifier(unwrapTypeOnlySyntax(other)) && unwrapTypeOnlySyntax(other).getText() === "undefined") {
-          return parenthesizeForContext(wrap(compose(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "!" : "", presence), locOf(node), { synthetic: true }), node);
+          return parenthesizeForContext(wrap(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? absenceOf(field, ctx) : presence, locOf(node), { synthetic: true }), node);
         }
         const comparison = compose(leftField ? guardedRead(field, ctx) : emit(other, ctx), ` ${celOp} `, leftField ? emit(other, ctx) : guardedRead(field, ctx));
-        return parenthesizeForContext(wrap(compose(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? "" : "!", presence, op === ts.SyntaxKind.EqualsEqualsEqualsToken ? " && " : " || ", comparison), locOf(node), { synthetic: true }), node);
+        return parenthesizeForContext(wrap(compose(op === ts.SyntaxKind.EqualsEqualsEqualsToken ? presence : absenceOf(field, ctx), op === ts.SyntaxKind.EqualsEqualsEqualsToken ? " && " : " || ", comparison), locOf(node), { synthetic: true }), node);
       }
       return wrap(
         compose(emit(node.left, ctx), ` ${celOp} `, emit(node.right, ctx)),

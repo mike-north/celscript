@@ -31,6 +31,16 @@ const records = [
   { a: { f: null, g: { h: null } } },
   { a: { f: 'x', g: { h: 'x' } } },
 ];
+/** These contexts distinguish omission from explicit null and a present value at each guard. */
+const edgeRules = [
+  { type: '{ a: { loop?: string | null } }', rule: 'ctx.a.loop !== "x"', records: [{ a: {} }, { a: { loop: null } }, { a: { loop: 'x' } }], expected: [true, true, false] },
+  { type: '{ a: { loop?: string | null } }', rule: 'ctx.a.loop === undefined', records: [{ a: {} }, { a: { loop: null } }, { a: { loop: 'x' } }], expected: [true, false, false] },
+  { type: '{ a: { loop?: string | null } }', rule: 'ctx.a.loop == null', records: [{ a: {} }, { a: { loop: null } }, { a: { loop: 'x' } }], expected: [true, true, false] },
+  { type: '{ a: { "my-key"?: string | null } }', rule: 'ctx.a["my-key"] !== "x"', records: [{ a: {} }, { a: { 'my-key': null } }, { a: { 'my-key': 'x' } }], expected: [true, true, false] },
+  { type: '{ a: { loop?: { h?: string | null } | null } }', rule: 'ctx.a.loop?.h ?? "d"', records: [{ a: {} }, { a: { loop: null } }, { a: { loop: {} } }, { a: { loop: { h: null } } }, { a: { loop: { h: 'x' } } }], expected: ['d', 'd', 'd', 'd', 'x'] },
+  { type: '{ u: { g?: { h?: string | null } } | null }', rule: 'ctx.u?.g?.h ?? "d"', records: [{ u: null }, { u: {} }, { u: { g: {} } }, { u: { g: { h: null } } }, { u: { g: { h: 'x' } } }], expected: ['d', 'd', 'd', 'd', 'x'] },
+  { type: '{ flag: boolean; a: { f?: string | null } | null; b: { f?: string | null } | null }', rule: '(ctx.flag ? ctx.a : ctx.b)?.f ?? "d"', records: [{ flag: true, a: {}, b: null }, { flag: false, a: null, b: null }, { flag: true, a: { f: null }, b: null }, { flag: false, a: null, b: { f: 'x' } }], expected: ['d', 'd', 'd', 'x'] },
+] as const;
 
 (ready ? describe : describe.skip)("optional field conformance in cel-go", () => {
   let runtime: CelRuntime;
@@ -54,4 +64,30 @@ const records = [
       runtime.release(program.programId);
     });
   }
+  for (const { type, rule, records: inputs, expected } of edgeRules) {
+    it(rule, () => {
+      const source = `import { expr } from "@mike-north/celscript-core"; type Ctx = ${type}; export default expr<Ctx>((ctx) => ${rule});`;
+      const result = compile(source);
+      expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+      const cel = result.zones[0]?.cel;
+      if (cel == null) throw new Error(`No CEL for ${rule}`);
+      const program = runtime.compile(cel);
+      expect('programId' in program).toBe(true);
+      if (!('programId' in program)) return;
+      inputs.forEach((input, index) => {
+        const value = runtime.evaluate(program.programId, input);
+        expect(value.ok).toBe(true);
+        if (value.ok) expect(value.value).toEqual(expected[index]);
+      });
+      runtime.release(program.programId);
+    });
+  }
+  it("rejects every nested optional destructuring form before CEL evaluation", () => {
+    for (const body of ['{ const { f } = ctx.a; return f ?? "d"; }', '{ const { f } = ctx.a; return f === null; }', '{ const { f = "d" } = ctx.a; return f; }']) {
+      const source = `import { expr } from "@mike-north/celscript-core"; type Ctx = { a: { f?: string | null } }; export default expr<Ctx>((ctx) => ${body});`;
+      const result = compile(source);
+      expect(result.diagnostics.some((d) => d.code === 'CEL001' && d.message.includes('ctx.a.f ?? fallback'))).toBe(true);
+      expect(result.zones[0]?.cel).toBeNull();
+    }
+  });
 });
