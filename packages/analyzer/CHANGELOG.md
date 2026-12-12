@@ -1,5 +1,23 @@
 # @mike-north/celscript-analyzer
 
+## 0.2.0
+
+### Minor Changes
+
+- fd70f7d: Decision trees now extract through zero-arg IIFE bodies ending in a `switch`, and IIFE-body `const` declarations support destructuring.
+
+  `(() => { switch (x) { … } })()` is the JavaScript-native spelling of a statement in expression position, and the playground's examples are moving to it. The analyzer's IIFE path previously required a trailing `return` and identifier-only consts; it now supports exactly what zone block bodies support — leading consts (including destructuring, with the same context-alias and per-name expansion rules) and a trailing `return` or `switch`.
+
+### Patch Changes
+
+- Updated dependencies [d52cc99]
+- Updated dependencies [463db86]
+- Updated dependencies [20eaa4b]
+- Updated dependencies [b1f0d01]
+- Updated dependencies [70a5b40]
+- Updated dependencies [492159c]
+  - @mike-north/celscript-compiler@0.3.0
+
 ## 0.1.0
 
 ### Minor Changes

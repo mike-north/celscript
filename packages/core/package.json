@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/celscript-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zone marker and public types for celscript — TypeScript subset that compiles to Google CEL",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",

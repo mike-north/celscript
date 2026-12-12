@@ -1,5 +1,17 @@
 # @mike-north/celscript-ts-plugin
 
+## 0.0.3
+
+### Patch Changes
+
+- Updated dependencies [d52cc99]
+- Updated dependencies [463db86]
+- Updated dependencies [20eaa4b]
+- Updated dependencies [b1f0d01]
+- Updated dependencies [70a5b40]
+- Updated dependencies [492159c]
+  - @mike-north/celscript-compiler@0.3.0
+
 ## 0.0.2
 
 ### Patch Changes

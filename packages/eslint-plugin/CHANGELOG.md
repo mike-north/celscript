@@ -1,5 +1,17 @@
 # @mike-north/celscript-eslint-plugin
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [d52cc99]
+- Updated dependencies [463db86]
+- Updated dependencies [20eaa4b]
+- Updated dependencies [b1f0d01]
+- Updated dependencies [70a5b40]
+- Updated dependencies [492159c]
+  - @mike-north/celscript-compiler@0.3.0
+
 ## 0.1.0
 
 ### Minor Changes
