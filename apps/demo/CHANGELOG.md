@@ -1,5 +1,32 @@
 # @mike-north/celscript-demo
 
+## 0.0.3
+
+### Patch Changes
+
+- e8ad3c6: Collapse the playground to a single expression-only authoring mode. The
+  Expression / Function-body toggle is gone; statement-oriented snippets are
+  authored as a zero-arg IIFE (`(() => { … })()`), which is itself the
+  expression a user would write to use those statements in an expression slot.
+  Typing a bare statement now surfaces one targeted message and a one-click
+  "Wrap in IIFE" affordance instead of a cascade of compile errors.
+
+  The language is unchanged — block-bodied zones remain fully supported for
+  pro-code authors; this is a demo-surface change only.
+
+- Updated dependencies [fd70f7d]
+- Updated dependencies [d52cc99]
+- Updated dependencies [463db86]
+- Updated dependencies [20eaa4b]
+- Updated dependencies [b1f0d01]
+- Updated dependencies [70a5b40]
+- Updated dependencies [492159c]
+- Updated dependencies [667f6ca]
+  - @mike-north/celscript-analyzer@0.2.0
+  - @mike-north/celscript-compiler@0.3.0
+  - @mike-north/celscript-explain@0.2.0
+  - @mike-north/celscript-core@0.1.1
+
 ## 0.0.2
 
 ### Patch Changes

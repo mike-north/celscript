@@ -1,5 +1,42 @@
 # @mike-north/celscript-compiler
 
+## 0.3.0
+
+### Minor Changes
+
+- d52cc99: Optional chains and `??` over trivial receivers lower to guarded ternaries with no `cel.bind`; non-trivial roots bind once instead of once per `?.`.
+  - `ctx.user?.role === "admin"` now compiles to `(user == null ? null : user.role) == "admin"` instead of `cel.bind(__t1, user, __t1 == null ? null : __t1.role) == "admin"`.
+  - `ctx.name ?? "anon"` compiles to `name == null ? "anon" : name`.
+  - The seam-fused `a?.b ?? d` compiles to `a == null ? d : (a.b == null ? d : a.b)`.
+  - A non-trivial root (e.g. a ternary or `??` receiver) keeps exactly **one** bind — `cel.bind(__t1, E, __t1 == null ? null : (__t1.x == null ? null : __t1.x.y))` — because the bound `__tN` is itself a trivial receiver for the rest of the chain.
+
+  The bind existed to avoid re-evaluating the receiver; CEL is side-effect-free, so repeating a trivial receiver in the guard is free, and the synthetic `__tN` names — meaningless to anyone auditing the emitted CEL — disappear from the common cases. Zones whose only bind-producing forms were chains over plain fields no longer require the `cel.bind` bindings extension at all. Bare guarded ternaries are parenthesized in operand positions whose operator binds at least as tightly (the same context-tier rule as inlined helper bodies), and sourcemaps attribute every repeated receiver occurrence to the receiver's source range.
+
+- b1f0d01: Add `@mike-north/celscript-explain`: deterministic, template-based human-readable explanations of celscript zones.
+
+  A new package walks a zone's TypeScript expression body and renders it as plain language for non-technical reviewers — e.g. `["admin", "super-admin"].includes(user.role)` explains as `` `user.role` is either `"admin"` or `"super-admin"` ``. The explanation is a two-level clause/phrase tree: `explainZone(zone, checker)` / `explainSource(source)` produce the tree, and `renderOutline` / `renderSentence` turn it into a neutral block/inline-run form a UI or CLI can present. Explanation is opt-in and reuses the compiler's existing `ts.Program`/`TypeChecker`, so it adds no cost to the compile path.
+
+  Every construct is either explained by a template or explicitly bailed (an opaque clause carrying the raw source, or an inline code phrase) — there is no state where the explanation is wrong, and every simplification (e.g. an `a?.b ?? d` fallback glossed as "if not set", `.every` being vacuously true on an empty list) is recorded as a marker in the tree. A conformance corpus maps every lowering construct in `spec/20-lowering.md` to a covered fixture or an explicit intentional bail, so adding a lowering without accounting for it fails the build.
+
+  The compiler now exports the shared type-dispatch recognizers (string- vs array-receiver classification, branded-type detection, etc.) it already used internally, plus `createZoneProgram` and `extractZones`, so the explain walker classifies receivers identically to the emitter and cannot drift from it. These are additive exports; compilation behavior is unchanged.
+
+- 70a5b40: Emitted CEL is substantially smaller and reads closer to the source: identity binds are elided and trivial celFn arguments are substituted.
+  - **Identity-bind elision**: `cel.bind(N, N, body)` — the shape every context destructure produces (`const { user, req } = ctx`), as well as same-name const aliases (`const user = ctx.user`) and same-name IIFE/helper arguments — now emits `body` directly. The initializer is an outer-scope reference to the very name being bound, so the wrapper never changed the value.
+  - **Trivial-argument substitution**: a `celFn` call whose argument is a trivial expression (identifier / static member chain — re-evaluation is free in side-effect-free CEL) now inlines by substituting the parameter references for the argument text instead of binding: `isAdmin(ctx.user)` with `celFn((u) => u.role === "admin")` lowers to `user.role == "admin"`. The tail-call fold's inlined predicate parameters get the same treatment (`items.exists(head, head > 2)` instead of `items.exists(head, cel.bind(n, head, n > 2))`). Inner constructs that rebind the name (macro callbacks, consts, nested helper binds) mask the substitution, and parameter names stay validated regardless of call sites.
+  - **Operand parenthesization**: when an inlined bare body lands where the helper call was an operand and its loosest top-level operator binds no tighter than the surrounding operator, it is parenthesized — `isElevated(ctx.user) && c` with body `a || b` lowers to `(a || b) && c`.
+  - **Sourcemaps**: substituted occurrences map to the call-site argument's source range (the argument is the value source); helper-body fragments keep their helper-file attribution.
+
+  Non-trivial arguments and renamed bindings keep their `cel.bind` exactly as before. Outputs for zones without destructures/helpers are byte-identical.
+
+- 492159c: Guard optional record fields at comparison and coalesce sites so omitted fields remain distinct from explicit null. Guards now cover every optional step in a fused chain, including non-trivial receivers and keys that require CEL membership syntax. Bare optional reads and destructuring of optional keys at any depth now reject instead of emitting CEL that can fail on an absent value. Migrate top-level optional fields into a required record, or supply a defined `T | null` value before evaluation; use a comparison or `??` fallback for nested optional reads.
+
+### Patch Changes
+
+- 463db86: Export `COMPILER_VERSION` string sourced from package.json so consumers can report the exact compiler release that produced a given CEL output.
+- 20eaa4b: Export `CORE_AMBIENT_DTS` from the compiler package so authoring surfaces (demo editor, LSP plugin, ESLint plugin) can register the exact ambient module text the compiler type-checks against, eliminating spurious TS diagnostics caused by stale or incomplete local copies.
+- Updated dependencies [667f6ca]
+  - @mike-north/celscript-core@0.1.1
+
 ## 0.2.0
 
 ### Minor Changes

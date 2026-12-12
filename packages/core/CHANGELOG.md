@@ -1,5 +1,11 @@
 # @mike-north/celscript-core
 
+## 0.1.1
+
+### Patch Changes
+
+- 667f6ca: Make the `size()` JavaScript reference helper count string Unicode code points, matching CEL `size(string)` behavior for astral-plane characters.
+
 ## 0.1.0
 
 ### Minor Changes
