@@ -125,18 +125,17 @@ describe("TS-only diagnostic templates compile without celscript errors", () => 
 // ---------------------------------------------------------------------------
 
 describe("new template spot-checks (spec-derived CEL assertions)", () => {
-  it("obj-destructure-rename: rename + default lowers to null-check ternary cel.bind", () => {
+  it("obj-destructure-rename: optional tier fallback reads only a present field", () => {
     const { result } = compileTemplate("obj-destructure-rename");
     const cel = result.zones[0]?.cel;
-    // spec/20-lowering.md §20.5 Destructuring bindings — renamed + defaulted:
-    //   `const { tier: label = "free" } = ctx.user`
-    //   → cel.bind(user, user,
-    //       cel.bind(label, user.tier == null ? "free" : user.tier, label == "enterprise"))
+    // spec/20-lowering.md Optional fields — the `??` use site guards omission:
+    //   `const label = ctx.user.tier ?? "free"`
+    //   → cel.bind(label, has(user.tier) && user.tier != null ? user.tier : "free", label == "enterprise")
     //
     // The synthesizer strips `ctx.` to `user` (trivial receiver), so the CEL
     // uses `user.tier` not `ctx.user.tier`.
     expect(cel).toBeTruthy();
-    expect(cel).toContain('cel.bind(label, user.tier == null ? "free" : user.tier');
+    expect(cel).toContain('cel.bind(label, has(user.tier) && user.tier != null ? user.tier : "free"');
     expect(cel).toContain('label == "enterprise"');
   });
 

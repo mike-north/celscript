@@ -8,7 +8,7 @@ Write policies, predicates, and side-effect-free expressions as **typed TypeScri
 import { expr } from "@mike-north/celscript-core";
 
 export type Context = {
-  user?: { role?: string; tags?: string[] };
+  user: { role?: string; tags?: string[] } | null;
   req: { method: string };
   defaults: { role: string };
 };
@@ -23,8 +23,8 @@ export default expr<Context>(
 compiles to
 
 ```cel
-(user == null ? defaults.role : (user.role == null ? defaults.role : user.role)) == "admin" ||
-(req.method == "GET" && (user == null ? [] : (user.tags == null ? [] : user.tags)).exists(t, t == "reader"))
+(user == null ? defaults.role : (has(user.role) && user.role != null ? user.role : defaults.role)) == "admin" ||
+(req.method == "GET" && (user == null ? [] : (has(user.tags) && user.tags != null ? user.tags : [])).exists(t, t == "reader"))
 ```
 
 ## Packages

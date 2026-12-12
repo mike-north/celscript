@@ -59,6 +59,7 @@ import {
   emit,
   interleaveJoin,
 } from "./emit.js";
+import { optionalField, absenceOf, presenceOnReceiver, absenceOnReceiver, guardedRead, rejectTopLevelOptional } from "./optional-fields.js";
 import {
   emitWithBindingsAround,
   expandDestructuringBinding,
@@ -703,6 +704,11 @@ export function emitOptionalChain(
   top: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   ctx: EmitContext
 ): Fragment {
+  if (optionalField(top, ctx, true)) {
+    ctx.diagnostics.push(diag(DIAGNOSTIC_CODES.DISALLOWED_SYNTAX,
+      `A bare optional field read can produce undefined in JavaScript but has no CEL value for absence. Use \`${top.getText()} ?? fallback\` or narrow the receiver and field with \`!== undefined\` before a plain read.`, top));
+    return EMPTY_FRAGMENT;
+  }
   const steps: ChainStep[] = [];
   let cursor: ts.Node = top;
   while (
@@ -774,11 +780,21 @@ export function emitOptionalChainWithFallback(
     ctx.diagnostics.push(rootContextOptionalChainDiagnostic(top, ctx));
     return EMPTY_FRAGMENT;
   }
-  const receiver = emit(cursor as ts.Expression, ctx);
+  const rootField = optionalField(cursor as ts.Expression, ctx);
+  if (rootField && rejectTopLevelOptional(rootField, ctx)) return EMPTY_FRAGMENT;
+  // An absent optional receiver short-circuits before either the chain guard
+  // or its final field access, matching JavaScript's `?.`/`??` seam.
+  const receiver = rootField ? guardedRead(rootField, ctx) : emit(cursor as ts.Expression, ctx);
   const cheap = isTrivialReceiverExpression(cursor as ts.Expression);
+  if (rootField) ctx.optionalReadDepth = (ctx.optionalReadDepth ?? 0) + 1;
+  let chain: Fragment;
+  try { chain = buildChainWithFallback(receiver, steps, fallback, ctx, cheap); }
+  finally { if (rootField) ctx.optionalReadDepth = (ctx.optionalReadDepth ?? 1) - 1; }
   return parenthesizeForContext(
     wrap(
-      buildChainWithFallback(receiver, steps, fallback, ctx, cheap),
+      rootField
+        ? compose(absenceOf(rootField, ctx), " ? ", fallback, " : (", chain, ")")
+        : chain,
       locOf(outerNode),
       { synthetic: true },
     ),
@@ -800,13 +816,13 @@ function buildChainWithFallback(
   if (!step) return receiver;
   if (step.optional) {
     if (cheapReceiver) {
-      const innerRaw = buildChainWithFallback(
-        applyStep(receiver, step),
-        rest,
-        fallback,
-        ctx,
-        true,
-      );
+      const access = applyStep(receiver, step);
+      const field = optionalField(step.accessNode, ctx, true);
+      const innerRaw = field
+        ? rest.length === 0
+          ? compose(presenceOnReceiver(field, receiver), " && ", access, " != null ? ", access, " : ", fallback)
+          : compose(absenceOnReceiver(field, receiver), " ? ", fallback, " : (", buildChainWithFallback(access, rest, fallback, ctx, true), ")")
+        : buildChainWithFallback(access, rest, fallback, ctx, true);
       const inner =
         celLoosestTopLevelTier(innerRaw.cel) === 0
           ? compose("(", innerRaw, ")")
@@ -818,13 +834,14 @@ function buildChainWithFallback(
       );
     }
     const name = freshBindName(ctx);
-    const innerRaw = buildChainWithFallback(
-      applyStep(frag(name, locOf(step.accessNode), { synthetic: true }), step),
-      rest,
-      fallback,
-      ctx,
-      true,
-    );
+    const boundReceiver = frag(name, locOf(step.accessNode), { synthetic: true });
+    const access = applyStep(boundReceiver, step);
+    const field = optionalField(step.accessNode, ctx, true);
+    const innerRaw = field
+      ? rest.length === 0
+        ? compose(presenceOnReceiver(field, boundReceiver), " && ", access, " != null ? ", access, " : ", fallback)
+        : compose(absenceOnReceiver(field, boundReceiver), " ? ", fallback, " : (", buildChainWithFallback(access, rest, fallback, ctx, true), ")")
+      : buildChainWithFallback(access, rest, fallback, ctx, true);
     const inner =
       celLoosestTopLevelTier(innerRaw.cel) === 0
         ? compose("(", innerRaw, ")")

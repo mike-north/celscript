@@ -152,6 +152,7 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 |---|---|
 | Optional chaining `a?.b`, `a?.[i]`, chains | Supported (P3 + P5), except direct strict `null` comparisons — see [Optional chain limitations](#optional-chain-limitations) |
 | Nullish coalescing `a ?? d` | Supported |
+| Optional object field reads | Supported at comparison and `??` sites when the receiver is addressable by CEL `has()` or map membership. Every declared optional step in a fused chain needs its own presence guard. A read whose flow-narrowed type excludes `undefined` after a declared optional type included it is a plain read: TypeScript has proved presence, and CEL `&&`/ternary short-circuiting preserves that proof. A bare read that can still be absent (including an optional-chain result) and an optional top-level field MUST reject with `CEL001`. A top-level variable has no presence-test expression. |
 | Optional chain + `??` seam (`a?.b ?? d`) | Supported (fused — see [`20-lowering.md`](./20-lowering.md)) |
 | Optional call `a?.()` | **Rejected** — celscript does not allow arbitrary calls; no shape to short-circuit |
 | `((p1, p2, …) => body)(a1, a2, …)` (IIFE) | Supported with limitations (no rest params, no defaults; object/array destructuring is accepted on parameters per [§ Destructuring bindings](#destructuring-bindings)) |
@@ -254,13 +255,15 @@ The implementation MUST reject `=== null` and `!== null` when either operand is 
 
 Destructuring is accepted in `const` declarations and IIFE parameters. The pattern is expanded at compile time into a sequence of `cel.bind` steps — one per bound name. The full lowering is normative in [`20-lowering.md` § 20.5 Destructuring bindings](./20-lowering.md#destructuring-bindings).
 
+An object pattern over any receiver MUST reject a declared optional key with `CEL001`, whether or not the binding has a default. Expansion reads the key before any consuming expression can guard its absence, while JavaScript would bind `undefined`. Use a guarded read such as `ctx.a.f ?? fallback` at the consuming expression.
+
 Supported sub-shapes:
 
 | Form | Notes |
 |---|---|
 | `const { a, b } = OBJ;` | Flat object pattern. Names enter scope at rule 3 of [§ 10.7](#107-identifiers-and-bindings). When `OBJ` is the bound context parameter, each source key MUST be a valid CEL identifier so it can lower to a bare field name. |
 | `const { a: renamed } = OBJ;` | Property rename — `renamed` is the bound name, `OBJ.a` is the source. |
-| `const { a = D } = OBJ;` | Default value — supported only when the source property type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the source property's CEL value family because the default lowers to a CEL conditional. |
+| `const { a = D } = OBJ;` | Default value — supported only for a required source property whose type does not include `null`; nullable sources emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the source property's CEL value family because the default lowers to a CEL conditional. |
 | `const [a, b] = ARR;` | Positional array pattern. For statically known tuples, every non-defaulted slot MUST be an in-range required tuple element. |
 | `const [a, , c] = ARR;` | Holes (omitted slots) are skipped; indices are preserved (`c` reads slot 2). For statically known tuples, named non-defaulted slots MUST still be in-range required elements. |
 | `const [a = D] = ARR;` | Default value with `size()`-guarded access — supported only when the element type does not include `null`; nullable elements emit `DISALLOWED_SYNTAX` because JavaScript preserves explicit `null` but the portable CEL missing-value guard uses `null`. `D` MUST share the element's CEL value family because the default lowers to a CEL conditional. |
@@ -274,6 +277,7 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 | `const [head, ...tail] = arr;` (array rest, outside the tail-call recursion lift) | `DESTRUCTURE_REST_UNSUPPORTED` (`CEL016`) | Access slots individually, or use the tail-call lift (see [`90-future-work.md § 90.3`](./90-future-work.md#903-tail-call-recursion--iteration-fold)) |
 | `const { a: { b } } = obj;` (nested) | `DESTRUCTURE_NESTED_UNSUPPORTED` (`CEL017`) | Two flat `const` declarations |
 | `const { [k]: v } = obj;` (computed key) | `DESTRUCTURE_COMPUTED_KEY` (`CEL018`) | `const v = obj[k];` |
+| `const { a } = obj;` or `const { a = D } = obj;` where `a` is declared optional | `DISALLOWED_SYNTAX` (`CEL001`) | Read `obj.a ?? fallback` at the consuming expression |
 | `const { a = D } = obj;` / `const [a = D] = arr;` where the source property or element can be `null` | `DISALLOWED_SYNTAX` | Handle `null` explicitly before destructuring, or remove `null` from the source type |
 | `const [first] = ctx;` where `ctx` is the bound context parameter | `DISALLOWED_SYNTAX` | Destructure a list field, e.g. `const [first] = ctx.items;` |
 | `const { "weird-key": v } = ctx;` where `ctx` is the bound context parameter and the key is not a valid CEL identifier | `DISALLOWED_SYNTAX` | Use an identifier-safe context field, or access the non-identifier key through a real field value first |

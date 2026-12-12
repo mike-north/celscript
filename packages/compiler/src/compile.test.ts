@@ -3126,6 +3126,68 @@ describe("compile — optional chaining (Tier 3 batch M)", () => {
 });
 
 describe("compile — nullish coalescing (Tier 3 batch M)", () => {
+  it("emits plain reads after TypeScript narrows an optional property to present", () => {
+    const type = '{ a: { f?: string | null } }';
+    expect(celOfTyped(type, 'ctx.a.f !== undefined && ctx.a.f !== null && ctx.a.f.startsWith("x")')).toBe('has(a.f) && a.f != null && a.f.startsWith("x")');
+    expect(celOfTyped(type, 'ctx.a.f !== undefined ? ctx.a.f ?? "n" : "d"')).toBe('has(a.f) ? (a.f == null ? "n" : a.f) : "d"');
+  });
+  it("rejects if-return blocks, which are outside the supported block shape", () => {
+    const result = compileTyped('{ a: { f?: string | null } }', '{ if (ctx.a.f !== undefined) return ctx.a.f ?? "n"; return "d"; }');
+    expect(result.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX)).toBe(true);
+    expect(result.zones[0]?.cel).toBeNull();
+  });
+  it("preserves absent and explicit null at optional member use sites", () => {
+    const type = '{ a: { f?: string | null; g: { h?: string | null } | null } }';
+    expect(celOfTyped(type, 'ctx.a.f ?? "d"')).toBe('has(a.f) && a.f != null ? a.f : "d"');
+    expect(celOfTyped(type, 'ctx.a.f !== ""')).toBe('!has(a.f) || a.f != ""');
+    expect(celOfTyped(type, 'ctx.a.f === null')).toBe('has(a.f) && a.f == null');
+    expect(celOfTyped(type, '(ctx.a.f === null) === true')).toBe('(has(a.f) && a.f == null) == true');
+    expect(celOfTyped(type, 'ctx.a.f === null === true')).toBe('(has(a.f) && a.f == null) == true');
+    expect(celOfTyped(type, 'ctx.a.f === undefined')).toBe('!has(a.f)');
+    expect(celOfTyped(type, 'ctx.a.f == null')).toBe('!has(a.f) || a.f == null');
+    expect(celOfTyped(type, '"f" in ctx.a')).toBe('has(a.f)');
+    expect(celOfTyped(type, 'ctx.a["f"] ?? "d"')).toBe('has(a.f) && a["f"] != null ? a["f"] : "d"');
+    expect(celOfTyped(type, 'ctx.a.g?.h ?? "d"')).toBe('a.g == null ? "d" : (has(a.g.h) && a.g.h != null ? a.g.h : "d")');
+    expect(celOfTyped('{ a: { g?: { h?: string | null } } }', 'ctx.a.g?.h ?? "d"')).toBe('!has(a.g) ? "d" : (a.g == null ? "d" : (has(a.g.h) && a.g.h != null ? a.g.h : "d"))');
+  });
+  it("groups negated presence for keys that require CEL membership", () => {
+    const type = '{ a: { loop?: string | null; "my-key"?: string | null } }';
+    expect(celOfTyped(type, 'ctx.a.loop !== "x"')).toBe('!("loop" in a) || a["loop"] != "x"');
+    expect(celOfTyped(type, 'ctx.a.loop === undefined')).toBe('!("loop" in a)');
+    expect(celOfTyped(type, 'ctx.a.loop == null')).toBe('!("loop" in a) || a["loop"] == null');
+    expect(celOfTyped(type, 'ctx.a["my-key"] !== "x"')).toBe('!("my-key" in a) || a["my-key"] != "x"');
+    expect(celOfTyped('{ a: { loop?: { h?: string | null } | null } }', 'ctx.a.loop?.h ?? "d"')).toBe('!("loop" in a) ? "d" : (a["loop"] == null ? "d" : (has(a["loop"].h) && a["loop"].h != null ? a["loop"].h : "d"))');
+  });
+  it("guards optional fields at every fused chain step", () => {
+    expect(celOfTyped('{ u: { g?: { h?: string } } | null }', 'ctx.u?.g?.h ?? "d"')).toBe('u == null ? "d" : (!has(u.g) ? "d" : (u.g == null ? "d" : (has(u.g.h) && u.g.h != null ? u.g.h : "d")))');
+    expect(celOfTyped('{ flag: boolean; a: { f?: string } | null; b: { f?: string } | null }', '(ctx.flag ? ctx.a : ctx.b)?.f ?? "d"')).toBe('cel.bind(__t1, (flag ? a : b), __t1 == null ? "d" : (has(__t1.f) && __t1.f != null ? __t1.f : "d"))');
+  });
+  it("rejects optional keys in nested object destructuring", () => {
+    for (const body of ['{ const { f } = ctx.a; return f ?? "d"; }', '{ const { f } = ctx.a; return f === null; }', '{ const { f = "d" } = ctx.a; return f; }']) {
+      const result = compileTyped('{ a: { f?: string | null } }', body);
+      expect(result.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX && d.message.includes('ctx.a.f ?? fallback'))).toBe(true);
+      expect(result.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects absent top-level optional fields without a CEL presence test", () => {
+    for (const body of ['ctx.f', 'ctx.f ?? "d"', 'ctx["f"] ?? "d"', 'ctx.f !== ""', '(() => { const { f } = ctx; return f ?? "d"; })()']) {
+      const result = compileTyped('{ f?: string | null }', body);
+      expect(result.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX && d.message.includes('top-level'))).toBe(true);
+      expect(result.zones[0]?.cel).toBeNull();
+    }
+  });
+  it("rejects a bare nested optional value without an operation that can preserve absence", () => {
+    for (const body of ['ctx.a.f', 'ctx.a["f"]', 'ctx.a.g?.h']) {
+      const result = compileTyped('{ a: { f?: string; g: { h?: string } | null } }', body);
+      expect(result.diagnostics.some((d) =>
+        d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX &&
+        d.message.includes('optional field') &&
+        d.message.includes(`${body} ?? fallback`) &&
+        d.message.includes('!== undefined')
+      )).toBe(true);
+      expect(result.zones[0]?.cel).toBeNull();
+    }
+  });
   it("lowers `a ?? d` to cel.bind with a null check", () => {
     expect(celOf('ctx.name ?? "anon"')).toBe(
       'name == null ? "anon" : name'
@@ -3147,11 +3209,11 @@ describe("compile — nullish coalescing (Tier 3 batch M)", () => {
     );
   });
   it("accepts typed nullish coalescing with compatible fallback result types", () => {
-    expect(celOfTyped("{ name?: string }", 'ctx.name ?? "anon"')).toBe(
+    expect(celOfTyped("{ name: string | null }", 'ctx.name ?? "anon"')).toBe(
       'name == null ? "anon" : name'
     );
     // `0` is a ternary branch value (not comparison/bitwise/index/int()-arg) → double.
-    expect(celOfTyped("{ count?: number }", "ctx.count ?? 0")).toBe(
+    expect(celOfTyped("{ count: number | null }", "ctx.count ?? 0")).toBe(
       "count == null ? 0.0 : count"
     );
   });
@@ -4622,7 +4684,7 @@ describe("compile — destructuring bindings (#8)", () => {
 
     it("rejects object defaults whose family cannot share the generated CEL conditional type", () => {
       const r = compileTypedBlock(
-        "{ obj: { a?: number } }",
+        "{ obj: { a: number } }",
         `  const { a = "zero" } = ctx.obj;\n  return a;`
       );
       expect(
@@ -4636,11 +4698,12 @@ describe("compile — destructuring bindings (#8)", () => {
       expect(r.zones[0]?.cel).toBeNull();
     });
 
-    it("allows object destructuring defaults when the source cannot be null", () => {
-      // `5` is a ternary branch value → double; `1` is arithmetic → double.
+    it("allows object destructuring defaults on a required non-null source", () => {
+      // A required source cannot be omitted in a well-typed context; the
+      // conditional still keeps the default and source in one CEL family.
       expect(
         celOfTypedBlock(
-          "{ obj: { a?: number } }",
+          "{ obj: { a: number } }",
           `  const { a = 5 } = ctx.obj;\n  return a + 1;`,
         )
       ).toBe("cel.bind(a, obj.a == null ? 5.0 : obj.a, a + 1.0)");
@@ -8780,8 +8843,8 @@ describe("compile — CEL reserved words as identifiers (CEL024)", () => {
   });
 
   it("lowers reserved-word member steps in optional chains to index access", () => {
-    expect(celOfTyped("{ obj?: { loop?: string } }", 'ctx.obj?.loop ?? ""')).toBe(
-      'obj == null ? "" : (obj["loop"] == null ? "" : obj["loop"])',
+    expect(celOfTyped("{ obj: { loop?: string } | null }", 'ctx.obj?.loop ?? ""')).toBe(
+      'obj == null ? "" : ("loop" in obj && obj["loop"] != null ? obj["loop"] : "")',
     );
   });
 
@@ -8799,17 +8862,17 @@ describe("compile — CEL reserved words as identifiers (CEL024)", () => {
 
 describe("compile — synthetic bind names avoid user identifiers", () => {
   it("skips user identifiers named __tN (regression: `?? __t1` fallback was captured by the synthetic bind and evaluated to the wrong value)", () => {
-    // JS: with `user` absent, (undefined ?? "guest") === "guest" → true.
+    // JS: with `user` null, (undefined ?? "guest") === "guest" → true.
     // Before the fix the synthetic optional-chain bind reused `__t1`, so the
     // fallback read the synthetic (null) instead of the user's "guest",
     // and the compiled CEL evaluated to false — a silent P1 violation.
     expect(
       celOfTyped(
-        "{ user?: { role?: string } }",
+        "{ user: { role?: string } | null }",
         '{ const __t1 = "guest"; return (ctx.user?.role ?? __t1) === "guest"; }',
       ),
     ).toBe(
-      'cel.bind(__t1, "guest", (user == null ? __t1 : (user.role == null ? __t1 : user.role)) == "guest")',
+      'cel.bind(__t1, "guest", (user == null ? __t1 : (has(user.role) && user.role != null ? user.role : __t1)) == "guest")',
     );
   });
 
@@ -8839,7 +8902,7 @@ describe("compile — synthetic bind names avoid user identifiers", () => {
       return r.zones[0].cel;
     })();
     expect(cel).toBe(
-      'cel.bind(__t1, "d", u.x == null ? __t1 : (u.x.y == null ? __t1 : u.x.y))',
+      'cel.bind(__t1, "d", !has(u.x) ? __t1 : (u.x == null ? __t1 : (has(u.x.y) && u.x.y != null ? u.x.y : __t1)))',
     );
   });
 });
@@ -9263,39 +9326,39 @@ describe("compile — optional chains and ?? over trivial receivers drop their b
   // bind; the bound __tN is itself trivial, so the rest of the chain is
   // bind-free.
   it("lowers a trivial-receiver optional chain to a guarded ternary", () => {
-    expect(celOfTyped("{ user?: { role?: string } }", "ctx.user?.role")).toBe(
+    expect(celOfTyped("{ user: { role: string } | null }", "ctx.user?.role")).toBe(
       "user == null ? null : user.role",
     );
   });
   it("parenthesizes the ternary in operand position", () => {
     expect(
-      celOfTyped("{ user?: { role?: string } }", 'ctx.user?.role === "admin"'),
+      celOfTyped("{ user: { role: string } | null }", 'ctx.user?.role === "admin"'),
     ).toBe('(user == null ? null : user.role) == "admin"');
   });
   it("nests multi-step chains without binds", () => {
     expect(
-      celOfTyped("{ a?: { b?: { c?: string } } }", "ctx.a?.b?.c"),
+      celOfTyped("{ a: { b: { c: string } | null } | null }", "ctx.a?.b?.c"),
     ).toBe("a == null ? null : (a.b == null ? null : a.b.c)");
   });
   it("fuses the ?? seam without binds for trivial receivers", () => {
     expect(
-      celOfTyped("{ user?: { role?: string } }", '(ctx.user?.role ?? "guest") === "guest"'),
+      celOfTyped("{ user: { role?: string } | null }", '(ctx.user?.role ?? "guest") === "guest"'),
     ).toBe(
-      '(user == null ? "guest" : (user.role == null ? "guest" : user.role)) == "guest"',
+      '(user == null ? "guest" : (has(user.role) && user.role != null ? user.role : "guest")) == "guest"',
     );
   });
   it("lowers plain ?? over a trivial LHS to a guarded ternary", () => {
     expect(
-      celOfTyped("{ name?: string }", 'ctx.name ?? "anon"'),
+      celOfTyped("{ name: string | null }", 'ctx.name ?? "anon"'),
     ).toBe('name == null ? "anon" : name');
     expect(
-      celOfTyped("{ name?: string }", '(ctx.name ?? "anon") === "anon"'),
+      celOfTyped("{ name: string | null }", '(ctx.name ?? "anon") === "anon"'),
     ).toBe('(name == null ? "anon" : name) == "anon"');
   });
   it("keeps a single bind for non-trivial roots; the rest of the chain stays bind-free", () => {
     expect(
       celOfTyped(
-        "{ flag: boolean; a?: { x?: { y?: string } }; b?: { x?: { y?: string } } }",
+        "{ flag: boolean; a: { x: { y: string } | null } | null; b: { x: { y: string } | null } | null }",
         "(ctx.flag ? ctx.a : ctx.b)?.x?.y",
       ),
     ).toBe(
@@ -9316,7 +9379,7 @@ describe("compile — seam fusion with leading non-optional steps stays bind-fre
         'ctx.user.profile?.name ?? "anon"',
       ),
     ).toBe(
-      'user.profile == null ? "anon" : (user.profile.name == null ? "anon" : user.profile.name)',
+      '!has(user.profile) ? "anon" : (user.profile == null ? "anon" : (has(user.profile.name) && user.profile.name != null ? user.profile.name : "anon"))',
     );
   });
 });

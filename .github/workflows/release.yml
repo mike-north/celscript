@@ -5,7 +5,9 @@
 #   2. If unreleased changesets exist, it opens (or updates) a PR titled
 #      "Version Packages" that bumps versions and consumes the changesets.
 #   3. When that PR merges, no changesets remain — the action runs
-#      `pnpm release` (build + `changeset publish`) and pushes tags.
+#      `pnpm release` (0.x release guard + build + `changeset publish`)
+#      and pushes tags. The guard fails the publish if any package
+#      version is not 0.x.
 #
 # Publishing target: GitHub Packages (https://npm.pkg.github.com), scope
 # @mike-north. Auth uses the workflow's GITHUB_TOKEN — no extra secret

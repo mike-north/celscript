@@ -128,7 +128,7 @@ describe("synthesizeZone — end-to-end compile", () => {
 
   it("optional chaining lowers to the bind form", () => {
     const zone = synthesizeZone({
-      context: `type Context = { user?: { role?: string }; defaults: { role: string } };`,
+      context: `type Context = { user: { role?: string } | null; defaults: { role: string } };`,
       body: `(user?.role ?? defaults.role) === "admin"`,
     });
     // The destructured `user` and `defaults` collapse to bare names; the
@@ -137,7 +137,7 @@ describe("synthesizeZone — end-to-end compile", () => {
     // compiler preserves the grouping in the CEL output to match
     // precedence faithfully (spec § 20.2 — operators pass through).
     expect(celOf(zone)).toBe(
-      `(user == null ? defaults.role : (user.role == null ? defaults.role : user.role)) == "admin"`,
+      `(user == null ? defaults.role : (has(user.role) && user.role != null ? user.role : defaults.role)) == "admin"`,
     );
   });
 

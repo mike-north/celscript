@@ -88,7 +88,7 @@ const optionalChainFallback: Template = {
     "Null-safe access with a default. The compiler fuses ?. and ?? into one guarded chain — the body and CEL line up.",
   kind: "valid",
   context: `export type Context = {
-  user?: { role?: string };
+  user: { role?: string } | null;
   defaults: { role: string };
 };`,
   // The destructured `user` and `defaults` collapse to bare names in the
@@ -332,11 +332,11 @@ const abacTiered: Template = {
 };
 
 // ---------------------------------------------------------------------------
-// New templates — cover the TS subset not shown above.
+// Examples for supported forms that complement the simpler templates above.
 //
-// Ordering follows the same ascending-complexity convention. Each template
-// targets one or more celscript features from the campaign's coverage list:
-//   A  Object destructuring with rename + default in a const
+// Ordering follows ascending complexity. Each template illustrates a
+// distinct source form and its lowering boundary:
+//   A  Optional field fallback bound in a const
 //   B  Array destructuring with a skipped slot (hole) and a default value
 //   C  Branded constructors — timestamp / duration / bytes
 //   D  Nested macros — .some whose predicate body contains .every
@@ -344,40 +344,23 @@ const abacTiered: Template = {
 //   F  IIFE with object-destructured parameter
 // ---------------------------------------------------------------------------
 
-// A — Object destructuring with rename and default.
+// A — Optional field fallback bound under a local name.
 //
-// `const { tier: label = "free" } = ctx.user;` shows three features at once:
-//   - renaming the property to a different binding name (tier → label)
-//   - providing a default that fires when the property is absent / null
-//   - composing the result in a downstream comparison
-//
-// `ctx.user` is used as the initializer (rather than the bare `user` that
-// the synthesizer already destructures from ctx) because the compiler
-// emits a *destructuring* initializer during the binding-collection phase
-// (`expandDestructuringBinding` in `packages/compiler/src/visit.ts`),
-// before the surrounding `cel.bind` chain registers prior names in
-// `boundIdentifiers`. Flat `const x = user.tier;` works because that path
-// doesn't pre-emit the initializer — only destructuring patterns do. The
-// `ctx.<key>` form always resolves cleanly (the context parameter is
-// always in scope), so we use it as the receiver for destructuring even
-// though authors can write the bare form elsewhere.
-//
-// Lowers to:
-//   cel.bind(user, user,
-//     cel.bind(label, user.tier == null ? "free" : user.tier,
-//       label == "enterprise"))
+// The fallback belongs at the field use site: destructuring an optional
+// key would read it before omission can be tested. A present null also
+// selects the fallback, as JavaScript's nullish coalescing does.
 const objDestructureRename: Template = {
   id: "obj-destructure-rename",
-  name: "Object destructuring — rename + default",
+  name: "Optional tier fallback",
   complexity: 3,
   description:
-    "`const { tier: label = 'free' } = ctx.user` renames and defaults in one step; lowers to a null-check ternary cel.bind.",
+    "`const label = ctx.user.tier ?? 'free'` handles an omitted or null tier before comparing the label.",
   kind: "valid",
   context: `export type Context = {
   user: { tier?: string };
 };`,
   body: `(() => {
-  const { tier: label = "free" } = ctx.user;
+  const label = ctx.user.tier ?? "free";
   return label === "enterprise";
 })()`,
 };

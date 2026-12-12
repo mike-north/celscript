@@ -56,8 +56,15 @@ When the reference implementation and this specification disagree, the specifica
 
 ## Status and versioning
 
-- **celscript spec v0.1** — current. All forms in [`10-subset.md`](./10-subset.md) and their lowerings in [`20-lowering.md`](./20-lowering.md) are normative.
-- The "Future work" document [`90-future-work.md`](./90-future-work.md) lists items that are agreed-direction but not yet normative. Implementations MAY anticipate them; conformance is judged against the v0.1 surface.
+- **celscript spec v0.2** — current. All forms in [`10-subset.md`](./10-subset.md) and their lowerings in [`20-lowering.md`](./20-lowering.md) are normative.
+- The "Future work" document [`90-future-work.md`](./90-future-work.md) lists items that are agreed-direction but not yet normative. Implementations MAY anticipate them; conformance is judged against the v0.2 surface.
+
+The optional-field rules in v0.2 correct lowerings that already violated P1:
+an omitted optional field produced a CEL error where TypeScript produced a
+value. Rejecting an unrepresentable read removes nonconforming behavior rather
+than a valid form from the normative subset, so this correction is a minor
+spec revision. The compiler release is also minor because callers that relied
+on those previously emitted forms must migrate their source.
 
 Backward-incompatible changes to any normative section bump the major version. New supported forms, new diagnostics, and new lowerings bump the minor version. Editorial changes to non-normative material (rationale, examples, cross-references) do not bump.
 

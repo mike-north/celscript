@@ -234,7 +234,7 @@ At evaluation time, the CEL host receives a context value. Ensure the context co
 - Extra fields are ignored.
 - Type mismatches (e.g. passing a string for a `number` field) cause CEL type errors at runtime.
 
-Validate the context at the trust boundary before evaluation — or model optional fields as `T | null` (not `T | undefined`) in your `Context` type so the compiled CEL uses null-safe access patterns.
+Validate the context at the trust boundary before evaluation. Put fields that may be omitted inside a required record so the compiler can guard each read with a presence test. Supply a defined value for each top-level context field; CEL cannot presence-test a bare variable.
 
 ---
 

@@ -8,7 +8,7 @@ This document lists items that are *direction-agreed but not yet normative*. Eac
 - Open design questions blocking it
 - Whether shipping it is a minor or major version bump
 
-Implementations MAY anticipate any of these. Conformance is judged against the v0.1 surface; future-work entries are informational here and become normative when they ship.
+Implementations MAY anticipate any of these. Conformance is judged against the v0.2 surface; future-work entries are informational here and become normative when they ship.
 
 This document is the canonical spec-level view of pending work. Some of the same items also appear in development-time tracking docs alongside the implementation source — those are working notes, not spec material; this file is authoritative.
 

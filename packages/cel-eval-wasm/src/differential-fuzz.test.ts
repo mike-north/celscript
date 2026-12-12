@@ -32,13 +32,14 @@
  *
  * Known-excluded productions:
  *
- *   (a) Absent map key (genuine TS↔CEL divergence, NOT a compiler bug): a
+ *   (a) Absent required map key (genuine TS↔CEL divergence): a
  *       non-optional `ctx.obj.x` (or even `ctx.obj?.x`) where the map key `x`
  *       is ABSENT raises `no such key: x` in cel-go, whereas JS yields
  *       `undefined`. The nullish production therefore generates `obj` as either
  *       `null` or `{ x: <string> }` — never a present object with an absent `x`
- *       key — so the `?? LIT` fallback only ever fires on a `null` receiver,
- *       which both runtimes handle identically.
+ *       key — so the `?? LIT` fallback only ever fires on a `null` receiver.
+ *       The separate declared-optional `opt.f` production deliberately covers
+ *       omitted, null, and present keys with presence-aware lowering.
  *
  *   (b) `!ctx.items.includes(LIT)` — a genuine compiler precedence bug this
  *       suite's 2000-run soak found (the `.includes()` → binary `in` rewrite
@@ -82,7 +83,7 @@ const maybeDescribe = wasmAvailable
 // module-doc "known-excluded production" note for why.
 // ---------------------------------------------------------------------------
 const CTX_TYPE =
-  "{ a: number; b: number; s: string; t: string; flag: boolean; items: string[]; obj: { x: string } | null }";
+  "{ a: number; b: number; s: string; t: string; flag: boolean; items: string[]; obj: { x: string } | null; opt: { f?: string | null } }";
 
 interface FuzzCtx {
   a: number;
@@ -92,6 +93,7 @@ interface FuzzCtx {
   flag: boolean;
   items: string[];
   obj: { x: string } | null;
+  opt: { f?: string | null };
   // Index signature so a FuzzCtx is assignable to the evaluator's
   // `Record<string, unknown>` context parameter without a cast.
   [key: string]: unknown;
@@ -119,7 +121,8 @@ type BoolExpr =
   | { kind: "arrIncludes"; lit: string }
   | { kind: "arrSome"; lit: string }
   | { kind: "arrEvery"; lit: string }
-  | { kind: "nullish"; lit: string; lit2: string };
+  | { kind: "nullish"; lit: string; lit2: string }
+  | { kind: "optionalField"; lit: string; lit2: string };
 
 /** A number-valued expression used only inside numeric comparisons. */
 type NumExpr =
@@ -182,6 +185,8 @@ function renderBool(e: BoolExpr): string {
       return `ctx.items.every((x) => x !== ${quote(e.lit)})`;
     case "nullish":
       return `((ctx.obj?.x ?? ${quote(e.lit)}) === ${quote(e.lit2)})`;
+    case "optionalField":
+      return `((ctx.opt.f ?? ${quote(e.lit)}) === ${quote(e.lit2)})`;
   }
 }
 
@@ -281,6 +286,9 @@ const boolExprArb: fc.Arbitrary<BoolExpr> = fc.letrec<{ bool: BoolExpr }>((tie) 
     fc
       .tuple(litArb, litArb)
       .map(([lit, lit2]): BoolExpr => ({ kind: "nullish", lit, lit2 })),
+    fc
+      .tuple(litArb, litArb)
+      .map(([lit, lit2]): BoolExpr => ({ kind: "optionalField", lit, lit2 })),
     // internal nodes
     fc
       .tuple(tie("bool"), tie("bool"))
@@ -315,9 +323,10 @@ const ctxArb: fc.Arbitrary<FuzzCtx> = fc
     flag: fc.boolean(),
     items: fc.array(shortAsciiArb, { minLength: 0, maxLength: 4 }),
     obj: fc.option(fc.record({ x: shortAsciiArb }), { nil: null }),
+    opt: fc.oneof(fc.constant({}), fc.constant({ f: null }), shortAsciiArb.map((f) => ({ f }))),
   })
   .map(
-    ({ a, b, s, t, flag, items, obj }): FuzzCtx => ({ a, b, s, t, flag, items, obj })
+    ({ a, b, s, t, flag, items, obj, opt }): FuzzCtx => ({ a, b, s, t, flag, items, obj, opt })
   );
 
 // ===========================================================================

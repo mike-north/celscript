@@ -44,6 +44,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Publishing anything other than 0.x is blocked until 1.0 is planned
+      # on purpose. Running it here turns a "Version Packages" PR (or a
+      # `major` changeset) red before it can merge; `pnpm release` runs it
+      # again right before `changeset publish`.
+      - name: Release guard (0.x only)
+        run: pnpm release:guard
+
       # Turbo orchestrates the workspace. `--concurrency=4` matches the
       # six-package fan-out; build/lint/test all run with their proper
       # dependsOn chain (^build first, then lint and test in parallel).

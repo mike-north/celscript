@@ -89,7 +89,7 @@ const cases: EquivCase[] = [
   {
     label:
       "reserved-word step in an optional chain lowers to an index step (null receiver)",
-    ctxType: "{ obj?: { loop?: string } | null }",
+    ctxType: "{ obj: { loop?: string } | null }",
     src: 'ctx.obj?.loop ?? "fallback"',
     ctx: { obj: null },
     expected: "fallback",
@@ -100,14 +100,14 @@ const cases: EquivCase[] = [
     // JS: (null?.role ?? "guest") === "guest" → true. Before the fix the
     // synthetic optional-chain bind reused __t1, so the fallback read the
     // synthetic (null) and the whole expression evaluated false.
-    ctxType: "{ user?: { role?: string } | null }",
+    ctxType: "{ user: { role?: string } | null }",
     src: '(() => { const __t1 = "guest"; return (ctx.user?.role ?? __t1) === "guest"; })()',
     ctx: { user: null },
     expected: true,
   },
   {
     label: "synthetic __tN binds skip an author __t1 (role present → comparison still sees the real role)",
-    ctxType: "{ user?: { role?: string } | null }",
+    ctxType: "{ user: { role?: string } | null }",
     src: '(() => { const __t1 = "guest"; return (ctx.user?.role ?? __t1) === "guest"; })()',
     ctx: { user: { role: "admin" } },
     expected: false,

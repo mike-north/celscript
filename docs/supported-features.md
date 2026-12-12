@@ -166,7 +166,11 @@ Unknown identifier calls (anything not in the whitelist or a recognised method) 
 | 🆕 `a?.[i]` | `a == null ? null : a[i]` | optional element access |
 | 🆕 `a?.b.c` | `a == null ? null : a.b.c` | chain after `?.` continues normally (matches JS — only one null guard per `?.`) |
 | 🆕 `a?.b?.c` | `a == null ? null : (a.b == null ? null : a.b.c)` | nested guards, one per `?.`; a non-trivial root binds once (`cel.bind(__t1, E, __t1 == null ? null : (__t1.b == null ? null : __t1.b.c))`) and the rest of the chain stays bind-free |
-| 🆕 `a ?? d` | `a == null ? d : a` | nullish coalescing — `d` when `a` is null/missing, else `a`; fallback family must match the non-null `a` result family; non-trivial LHS binds (`cel.bind(__t1, E, __t1 == null ? d : __t1)`) |
+| 🆕 `a ?? d` | `a == null ? d : a` | nullish coalescing — `d` when `a` is null, else `a`; a declared optional field needs a presence guard; fallback family must match the non-null `a` result family; non-trivial LHS binds (`cel.bind(__t1, E, __t1 == null ? d : __t1)`) |
+
+Declared optional fields inside a required record use a presence branch at each comparison or coalesce site. For example, `a.f ?? d` becomes `has(a.f) && a.f != null ? a.f : d`, while `a.f === null` becomes `has(a.f) && a.f == null`. A missing field stays distinct from an explicit `null`. A bare read, including a bare optional-chain result, is rejected when its final field is optional. Optional fields at the top level of `Context`, including root-destructured bindings, are rejected because CEL cannot test whether a bare variable exists. Put such fields in a required record or supply a defined value before evaluation.
+
+Destructuring a declared optional key from any record is rejected, including a binding with a default. Read the field where its absence can be handled, such as `ctx.a.f ?? fallback`.
 
 Trivial receivers need no `cel.bind` at all — zones whose only chain/`??` forms are over plain fields don't require the **bindings** extension for them. Only a **non-trivial** root (a ternary, a `??` result, …) introduces a single `cel.bind` (same host extension as `const`) so that receiver is evaluated exactly once; the bound name carries the rest of the chain bind-free.
 

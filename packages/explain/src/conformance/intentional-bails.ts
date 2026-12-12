@@ -23,6 +23,11 @@ export interface IntentionalBail {
 }
 
 export const INTENTIONAL_BAILS: readonly IntentionalBail[] = [
+  {
+    specSection: "### Optional fields",
+    reason:
+      "presence-aware optional member comparisons and coalescing have no dedicated explanation template; their enclosing comparison or nullish construct supplies the explanation",
+  },
   // ---------------------------------------------------------------------------
   // Math / casts — all render as inline code phrases (phrase-level bail)
   // Design spec § Template catalog: "arithmetic, Math.*, casts render as inline
