@@ -110,7 +110,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 
 | Receiver-method combination | Why rejected |
 |---|---|
-| Array `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
+| Array `.forEach`, `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse`, `.join`, `Array.from`, `Array.of` | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no CEL macro/primitive captures the semantics |
 | Array macro callbacks with extra, rest, defaulted, destructured parameters, or statically non-boolean predicate results | `CEL001 DISALLOWED_SYNTAX` or `CEL019 DESTRUCTURE_IN_MACRO_CALLBACK` — CEL macros bind exactly one element value and predicate macros require boolean predicates |
 | String methods on statically non-string receivers | `CEL004 UNSUPPORTED_ARRAY_METHOD` — JavaScript objects can define methods with these names, but CEL string methods only apply to strings |
 | String `.toLowerCase()`, `.toUpperCase()` without an ASCII domain assertion | `PACK_REQUIRED` (`CEL023`) — JavaScript applies full-Unicode case mapping; CEL's `lowerAscii` / `upperAscii` match JS only for ASCII-only operands. Assert `AsciiString` or `assumeStringDomain: "ascii"` to unlock. A BMP assertion is insufficient. |
