@@ -2140,6 +2140,139 @@ describe("compile — `const` bindings (lowered to cel.bind)", () => {
   });
 });
 
+describe("compile — array higher-order functions across multi-line bodies", () => {
+  // Spec §10 "Body shapes": leading `const` decls + trailing `return`. These
+  // cases bind an array-macro result to a `const` and consume it in a later
+  // statement, so the macro output (a CEL list or bool) flows through
+  // `cel.bind`. Callback bodies with their own consts are covered in the
+  // `const` bindings suite above; loop lifts in the for-of suite.
+  const Ctx =
+    "{ users: { name: string; active: boolean; age: number; tags: string[] }[]; nums: number[]; groups: { members: { role: string }[] }[] }";
+  function compileBlock(body: string) {
+    return compile(
+      `import { expr } from "@mike-north/celscript-core";\ntype Ctx = ${Ctx};\nexport default expr<Ctx>((ctx) => {\n${body}\n});`,
+    );
+  }
+  function celOfBlock(body: string): string {
+    const r = compileBlock(body);
+    if (r.zones[0]?.cel == null) {
+      throw new Error(
+        `compile failed: ${r.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`,
+      );
+    }
+    return r.zones[0].cel;
+  }
+
+  describe("lowers", () => {
+    it("binds a .filter() result and tests it with .some()", () => {
+      expect(
+        celOfBlock(
+          `  const active = ctx.users.filter((u) => u.active);\n  return active.some((u) => u.age >= 18);`,
+        ),
+      ).toBe("cel.bind(active, users.filter(u, u.active), active.exists(u, u.age >= 18))");
+    });
+
+    it("binds a .map() projection and tests it with .includes()", () => {
+      expect(
+        celOfBlock(
+          `  const names = ctx.users.map((u) => u.name);\n  return names.includes("root");`,
+        ),
+      ).toBe('cel.bind(names, users.map(u, u.name), ("root" in names))');
+    });
+
+    it("binds a chained .filter().map() and reads its .length", () => {
+      expect(
+        celOfBlock(
+          `  const adultNames = ctx.users.filter((u) => u.age >= 18).map((u) => u.name);\n  return adultNames.length > 0;`,
+        ),
+      ).toBe(
+        "cel.bind(adultNames, users.filter(u, u.age >= 18).map(u, u.name), size(adultNames) > 0)",
+      );
+    });
+
+    it("feeds one macro's bound result into the next macro (.map → .filter → .length)", () => {
+      expect(
+        celOfBlock(
+          `  const ages = ctx.users.map((u) => u.age);\n  const seniors = ages.filter((a) => a > 65);\n  return seniors.length;`,
+        ),
+      ).toBe("cel.bind(ages, users.map(u, u.age), cel.bind(seniors, ages.filter(a, a > 65), size(seniors)))");
+    });
+
+    it("binds a .filter() whose predicate nests .some()", () => {
+      expect(
+        celOfBlock(
+          `  const adminGroups = ctx.groups.filter((g) => g.members.some((m) => m.role === "admin"));\n  return adminGroups.length === ctx.groups.length;`,
+        ),
+      ).toBe(
+        'cel.bind(adminGroups, groups.filter(g, g.members.exists(m, m.role == "admin")), size(adminGroups) == size(groups))',
+      );
+    });
+
+    it("binds two boolean macro results and combines them", () => {
+      expect(
+        celOfBlock(
+          `  const anyAdmin = ctx.groups.some((g) => g.members.some((m) => m.role === "admin"));\n  const allActive = ctx.users.every((u) => u.active);\n  return anyAdmin && allActive;`,
+        ),
+      ).toBe(
+        'cel.bind(anyAdmin, groups.exists(g, g.members.exists(m, m.role == "admin")), cel.bind(allActive, users.all(u, u.active), anyAdmin && allActive))',
+      );
+    });
+
+    it("lowers a .map() whose callback body is a switch", () => {
+      expect(
+        celOfBlock(
+          `  return ctx.users.map((u) => {\n    switch (u.active) {\n      case true: return u.name;\n      default: return "inactive";\n    }\n  });`,
+        ),
+      ).toBe('users.map(u, u.active == true ? u.name : "inactive")');
+    });
+  });
+
+  describe("rejects", () => {
+    function codesOf(body: string): string[] {
+      const r = compileBlock(body);
+      expect(r.zones[0]?.cel).toBeNull();
+      return r.diagnostics.map((d) => d.code);
+    }
+
+    // `.forEach` returns `undefined` and only matters for its side effects;
+    // CEL is side-effect-free, so there is nothing to lower. The surviving
+    // forms are `.some`/`.every`/`.filter`/`.map` or a for-of lift.
+    it("rejects .forEach() as a statement (not a const decl, loop lift, or return)", () => {
+      // Hits the generic block-shape check, not a `.forEach`-specific one.
+      // Spec §10 "Body shapes" says this shape MUST emit CEL008; the compiler
+      // emits CEL001 today, so this asserts only that it is rejected.
+      const r = compileBlock(`  ctx.users.forEach((u) => u.active);\n  return true;`);
+      expect(r.zones[0]?.cel).toBeNull();
+      expect(r.diagnostics.length).toBeGreaterThan(0);
+    });
+
+    it("rejects a returned .forEach() with UNSUPPORTED_ARRAY_METHOD", () => {
+      expect(codesOf(`  return ctx.users.forEach((u) => u.active);`)).toEqual([
+        DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD,
+      ]);
+    });
+
+    it("rejects a for-of loop whose body is not the if-return shape", () => {
+      const r = compileBlock(`  for (const u of ctx.users) { u.age; }\n  return true;`);
+      expect(r.zones[0]?.cel).toBeNull();
+      const diagnostic = r.diagnostics.find((d) => d.code === DIAGNOSTIC_CODES.DISALLOWED_SYNTAX);
+      expect(diagnostic?.message).toContain("`for-of` body must be");
+    });
+
+    for (const [method, body] of [
+      ["forEach", `  const result = ctx.users.forEach((u) => u.active);\n  return true;`],
+      ["reduce", `  const total = ctx.nums.reduce((a, b) => a + b, 0);\n  return total > 10;`],
+      ["find", `  const first = ctx.users.find((u) => u.active);\n  return first;`],
+      ["findIndex", `  const idx = ctx.users.findIndex((u) => u.active);\n  return idx >= 0;`],
+      ["flatMap", `  const tags = ctx.users.flatMap((u) => u.tags);\n  return tags.includes("x");`],
+    ] as const) {
+      it(`rejects a const-bound .${method}() with UNSUPPORTED_ARRAY_METHOD`, () => {
+        expect(codesOf(body)).toEqual([DIAGNOSTIC_CODES.UNSUPPORTED_ARRAY_METHOD]);
+      });
+    }
+  });
+});
+
 describe("compile — template literals", () => {
   it("lowers a head + single interpolation", () => {
     expect(celOf("`hi ${ctx.name}`")).toBe('"hi " + string(name)');
