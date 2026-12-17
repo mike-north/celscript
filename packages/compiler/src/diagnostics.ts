@@ -90,6 +90,7 @@ export const DIAGNOSTIC_CODES = {
    *  non-root receivers is silently lowered to index form — `obj["loop"]`
    *  — and does not use this code.) */
   RESERVED_CEL_IDENTIFIER: "CEL024",
+  RESULT_TYPE_MISMATCH: "CEL025",
   /** Internal compiler bug — unhandled node kind. */
   INTERNAL_UNHANDLED: "CEL999",
 } as const;

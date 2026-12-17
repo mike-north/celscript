@@ -7,6 +7,7 @@ import {
 } from "./diagnostics.js";
 import { extractZones, type CelZone } from "./extract.js";
 import { emitCel } from "./visit/index.js";
+import { resultTypeDiagnosticsForZone } from "./result-type.js";
 import { type SourceMap, emptySourceMap } from "./sourcemap.js";
 import { resolvePacks } from "./packs/registry.js";
 import type { PackEnv, PackRequirement, Precondition, StringDomain } from "./packs/types.js";
@@ -104,8 +105,8 @@ const AMBIENT_PATH = "/__celscript_ambient__.d.ts";
  */
 export const CORE_AMBIENT_DTS = `
 declare module "@mike-north/celscript-core" {
-  export interface Expression<Ctx> {
-    readonly eval: (ctx: Ctx) => unknown;
+  export interface Expression<Ctx, Result = unknown> {
+    readonly eval: (ctx: Ctx) => Result;
     readonly source: string | undefined;
     readonly cel: string | undefined;
   }
@@ -113,10 +114,10 @@ declare module "@mike-north/celscript-core" {
     readonly source?: string;
     readonly cel?: string;
   }
-  export function expr<Ctx>(
-    fn: (ctx: Ctx) => unknown,
+  export function expr<Ctx, Result = unknown>(
+    fn: (ctx: Ctx) => Result,
     options?: ExprOptions
-  ): Expression<Ctx>;
+  ): Expression<Ctx, Result>;
 
   // A celscript-subset helper. The brand is type-level only; at runtime the
   // value is the wrapped function unchanged. The compiler recognizes call
@@ -375,8 +376,9 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     const typeDiagnostics = zoneHasExplicitTypeInfo(zone)
       ? typeScriptDiagnosticsForZone(semanticDiagnostics, sourceFile, zone)
       : [];
+    const resultDiagnostics = resultTypeDiagnosticsForZone(zone, checker);
     const emitted = emitCel(zone, checker, zoneIndex, packEnv);
-    const diagnostics = [...typeDiagnostics, ...emitted.diagnostics];
+    const diagnostics = [...typeDiagnostics, ...resultDiagnostics, ...emitted.diagnostics];
     const hasError = diagnostics.some((d) => d.severity === "error");
     const compiledZone: CompiledZone = {
       zoneRange: rangeOf(zone.exportAssignment),

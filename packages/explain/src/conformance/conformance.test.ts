@@ -70,6 +70,11 @@ const EXCLUDED: readonly { specSection: string; reason: string }[] = [
     reason: "section header only; constructs within it are covered by sub-section fixtures/bails",
   },
   {
+    specSection: "### Declared result type",
+    reason:
+      "type-only: a declared result type emits no CEL, so the explanation is the same as for the body without it",
+  },
+  {
     specSection: "### Destructuring bindings",
     reason:
       "section header for the destructuring sub-sections (#### Object destructuring, #### Array destructuring, #### IIFE parameter destructuring, #### Rejected sub-shapes); the sub-sections are each individually accounted for in FIXTURES or INTENTIONAL_BAILS",

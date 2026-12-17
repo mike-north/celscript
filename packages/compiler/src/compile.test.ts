@@ -9402,7 +9402,7 @@ describe("CORE_AMBIENT_DTS export", () => {
     expect(typeof CORE_AMBIENT_DTS).toBe("string");
     expect(CORE_AMBIENT_DTS.length).toBeGreaterThan(0);
     expect(CORE_AMBIENT_DTS).toContain('declare module "@mike-north/celscript-core"');
-    expect(CORE_AMBIENT_DTS).toContain("export function expr<Ctx>");
+    expect(CORE_AMBIENT_DTS).toContain("export function expr<Ctx, Result = unknown>");
     expect(CORE_AMBIENT_DTS).toContain("export function celFn<");
     expect(CORE_AMBIENT_DTS).toContain("export function timestamp(");
     expect(CORE_AMBIENT_DTS).toContain("export function duration(");

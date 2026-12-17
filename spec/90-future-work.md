@@ -8,7 +8,7 @@ This document lists items that are *direction-agreed but not yet normative*. Eac
 - Open design questions blocking it
 - Whether shipping it is a minor or major version bump
 
-Implementations MAY anticipate any of these. Conformance is judged against the v0.2 surface; future-work entries are informational here and become normative when they ship.
+Implementations MAY anticipate any of these. Conformance is judged against the v0.3 surface; future-work entries are informational here and become normative when they ship.
 
 This document is the canonical spec-level view of pending work. Some of the same items also appear in development-time tracking docs alongside the implementation source — those are working notes, not spec material; this file is authoritative.
 
@@ -268,6 +268,7 @@ These are smaller and don't warrant their own section.
 | **`**` exponentiation** | Would lower to `math.pow(x, y)` when the math extension supports it. cel-go does; cel-cpp is less consistent. Rejected for now (P2). |
 | **Comma operator** | Falls through to the generic "operator not supported" message today. A targeted message saying "use `const` to sequence values" would be UX polish; no semantic change. |
 | **In-browser sourcemaps via the playground** | Once § 90.1 lands, the demo's CEL output pane should highlight the source range when hovering compiled CEL. |
+| **Result type for hosts and integer results** | A declared result type ([`10-subset.md` § Declared result type](./10-subset.md#declared-result-type)) is checked but not reported. A `CompiledZone.resultType` (bool, string, double, list, …) would let hosts that need a specific CEL type, such as a bool-only admission policy, check it without re-parsing. A branded `Int` result would let a snippet promise a CEL `int` instead of `number`. Neither is built. |
 | **Native CEL `optionals` extension** | Optional emission mode: when the host enables `optionals`, the compiler could emit `a.?b` / `a.?b.orValue(d)` instead of the `cel.bind`-based lowering. Shorter output; needs a per-emit "enabled extensions" flag. Out of scope for v0.1 because the bindings-based form is the portable default. |
 
 ## 90.7 String UTF-16 / Unicode semantics

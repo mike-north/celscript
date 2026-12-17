@@ -113,8 +113,8 @@ export type Context = { name: BmpString };
 
 | Export | Kind | Description |
 |---|---|---|
-| `expr<Ctx>(fn, options?)` | function | Mark an arrow function as a celscript zone entry point |
-| `Expression<Ctx>` | type | Return type of `expr(...)` |
+| `expr<Ctx, Result = unknown>(fn, options?)` | function | Mark an arrow function as a celscript zone entry point; `Result` declares (and the compiler checks) the value it returns |
+| `Expression<Ctx, Result = unknown>` | type | Return type of `expr(...)`; `eval` returns `Result` |
 | `ExprOptions` | type | Optional `{ source?, cel? }` injected by the build tooling |
 | `celFn<Args, R>(fn)` | function | Mark a helper arrow as a celscript-subset helper |
 | `CelFn<Args, R>` | type | Branded function type returned by `celFn(...)` |
