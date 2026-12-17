@@ -185,7 +185,7 @@ export function relationalFamiliesForExpression(
   expr: ts.Expression,
   ctx: EmitContext,
 ): RelationalFamilies {
-  const arithmeticFamily = brandedArithmeticRelationalFamily(expr, ctx);
+  const arithmeticFamily = brandedArithmeticRelationalFamily(expr, ctx.checker);
   if (arithmeticFamily !== null) {
     return { kind: "orderable", families: new Set([arithmeticFamily]) };
   }
@@ -194,12 +194,12 @@ export function relationalFamiliesForExpression(
 
 export function brandedArithmeticRelationalFamily(
   expr: ts.Expression,
-  ctx: EmitContext,
-): RelationalFamily | null {
+  checker: ts.TypeChecker,
+): "timestamp" | "duration" | "bytes" | null {
   const unwrapped = unwrapParens(expr);
   if (!ts.isBinaryExpression(unwrapped)) return null;
-  const left = ctx.checker.getTypeAtLocation(unwrapped.left);
-  const right = ctx.checker.getTypeAtLocation(unwrapped.right);
+  const left = checker.getTypeAtLocation(unwrapped.left);
+  const right = checker.getTypeAtLocation(unwrapped.right);
   const leftBrand = brandedRelationalFamilyFromType(left);
   const rightBrand = brandedRelationalFamilyFromType(right);
   if (unwrapped.operatorToken.kind === ts.SyntaxKind.PlusToken) {

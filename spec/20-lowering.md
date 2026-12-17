@@ -256,6 +256,15 @@ The fusion saves a `cel.bind` over the naive composition (`cel.bind(__t, <chain>
 
 When the arrow body is a block, the block MUST itself match a recognized [body shape](./10-subset.md#body-shapes); the block's contents emit normally inside the bind chain.
 
+### Declared result type
+
+A declared result type (`expr<Context, R>(…)` or `(ctx): R => …`, see [`10-subset.md` § Declared result type](./10-subset.md#declared-result-type)) emits nothing. The CEL output of a snippet with a declared result type MUST be byte-identical to the output of the same snippet without it. A mismatch rejects with `CEL025` before lowering; it never changes the lowering.
+
+| TS | CEL |
+|---|---|
+| `expr<Context, boolean>((ctx) => ctx.n > 1)` | `n > 1` |
+| `expr<Context>((ctx): boolean => ctx.n > 1)` | `n > 1` |
+
 ### Block-body const-decl chain
 
 A block-bodied arrow with leading `const` declarations followed by a `return EXPR;` lowers identically to an IIFE: each declaration becomes one `cel.bind` wrapping the body.

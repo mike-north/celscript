@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { expr } from "./expr.js";
 
 describe("expr()", () => {
@@ -24,5 +24,21 @@ describe("expr()", () => {
     const expression = expr<{ a: number }>((ctx) => ctx.a);
     expect(expression.source).toBeUndefined();
     expect(expression.cel).toBeUndefined();
+  });
+
+  it("types eval with the declared result type", () => {
+    const expression = expr<{ a: number }, boolean>((ctx) => ctx.a > 1);
+    expectTypeOf(expression.eval).returns.toEqualTypeOf<boolean>();
+    expect(expression.eval({ a: 2 })).toBe(true);
+  });
+
+  it("keeps eval returning unknown when no result type is declared", () => {
+    const expression = expr<{ a: number }>((ctx) => ctx.a);
+    expectTypeOf(expression.eval).returns.toEqualTypeOf<unknown>();
+  });
+
+  it("rejects a body that does not match the declared result type", () => {
+    // @ts-expect-error -- a string body is not a boolean result
+    expr<{ s: string }, boolean>((ctx) => ctx.s);
   });
 });

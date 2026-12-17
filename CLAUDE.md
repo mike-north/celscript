@@ -32,7 +32,7 @@ Without the `.wasm` artifact those suites skip silently and report green — do 
 `spec/` governs all behavior; when docs and spec conflict, the spec wins. Read `spec/README.md` first, then:
 
 - `spec/00-principles.md` — the five principles every decision traces to. **P1 (value equivalence)** is the load-bearing one: the TS function and the compiled CEL must produce identical values, or both error. Never silently widen the supported subset — if a form can't preserve equivalence, reject it with a diagnostic that names the closest surviving form.
-- `spec/10-subset.md` — accept/reject decisions. `spec/20-lowering.md` — the exact CEL output per form, including the determinism contract and fresh-`__tN` name rules. `spec/30-authoring-surfaces.md` — diagnostic catalog (CEL001–CEL024, stable across all surfaces) and the three-surface model.
+- `spec/10-subset.md` — accept/reject decisions. `spec/20-lowering.md` — the exact CEL output per form, including the determinism contract and fresh-`__tN` name rules. `spec/30-authoring-surfaces.md` — diagnostic catalog (CEL001–CEL025, stable across all surfaces) and the three-surface model.
 
 Behavior changes must update the spec in the same PR (with rationale). Implementing behavior the spec doesn't define is itself a defect — spec leads, implementation follows.
 

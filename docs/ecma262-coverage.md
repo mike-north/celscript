@@ -542,13 +542,13 @@ TypeScript adds syntactic forms over JS. celscript treats most as *erasable* —
 
 | TS form | celscript | Notes |
 |---|---|---|
-| Type annotations `x: T`, parameter types, return types | ✅ (erased) | T1 baseline — TS-only, stripped |
+| Type annotations `x: T`, parameter types, return types | ✅ (erased) | T1 baseline — TS-only, stripped. The snippet's own return type (`expr<Ctx, R>` or `(ctx): R =>`) is checked against the body first (`CEL025`) |
 | `x as T`, legacy `<T>x` | ✅ (erased) | T1 baseline |
 | `x satisfies T` | ✅ (erased) | T1 baseline |
 | `x!` (non-null assertion) | ❌ | runtime claim "this isn't null" with no `throw` to enforce — silently stripping would lie (P4). Use optional chaining `a?.b` + `?? fallback` (T3/M) or an explicit receiver ternary using supported strict comparisons |
 | `enum` declarations | ❌ | runtime objects with reverse-lookup tables; use unioned string literals + a typed context field instead |
 | `namespace` / `module` declarations | ❌ | runtime IIFE-emitted objects |
-| Generics `<T>` on functions / interfaces / types | ✅ (erased) | T1 baseline — used for `expr<Ctx>` |
+| Generics `<T>` on functions / interfaces / types | ✅ (erased) | T1 baseline — used for `expr<Ctx>` and `expr<Ctx, R>` |
 | Type aliases `type T = …`, `interface I {}` | ✅ (erased) | T1 baseline |
 | Decorators `@dec` | ❌ | runtime side effects |
 | Conditional types, mapped types, template literal types, key remapping | n/a | TS type-level only; never reach the emitter |
@@ -585,6 +585,7 @@ All celscript-specific compile errors carry one of these codes. The catalog also
 | `CEL022 TYPESCRIPT_TYPE_ERROR` | TypeScript rejects a typed celscript zone expression |
 | `CEL023 PACK_REQUIRED` | Governed form needs a domain assertion or extension pack to preserve value equivalence |
 | `CEL024 RESERVED_CEL_IDENTIFIER` | Binding, macro variable, or context field must become a CEL identifier but is reserved by CEL |
+| `CEL025 RESULT_TYPE_MISMATCH` | A returned value is not assignable to the snippet's declared result type |
 | `CEL999 INTERNAL_UNHANDLED` | Compiler bug — unhandled AST node kind |
 
 ---

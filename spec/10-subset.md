@@ -10,7 +10,7 @@ Every conforming snippet MUST be a single TypeScript module with:
 
 1. An `import { expr } from "@mike-north/celscript-core";` statement.
 2. A `Context` type — either an `export type Context = {…}` declaration or an inline parameter type — describing the data the expression evaluates against.
-3. A default export of the form `export default expr<Context>((ctx) => BODY);` where `BODY` is either a concise-arrow expression or a block-bodied arrow whose shape matches one of the [body shapes](#body-shapes) below.
+3. A default export of the form `export default expr<Context>((ctx) => BODY);` (or `expr<Context, Result>(…)`, see [Declared result type](#declared-result-type)) where `BODY` is either a concise-arrow expression or a block-bodied arrow whose shape matches one of the [body shapes](#body-shapes) below.
 
 The default-export shape is the **only** entry point the implementation MUST recognize. A snippet whose default export is not an `expr(...)` call MUST emit `CEL008 INVALID_ZONE_SHAPE`.
 
@@ -40,6 +40,34 @@ Any other block shape MUST emit `CEL008 INVALID_ZONE_SHAPE`. Specifically, the i
 - A block with multiple `return` statements outside the recognized macro-lift shapes.
 - A block containing statements other than `const`-decls, a recognized loop, a `switch`, or the trailing return.
 - A `return;` without an expression (P1: every snippet must evaluate to a value).
+
+### Declared result type
+
+A snippet MAY declare the type of the value it evaluates to, in either of two places:
+
+| Form | Example |
+|---|---|
+| Second type argument of `expr` | `expr<Context, boolean>((ctx) => ctx.user.role === "admin")` |
+| Return annotation on the arrow | `expr<Context>((ctx): boolean => ctx.user.role === "admin")` |
+
+The second type argument defaults to `unknown`, so `expr<Context>(…)` keeps its current meaning. The type argument is the form embedders should prefer: it also types the `Expression<Context, Result>` value, so `.eval(ctx)` returns `Result` instead of `unknown`. TypeScript has no partial type-argument inference, so a snippet that names `Context` MUST also name `Result` to get a typed result; it is never inferred from the body.
+
+The declared type is a compile-time contract only. It changes no emitted CEL (see [`20-lowering.md` § Declared result type](./20-lowering.md#declared-result-type)).
+
+When a result type is declared, the implementation MUST check every value the body can return against it: the concise body, or each `return` expression of a block body (including every `switch` arm and every return of a loop lift; returns inside nested callbacks and IIFEs are not the snippet's returns). A returned expression whose type is not assignable to the declared type MUST emit `CEL025 RESULT_TYPE_MISMATCH` and suppress CEL output. When both forms are present, each is checked.
+
+Assignability follows TypeScript, with two exceptions that follow CEL instead (P1), because TypeScript types the branded values (see [Time and bytes](#time-and-bytes)) as strings or numbers:
+
+- A returned `Timestamp`, `Duration` or `Bytes` value satisfies the declared type only if that type admits the brand. `ctx.t` with `t: Timestamp` does not satisfy `string`, although TypeScript accepts it: CEL evaluates it to a timestamp, not a string.
+- Branded arithmetic, which TypeScript types as `string` (`+`) or `number` (`-`), checks by the value CEL evaluates. `Timestamp - Timestamp` and `Duration ± Duration` check as `Duration`, `Timestamp ± Duration` as `Timestamp`, and `Bytes + Bytes` as `Bytes` (see [Time and bytes](#time-and-bytes)). This applies through parentheses, through the arms of `?:`, and through a `const` with no type annotation (`const x = t1 - t2; return x;` checks as `Duration`). It does not reach into a `celFn` helper or an IIFE, whose result is checked by its TypeScript type.
+
+TypeScript itself still rejects branded arithmetic against a branded declared type (`TS2322`; `-` on branded values is already `TS2362`), so the editor shows an error that celscript does not. To satisfy both, assert the brand: `expr<Context, Timestamp>((ctx) => (ctx.t + ctx.d) as Timestamp)` compiles to `(t + d)`.
+
+A declared result type that does not resolve (an undeclared or misspelled name) MUST emit `CEL025`: otherwise TypeScript treats it as `any` and the check silently passes everything.
+
+Rationale. Before this rule, return annotations were erased and never checked (P5: TypeScript's own `TS2322` was not surfaced, because the compiler forwards only property-access errors as `CEL022`). A declared type that the compiler silently ignores is a weaker guarantee than TypeScript gives the same code, so P5 requires checking it. The compiler checks it itself, instead of forwarding `TS2322`, so that the branded-arithmetic exception above holds.
+
+A declared `number` result does not distinguish CEL `int` from `double`: `xs.length` evaluates to a CEL `int` and `ctx.price` to a `double`, and both satisfy `number`. Declaring an integer result is out of scope (see [`90-future-work.md`](./90-future-work.md)).
 
 ## Supported forms
 
@@ -167,11 +195,12 @@ Forms where the implementation MUST detect an idiomatic TypeScript pattern and l
 
 | Form | Status |
 |---|---|
-| Type annotations `x: T`, parameter types, return types | Supported — erased at emit |
+| Type annotations `x: T`, parameter types | Supported — erased at emit |
+| Return type of the snippet (`expr<Ctx, R>` or `(ctx): R =>`) | Supported — checked against the body (`CEL025`), then erased. See [Declared result type](#declared-result-type) |
 | `x as T`, legacy `<T>x` | Supported — erased |
 | `x satisfies T` | Supported — erased |
 | `x!` (non-null assertion) | **Inherently rejected** — P4 (see [`00-principles.md`](./00-principles.md#p4--conceptual-identity-preservation)) |
-| Generic type parameters (e.g. `expr<Ctx>`) | Supported — erased; ctx type drives narrowing |
+| Generic type parameters (e.g. `expr<Ctx>`, `expr<Ctx, R>`) | Supported — erased; ctx type drives narrowing, `R` is the declared result type |
 | `enum`, `namespace`, decorators | **Inherently rejected** — runtime objects with no CEL form |
 
 ### 10.7 Identifiers and bindings

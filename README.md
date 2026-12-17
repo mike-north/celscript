@@ -64,6 +64,20 @@ policy.eval({ foo: "bar" }); // JS evaluator — same value as the compiled CEL
 policy.cel; // compiled CEL string (populated at build time)
 ```
 
+To declare the type of the value a snippet returns, pass it as a second type argument. The compiler checks every returned value against it (`CEL025`), and `.eval()` returns that type instead of `unknown`. The declared type changes nothing in the CEL output.
+
+```ts
+import { expr } from "@mike-north/celscript-core";
+
+export type Context = { foo: string };
+
+export default expr<Context, boolean>((ctx) => ctx.foo === "bar");
+```
+
+```cel
+foo == "bar"
+```
+
 ## Embedding celscript in your product
 
 See [`docs/embedding-guide.md`](./docs/embedding-guide.md) for the end-to-end adopter path: authoring surface setup, build-time compilation, shipping the CEL string with its required runtime extensions, validation responsibilities, versioning expectations, and a testing strategy.
@@ -193,6 +207,7 @@ Stable across the compiler, ESLint plugin, and TS server plugin (defined in [`pa
 | `CEL022` | `TYPESCRIPT_TYPE_ERROR` — TypeScript itself rejected a typed zone expression (e.g. a missing Context property); no CEL is emitted                   |
 | `CEL023` | `PACK_REQUIRED` — a governed form was used without an enabler; the message lists every exit (safe form, domain assertion, or extension pack)        |
 | `CEL024` | `RESERVED_CEL_IDENTIFIER` — a binding name or context field is a CEL reserved word (`as`, `loop`, `namespace`, …); rename it                        |
+| `CEL025` | `RESULT_TYPE_MISMATCH` — a returned value doesn't match the declared result type (`expr<Context, R>` or `(ctx): R =>`)                             |
 
 ## Development
 
