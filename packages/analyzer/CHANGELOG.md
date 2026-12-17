@@ -1,5 +1,12 @@
 # @mike-north/celscript-analyzer
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [46bdbb2]
+  - @mike-north/celscript-compiler@0.4.0
+
 ## 0.2.0
 
 ### Minor Changes
