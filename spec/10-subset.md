@@ -56,7 +56,14 @@ The declared type is a compile-time contract only. It changes no emitted CEL (se
 
 When a result type is declared, the implementation MUST check every value the body can return against it: the concise body, or each `return` expression of a block body (including every `switch` arm and every return of a loop lift; returns inside nested callbacks and IIFEs are not the snippet's returns). A returned expression whose type is not assignable to the declared type MUST emit `CEL025 RESULT_TYPE_MISMATCH` and suppress CEL output. When both forms are present, each is checked.
 
-Assignability follows TypeScript, with one exception that follows CEL instead (P1): branded arithmetic that TypeScript types as `number` but CEL evaluates to a branded value. `Timestamp - Timestamp` and `Duration ± Duration` check as `Duration`, `Timestamp ± Duration` as `Timestamp`, and `Bytes + Bytes` as `Bytes` (see [Time and bytes](#time-and-bytes)). This applies through parentheses, through the arms of `?:`, and through a `const` with no type annotation (`const x = t1 - t2; return x;` checks as `Duration`).
+Assignability follows TypeScript, with two exceptions that follow CEL instead (P1), because TypeScript types the branded values (see [Time and bytes](#time-and-bytes)) as strings or numbers:
+
+- A returned `Timestamp`, `Duration` or `Bytes` value satisfies the declared type only if that type admits the brand. `ctx.t` with `t: Timestamp` does not satisfy `string`, although TypeScript accepts it: CEL evaluates it to a timestamp, not a string.
+- Branded arithmetic, which TypeScript types as `string` (`+`) or `number` (`-`), checks by the value CEL evaluates. `Timestamp - Timestamp` and `Duration ± Duration` check as `Duration`, `Timestamp ± Duration` as `Timestamp`, and `Bytes + Bytes` as `Bytes` (see [Time and bytes](#time-and-bytes)). This applies through parentheses, through the arms of `?:`, and through a `const` with no type annotation (`const x = t1 - t2; return x;` checks as `Duration`). It does not reach into a `celFn` helper or an IIFE, whose result is checked by its TypeScript type.
+
+TypeScript itself still rejects branded arithmetic against a branded declared type (`TS2322`; `-` on branded values is already `TS2362`), so the editor shows an error that celscript does not. To satisfy both, assert the brand: `expr<Context, Timestamp>((ctx) => (ctx.t + ctx.d) as Timestamp)` compiles to `(t + d)`.
+
+A declared result type that does not resolve (an undeclared or misspelled name) MUST emit `CEL025`: otherwise TypeScript treats it as `any` and the check silently passes everything.
 
 Rationale. Before this rule, return annotations were erased and never checked (P5: TypeScript's own `TS2322` was not surfaced, because the compiler forwards only property-access errors as `CEL022`). A declared type that the compiler silently ignores is a weaker guarantee than TypeScript gives the same code, so P5 requires checking it. The compiler checks it itself, instead of forwarding `TS2322`, so that the branded-arithmetic exception above holds.
 

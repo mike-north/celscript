@@ -61,6 +61,14 @@ describe.each(["node", "browser"] as const)("declared result type (%s host)", (h
       ["expr<Context>((ctx): boolean => ctx.s)", "ctx.s", "string"],
       ["expr<Context, number>((ctx) => { const a = ctx.s; return a; })", "a", "string"],
       ['expr<Context, "a" | "b">((ctx) => ctx.s)', "ctx.s", "string"],
+      // Branded values are strings to TypeScript but not to CEL.
+      ["expr<Context, string>((ctx) => ctx.t)", "ctx.t", "Timestamp"],
+      ["expr<Context, string>((ctx) => ctx.b)", "ctx.b", "Bytes"],
+      [
+        "expr<Context, Duration>((ctx) => ctx.n > 1 ? ctx.t - ctx.u : null)",
+        "ctx.n > 1 ? ctx.t - ctx.u : null",
+        "Duration | null",
+      ],
       [
         'expr<Context, number>((ctx) => { switch (ctx.s) { case "a": return 1; default: return "y"; } })',
         '"y"',
@@ -80,6 +88,14 @@ describe.each(["node", "browser"] as const)("declared result type (%s host)", (h
     });
   });
 
+  it("rejects a declared result type that does not resolve", () => {
+    const r = compileSnippet("expr<Context, Undeclared>((ctx) => ctx.s)", host);
+    const found = mismatches("expr<Context, Undeclared>((ctx) => ctx.s)", host);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("`Undeclared` does not resolve");
+    expect(r.zones[0]?.cel).toBeNull();
+  });
+
   it("checks both declarations when the type argument and the annotation disagree", () => {
     expect(mismatches("expr<Context, boolean>((ctx): string => ctx.s)", host)).toHaveLength(1);
   });
@@ -89,6 +105,9 @@ describe.each(["node", "browser"] as const)("declared result type (%s host)", (h
       ["expr<Context, Duration>((ctx) => ctx.t - ctx.u)", "t - u"],
       ["expr<Context, Duration>((ctx) => ctx.d + ctx.d)", "d + d"],
       ["expr<Context, Timestamp>((ctx) => ctx.t + ctx.d)", "t + d"],
+      // The form that also satisfies tsc (see spec § Declared result type).
+      ["expr<Context, Timestamp>((ctx) => (ctx.t + ctx.d) as Timestamp)", "(t + d)"],
+      ["expr<Context, Timestamp>((ctx) => ctx.t)", "t"],
       ["expr<Context, Timestamp>((ctx) => (ctx.t - ctx.d))", "(t - d)"],
       ["expr<Context, Bytes>((ctx) => ctx.b + ctx.b)", "b + b"],
       [

@@ -23,6 +23,20 @@ export function resultTypeDiagnosticsForZone(
   if (declared.length === 0) return [];
 
   const diagnostics: Diagnostic[] = [];
+  for (const { type, text, node } of declared) {
+    if (isErrorType(type)) {
+      diagnostics.push(
+        createDiagnostic(
+          DIAGNOSTIC_CODES.RESULT_TYPE_MISMATCH,
+          `The declared result type \`${text}\` does not resolve to a type, so the result cannot be checked. ` +
+            "Declare or import it, or use `unknown`.",
+          { start: node.getStart(), end: node.getEnd() },
+          "error",
+        ),
+      );
+    }
+  }
+  if (diagnostics.length > 0) return diagnostics;
   for (const returned of returnedExpressions(zone.body)) {
     for (const { type, text } of declared) {
       if (returnedValueMatches(returned, type, checker)) continue;
@@ -44,6 +58,15 @@ export function resultTypeDiagnosticsForZone(
 interface DeclaredResultType {
   readonly type: ts.Type;
   readonly text: string;
+  readonly node: ts.TypeNode;
+}
+
+/** TypeScript's error type: what an unresolved type name checks as. */
+function isErrorType(type: ts.Type): boolean {
+  return (
+    (type.flags & ts.TypeFlags.Any) !== 0 &&
+    (type as ts.Type & { intrinsicName?: string }).intrinsicName === "error"
+  );
 }
 
 function declaredResultTypes(zone: CelZone, checker: ts.TypeChecker): DeclaredResultType[] {
@@ -54,6 +77,7 @@ function declaredResultTypes(zone: CelZone, checker: ts.TypeChecker): DeclaredRe
   return nodes.map((node) => ({
     type: checker.getTypeFromTypeNode(node),
     text: node.getText(),
+    node,
   }));
 }
 
@@ -95,14 +119,26 @@ function returnedValueMatches(
     seen.add(initializer);
     return returnedValueMatches(initializer, declared, checker, seen);
   }
-  // Branded arithmetic checks by its CEL result, not TypeScript's `number`.
+  if (isOpaqueType(declared)) return true;
+  const declaredFamilies = celResultFamilies(checker, declared, new Set());
+  // Branded arithmetic checks by its CEL result, not TypeScript's
+  // `number`/`string`.
   const brand = brandedArithmeticRelationalFamily(unwrapped, checker);
-  if (brand !== null) {
-    if (isOpaqueType(declared)) return true;
-    return celResultFamilies(checker, declared, new Set())?.has(brand) ?? false;
+  if (brand !== null) return declaredFamilies?.has(brand) ?? false;
+  const returnedType = checker.getTypeAtLocation(unwrapped);
+  if (!checker.isTypeAssignableTo(returnedType, declared)) return false;
+  // A branded value is a `string` to TypeScript but a timestamp, duration
+  // or bytes value in CEL, so it only satisfies a declared type that
+  // admits that CEL type.
+  const returnedFamilies = celResultFamilies(checker, returnedType, new Set());
+  if (returnedFamilies === null || declaredFamilies === null) return true;
+  for (const family of BRANDED_FAMILIES) {
+    if (returnedFamilies.has(family) && !declaredFamilies.has(family)) return false;
   }
-  return checker.isTypeAssignableTo(checker.getTypeAtLocation(unwrapped), declared);
+  return true;
 }
+
+const BRANDED_FAMILIES = ["timestamp", "duration", "bytes"] as const;
 
 const BRAND_TYPE_NAMES = {
   timestamp: "Timestamp",
@@ -116,6 +152,13 @@ function returnedTypeText(
   seen = new Set<ts.Node>(),
 ): string {
   const unwrapped = unwrapParens(expr);
+  if (ts.isConditionalExpression(unwrapped)) {
+    const arms = [
+      returnedTypeText(unwrapped.whenTrue, checker, seen),
+      returnedTypeText(unwrapped.whenFalse, checker, seen),
+    ];
+    return [...new Set(arms)].join(" | ");
+  }
   const initializer = unannotatedConstInitializer(unwrapped, checker);
   if (initializer && !seen.has(initializer)) {
     seen.add(initializer);
