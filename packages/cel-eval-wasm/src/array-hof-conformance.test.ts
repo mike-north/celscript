@@ -1,8 +1,9 @@
 /**
  * Runtime-equivalence UAT: array higher-order functions in multi-line
  * (const-decl + return) bodies. Each case binds a `.filter`/`.map`/`.some`/
- * `.every` result to a `const`, consumes it in a later statement, and proves
- * the emitted `cel.bind(...)` evaluates in cel-go to the same value as the
+ * `.every` result to a `const` and consumes it in a later statement (plus a
+ * `.map` callback with a switch body and a const-prelude for-of lift), proving
+ * the emitted CEL evaluates in cel-go to the same value as the
  * TypeScript body.
  *
  * Expected values are derived by hand from JS semantics on the given context.

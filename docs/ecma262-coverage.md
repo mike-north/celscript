@@ -475,7 +475,7 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 | `.map(p)` | `.map(x, p)` | T1 baseline | macro |
 | `.includes(v)` (array) | `v in arr` | T1 baseline | type-aware Tier 2/H disambiguates from string |
 | `.concat(b, …)` | `arr + b` or `arr + [b]` | T1/E | requires static receiver/argument classification; array/tuple args flatten, non-spreadable scalar args append |
-| `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse` | ❌ | T1 baseline | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no matching CEL primitive |
+| `.forEach`, `.find`, `.findIndex`, `.reduce`, `.reduceRight`, `.flat`, `.flatMap`, `.sort`, `.reverse` | ❌ | T1 baseline | `CEL004 UNSUPPORTED_ARRAY_METHOD` — no matching CEL primitive |
 | `.join` | ❌ | — | no `string.join` in CEL strings extension |
 | `Array.isArray(x)` | `type(x) == list` | T1/E | namespaced |
 | `Array.from`, `Array.of` | ❌ | — | constructor-style, no CEL form |
