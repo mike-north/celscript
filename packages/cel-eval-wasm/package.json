@@ -1,6 +1,6 @@
 {
   "name": "@cel-script/cel-eval-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "cel-go evaluator wrapped in a Web Worker for use in browsers — companion to celscript",
   "license": "MIT",
   "repository": {

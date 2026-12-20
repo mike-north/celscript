@@ -1,5 +1,12 @@
 # @cel-script/example-policies
 
+## 0.0.4
+
+### Patch Changes
+
+- Updated dependencies [5bfc86a]
+  - cel-script@0.3.0
+
 ## 0.0.3
 
 ### Patch Changes
