@@ -156,8 +156,8 @@ export type AsciiString = string & { readonly [__asciiStringBrand]: "AsciiString
  *
  * @example
  * ```ts
- * import { expr, timestamp } from "@mike-north/celscript-core";
- * import type { Timestamp } from "@mike-north/celscript-core";
+ * import { expr, timestamp } from "cel-script";
+ * import type { Timestamp } from "cel-script";
  *
  * export type Context = { event: { at: Timestamp } };
  *

@@ -1,4 +1,4 @@
-# @mike-north/celscript-example-policies
+# @cel-script/example-policies
 
 ## 0.0.3
 

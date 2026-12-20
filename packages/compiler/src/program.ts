@@ -18,7 +18,7 @@ export interface ZoneProgram {
 /**
  * Builds the same in-memory ts.Program the compiler uses (same host
  * machinery, same ambient dts) and extracts zones — without compiling.
- * Used by tooling (e.g. @mike-north/celscript-explain) that needs the
+ * Used by tooling (e.g. @cel-script/explain) that needs the
  * checker but not CEL output. Does not change the compile path.
  */
 export function createZoneProgram(

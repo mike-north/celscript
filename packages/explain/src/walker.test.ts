@@ -12,7 +12,7 @@ import { explainSource } from "./index.js";
  */
 function rootOf(contextType: string, body: string) {
   const src = [
-    `import { expr } from "@mike-north/celscript-core";`,
+    `import { expr } from "cel-script";`,
     `type Context = ${contextType};`,
     `export default expr<Context>((ctx) => ${body});`,
   ].join("\n");
@@ -162,7 +162,7 @@ describe("bail-out / opaque defaults", () => {
     expect(() => {
       const results = explainSource(
         [
-          `import { expr } from "@mike-north/celscript-core";`,
+          `import { expr } from "cel-script";`,
           `type Context = Record<string, unknown>;`,
           `export default expr<Context>((_ctx) => new Date().getTime() > 0);`,
         ].join("\n")
@@ -232,7 +232,7 @@ describe("metadata", () => {
 describe("empty source / no zones", () => {
   it("returns [] when the source has no export-default zone", () => {
     const results = explainSource(
-      `import { expr } from "@mike-north/celscript-core";\nconst x = 1;`
+      `import { expr } from "cel-script";\nconst x = 1;`
     );
     expect(results).toHaveLength(0);
   });
@@ -249,7 +249,7 @@ describe("explainSource — package boundary never-throw", () => {
       expr = `(${expr} && ctx.a)`;
     }
     const src = [
-      `import { expr } from "@mike-north/celscript-core";`,
+      `import { expr } from "cel-script";`,
       `type Context = { a: boolean };`,
       `export default expr<Context>((ctx) => ${expr});`,
     ].join("\n");

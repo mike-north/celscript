@@ -1,5 +1,5 @@
 /**
- * Core AST walker for @mike-north/celscript-explain.
+ * Core AST walker for @cel-script/explain.
  *
  * Implements clause-position dispatch, connective flattening (n-ary &&/||),
  * negation routing, and opaque bail-out defaults. Template-level recognition
@@ -460,7 +460,7 @@ function collectCoverage(root: ClauseNode): {
 // Public: explainZone
 // ---------------------------------------------------------------------------
 
-import type { CelZone } from "@mike-north/celscript-compiler";
+import type { CelZone } from "@cel-script/compiler";
 import type { ExplainOptions } from "./types.js";
 
 /**

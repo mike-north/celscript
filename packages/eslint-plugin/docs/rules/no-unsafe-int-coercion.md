@@ -23,7 +23,7 @@ This rule has **no autofix** because there is no universally correct replacement
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // int() at INT64_MAX literal — rounds up to 2^63 in float64 → overflow
 export default expr((ctx) => int(9223372036854775807));
@@ -31,7 +31,7 @@ export default expr((ctx) => int(9223372036854775807));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // int() with a large negative literal (UnaryExpression path)
 export default expr((ctx) => int(-99999999999999999999));
@@ -39,7 +39,7 @@ export default expr((ctx) => int(-99999999999999999999));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // uint() with a negative literal — negative numbers are always out of range
 export default expr((ctx) => uint(-1));
@@ -47,7 +47,7 @@ export default expr((ctx) => uint(-1));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // uint() just over UINT64_MAX (2^64)
 export default expr((ctx) => uint(18446744073709551616));
@@ -57,7 +57,7 @@ export default expr((ctx) => uint(18446744073709551616));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // Small in-range int literal
 export default expr((ctx) => int(5));
@@ -65,7 +65,7 @@ export default expr((ctx) => int(5));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // uint within [0, 2^64)
 export default expr((ctx) => uint(42));
@@ -73,7 +73,7 @@ export default expr((ctx) => uint(42));
 
 ```ts
 /*eslint celscript/no-unsafe-int-coercion: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // 2^63 is a valid uint64 value (within [0, 2^64)), even though it overflows int64
 export default expr((ctx) => uint(9223372036854775808));

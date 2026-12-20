@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import type { Diagnostic } from "@mike-north/celscript-compiler";
+import type { Diagnostic } from "@cel-script/compiler";
 import { PANEL_PALETTE } from "./monaco-shared";
 
 interface StatusBarProps {

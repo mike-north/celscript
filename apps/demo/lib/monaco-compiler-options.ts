@@ -79,4 +79,4 @@ export function monacoCompilerOptions(
  * celscript-core ambient module declaration.
  */
 export const CORE_DTS_PATH =
-  "file:///node_modules/@mike-north/celscript-core/index.d.ts";
+  "file:///node_modules/cel-script/index.d.ts";

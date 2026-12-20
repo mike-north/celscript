@@ -1,4 +1,4 @@
-# @mike-north/celscript-cel-eval-wasm
+# @cel-script/cel-eval-wasm
 
 ## 0.1.0
 

@@ -1,18 +1,13 @@
-# @mike-north/celscript-compiler
+# @cel-script/compiler
 
 Compiles a typed TypeScript expression (a [celscript](https://github.com/mike-north/celscript) snippet) to [Google CEL](https://github.com/google/cel-spec) source. Pure function API — no file writes, no process-level side effects.
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install @mike-north/celscript-compiler
+npm install @cel-script/compiler
 # or
-pnpm add @mike-north/celscript-compiler
+pnpm add @cel-script/compiler
 ```
 
 Peer dependency: `typescript ^5.7` (installed automatically as a regular dependency).
@@ -22,10 +17,10 @@ Peer dependency: `typescript ^5.7` (installed automatically as a regular depende
 ### Basic compilation
 
 ```ts
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 
 const source = `
-  import { expr } from "@mike-north/celscript-core";
+  import { expr } from "cel-script";
 
   export type Context = { user: { role: string }; req: { method: string } };
 
@@ -95,15 +90,15 @@ Diagnostic codes are stable across the compiler, ESLint plugin, and TS server pl
 ### Working with `celFn` helpers
 
 ```ts
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 
 const helperSource = `
-  import { celFn } from "@mike-north/celscript-core";
+  import { celFn } from "cel-script";
   export const isAdmin = celFn((u: { role: string }) => u.role === "admin");
 `;
 
 const zoneSource = `
-  import { expr } from "@mike-north/celscript-core";
+  import { expr } from "cel-script";
   import { isAdmin } from "./helpers";
 
   export type Context = { user: { role: string } };

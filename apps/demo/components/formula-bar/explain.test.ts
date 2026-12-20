@@ -13,7 +13,7 @@
 
 import { describe, it, expect } from "vitest";
 import { describeToken, explainedKinds } from "./explain";
-import type { RenderTokenKind } from "@mike-north/celscript-chip-ast";
+import type { RenderTokenKind } from "@cel-script/chip-ast";
 
 // ---------------------------------------------------------------------------
 // All RenderTokenKind values — kept in sync with flatten.ts

@@ -1,5 +1,5 @@
 {
-  "name": "@mike-north/celscript-compiler",
+  "name": "@cel-script/compiler",
   "version": "0.4.0",
   "description": "Compiles a typed TypeScript expression subset to Google CEL source",
   "license": "MIT",
@@ -12,8 +12,7 @@
     "directory": "packages/compiler"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com",
-    "access": "restricted"
+    "access": "public"
   },
   "type": "module",
   "main": "./dist/index.cjs",
@@ -39,7 +38,7 @@
     "clean": "rimraf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@mike-north/celscript-core": "workspace:*",
+    "cel-script": "workspace:*",
     "@jridgewell/sourcemap-codec": "^1.5.0",
     "typescript": "^5.7.2"
   }

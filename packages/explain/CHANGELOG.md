@@ -1,4 +1,4 @@
-# @mike-north/celscript-explain
+# @cel-script/explain
 
 ## 0.2.1
 

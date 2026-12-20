@@ -63,7 +63,7 @@ import { dirname, join } from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fc from "fast-check";
 
-import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
+import { compile as celscriptCompile } from "@cel-script/compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -336,7 +336,7 @@ const ctxArb: fc.Arbitrary<FuzzCtx> = fc
 /** Compile a generated TS expression body to CEL; throws on any compile error. */
 function compileToCel(exprSrc: string): string {
   const source =
-    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import { expr } from "cel-script";\n` +
     `type Ctx = ${CTX_TYPE};\n` +
     `export default expr<Ctx>((ctx) => ${exprSrc});`;
   const result = celscriptCompile(source);

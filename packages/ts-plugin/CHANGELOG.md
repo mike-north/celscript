@@ -1,4 +1,4 @@
-# @mike-north/celscript-ts-plugin
+# @cel-script/ts-plugin
 
 ## 0.0.4
 

@@ -3,7 +3,7 @@
  *
  * Ported from `~/Downloads/Formula editor/editor.jsx` (the `EXPLAIN` object,
  * lines ~20–62), adapted to the typed `RenderTokenKind` discriminant from
- * `@mike-north/celscript-chip-ast`.
+ * `@cel-script/chip-ast`.
  *
  * The map stays in `apps/demo/components/formula-bar/` — it is intentionally
  * a UI-layer concern. The `chip-ast` package remains UI-agnostic.
@@ -24,7 +24,7 @@
  *   and `Inspector`'s `info` memo in `inspector.tsx`.
  */
 
-import type { RenderTokenKind } from "@mike-north/celscript-chip-ast";
+import type { RenderTokenKind } from "@cel-script/chip-ast";
 
 // ---------------------------------------------------------------------------
 // Explanation shape

@@ -84,16 +84,16 @@ export interface CompileResult {
 
 /**
  * Synthetic path for the ambient module declaration that resolves
- * `import { expr } from "@mike-north/celscript-core"`. Using a leading slash means the
+ * `import { expr } from "cel-script"`. Using a leading slash means the
  * file looks absolute to the TS module resolver and won't collide with any
  * real file on disk.
  */
 const AMBIENT_PATH = "/__celscript_ambient__.d.ts";
 
 /**
- * The minimum `@mike-north/celscript-core` surface the type checker needs to infer
+ * The minimum `cel-script` surface the type checker needs to infer
  * `ctx: Ctx` from `expr<Ctx>((ctx) => …)`. Kept independently of the real
- * `@mike-north/celscript-core` package so the compiler doesn't depend on a built sibling
+ * `cel-script` package so the compiler doesn't depend on a built sibling
  * — important for fast tests and for the in-browser story later.
  *
  * Exported so authoring surfaces (demo editor, LSP plugin, ESLint plugin) can
@@ -104,7 +104,7 @@ const AMBIENT_PATH = "/__celscript_ambient__.d.ts";
  * @public
  */
 export const CORE_AMBIENT_DTS = `
-declare module "@mike-north/celscript-core" {
+declare module "cel-script" {
   export interface Expression<Ctx, Result = unknown> {
     readonly eval: (ctx: Ctx) => Result;
     readonly source: string | undefined;
@@ -454,7 +454,7 @@ function diagnosticOverlapsRange(
 
 /**
  * Build a typed Program with the user's source plus a synthetic ambient
- * declaration that resolves `@mike-north/celscript-core`.
+ * declaration that resolves `cel-script`.
  *
  * In **Node**, `ts.sys` is defined and we wrap a real `CompilerHost` so the
  * checker can load the standard `lib.es*.d.ts` files — giving full type info

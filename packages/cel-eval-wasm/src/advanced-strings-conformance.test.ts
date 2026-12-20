@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
-import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
+import { compile as celscriptCompile } from "@cel-script/compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
 import type { ProgramId } from "./types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -177,7 +177,7 @@ function createNodeShimWorker(): WorkerLike {
 // ---------------------------------------------------------------------------
 function compileStringLength(): { cel: string } {
   const source =
-    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import { expr } from "cel-script";\n` +
     `export default expr<{ s: string }>((ctx) => ctx.s.length);`;
   const result = celscriptCompile(source, { packs: ["advanced-strings"] });
   const errors = result.diagnostics.filter((d) => d.severity === "error");
@@ -268,7 +268,7 @@ maybeDescribe(
     // -----------------------------------------------------------------------
     it("compile: no diagnostics and cel === strings16.length(s)", () => {
       const source =
-        `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { expr } from "cel-script";\n` +
         `export default expr<{ s: string }>((ctx) => ctx.s.length);`;
       const result = celscriptCompile(source, { packs: ["advanced-strings"] });
 
@@ -280,7 +280,7 @@ maybeDescribe(
 
     it("compile: zone declares advanced-strings in requiredPacks", () => {
       const source =
-        `import { expr } from "@mike-north/celscript-core";\n` +
+        `import { expr } from "cel-script";\n` +
         `export default expr<{ s: string }>((ctx) => ctx.s.length);`;
       const result = celscriptCompile(source, { packs: ["advanced-strings"] });
 

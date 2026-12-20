@@ -2,9 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: [
-    "@mike-north/celscript-core",
-    "@mike-north/celscript-compiler",
-    "@mike-north/celscript-analyzer",
+    "cel-script",
+    "@cel-script/compiler",
+    "@cel-script/analyzer",
   ],
   webpack: (config) => {
     config.resolve = config.resolve ?? {};

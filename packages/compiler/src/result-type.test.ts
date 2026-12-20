@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compile, DIAGNOSTIC_CODES } from "./index.js";
 
 const HEADER =
-  'import { expr, type Timestamp, type Duration, type Bytes } from "@mike-north/celscript-core";\n' +
+  'import { expr, type Timestamp, type Duration, type Bytes } from "cel-script";\n' +
   "export type Context = {\n" +
   "  n: number; s: string; xs: number[];\n" +
   "  t: Timestamp; u: Timestamp; d: Duration; b: Bytes;\n" +

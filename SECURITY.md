@@ -11,7 +11,7 @@ celscript is a **static translator**: it walks a typed TypeScript AST and emits 
 
 ### The `.eval()` JS evaluator
 
-`@mike-north/celscript-core` attaches a `.eval(ctx)` method to every `expr(...)` expression. This method calls the **original arrow function** you wrote — it executes your own code in your own process. It exists exclusively for **authoring-time testing**: quickly verifying that your expression behaves as expected before compiling and shipping the CEL string.
+`cel-script` attaches a `.eval(ctx)` method to every `expr(...)` expression. This method calls the **original arrow function** you wrote — it executes your own code in your own process. It exists exclusively for **authoring-time testing**: quickly verifying that your expression behaves as expected before compiling and shipping the CEL string.
 
 `.eval()` is **not safe for evaluating untrusted third-party snippets in-process**. It has no sandboxing, no resource limits, and no access controls beyond whatever JavaScript provides. If you use it to evaluate code written by untrusted users, those users have full access to your Node.js process.
 

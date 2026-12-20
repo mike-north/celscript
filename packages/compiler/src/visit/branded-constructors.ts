@@ -24,7 +24,7 @@ import { emit } from "./emit.js";
 // ---------------------------------------------------------------------------
 // Branded-type constructor lowering (spec § Time and bytes, issue #6)
 //
-// timestamp(iso) / duration(d) / bytes(b) constructors from @mike-north/celscript-core
+// timestamp(iso) / duration(d) / bytes(b) constructors from cel-script
 // lower to the corresponding CEL casts at the call site. Literal string
 // arguments are validated at compile time:
 //
@@ -44,7 +44,7 @@ import { emit } from "./emit.js";
 /**
  * Lower a recognized branded-type constructor call into its CEL cast.
  * The caller has already confirmed the callee resolves to the
- * `@mike-north/celscript-core` export.
+ * `cel-script` export.
  */
 export function emitBrandedConstructor(
   kind: BrandedConstructorName,

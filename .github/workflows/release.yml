@@ -1,4 +1,4 @@
-# Release: open a "Version Packages" PR or publish to GitHub Packages.
+# Release: open a "Version Packages" PR or publish to npmjs.com.
 #
 # How it works (changesets/action@v1):
 #   1. On every push to `main`, the action inspects `.changeset/*.md`.
@@ -9,9 +9,13 @@
 #      and pushes tags. The guard fails the publish if any package
 #      version is not 0.x.
 #
-# Publishing target: GitHub Packages (https://npm.pkg.github.com), scope
-# @mike-north. Auth uses the workflow's GITHUB_TOKEN — no extra secret
-# is required as long as `packages: write` is granted below.
+# Publishing target: npmjs.com — `cel-script` (packages/core) and
+# `@cel-script/*` (everything else that is not private). Auth is npm
+# trusted publishing: npm exchanges this job's GitHub OIDC token for a
+# short-lived publish credential, so there is no NPM_TOKEN secret. Each
+# package must have a trusted publisher on npmjs.com that names
+# mike-north/celscript and this file (release.yml). Provenance attestations are generated
+# automatically because the repository is public.
 name: release
 
 on:
@@ -30,13 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     # `contents: write` — push the version-bump commit and create tags.
     # `pull-requests: write` — open/update the "Version Packages" PR.
-    # `packages: write` — publish to GitHub Packages via GITHUB_TOKEN.
-    # `id-token: write` — reserved for npm provenance if we later switch
-    # to npmjs.com; harmless on GitHub Packages.
+    # `id-token: write` — mint the OIDC token npm trusted publishing
+    # exchanges for a publish credential (and signs provenance with).
     permissions:
       contents: write
       pull-requests: write
-      packages: write
       id-token: write
     steps:
       - name: Checkout
@@ -53,12 +55,17 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: pnpm
-          # Writes an .npmrc that authenticates publishes to GitHub
-          # Packages using NODE_AUTH_TOKEN (set below to GITHUB_TOKEN).
-          registry-url: "https://npm.pkg.github.com"
-          scope: "@mike-north"
+          # No `registry-url`: setup-node would write an .npmrc with a
+          # NODE_AUTH_TOKEN placeholder, and a token in .npmrc takes the
+          # place of OIDC. The default registry is npmjs.com.
+
+      # Trusted publishing needs npm >= 11.5.1. `changeset publish` runs
+      # `pnpm publish`, which (pnpm 10) packs and hands the tarball to the
+      # npm CLI on PATH, so the npm version is what matters here.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@latest && npm --version
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -78,6 +85,6 @@ jobs:
           title: "chore(release): version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The npm CLI inside `changeset publish` reads this for auth
-          # against the GitHub Packages registry configured in .npmrc.
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Deliberately no NPM_TOKEN / NODE_AUTH_TOKEN: with neither set,
+          # changesets/action leaves ~/.npmrc alone and npm uses OIDC.
+          NPM_CONFIG_PROVENANCE: "true"

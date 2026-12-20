@@ -14,8 +14,8 @@
 
 import { render, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { sampleAst, flattenForRender } from "@mike-north/celscript-chip-ast";
-import type { ChipNode } from "@mike-north/celscript-chip-ast";
+import { sampleAst, flattenForRender } from "@cel-script/chip-ast";
+import type { ChipNode } from "@cel-script/chip-ast";
 import { TreeRow } from "./tree-row";
 
 // ---------------------------------------------------------------------------

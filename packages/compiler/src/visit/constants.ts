@@ -56,7 +56,7 @@ export const DOUBLE_OPERAND_MATH_METHODS = new Set(["floor", "ceil", "trunc"]);
  * `Number(x)` maps to `double(x)` because JS `Number` is a 64-bit float and
  * `double` is the closest CEL type — choosing `int` here would silently
  * truncate. Authors who specifically want CEL integer narrowing can call
- * `int(x)` directly (it's whitelisted from `@mike-north/celscript-core/builtins`).
+ * `int(x)` directly (it's whitelisted from `cel-script/builtins`).
  */
 export const TYPE_CAST_MAP: Record<string, string> = {
   String: "string",
@@ -65,7 +65,7 @@ export const TYPE_CAST_MAP: Record<string, string> = {
 };
 
 /**
- * Branded-type constructors from `@mike-north/celscript-core` (issue #6).
+ * Branded-type constructors from `cel-script` (issue #6).
  *
  * Each constructor lowers to the corresponding CEL cast at the call site:
  *
@@ -74,7 +74,7 @@ export const TYPE_CAST_MAP: Record<string, string> = {
  *   bytes(b)       → bytes(b"<b>")    (CEL byte-literal syntax)
  *
  * Constructor calls are only recognized when the callee's symbol resolves to
- * the `@mike-north/celscript-core` export. A locally-declared `timestamp()` function
+ * the `cel-script` export. A locally-declared `timestamp()` function
  * shadows the core export and falls through to the regular call-handling
  * path (which rejects with CEL003 / CEL011 as appropriate).
  */

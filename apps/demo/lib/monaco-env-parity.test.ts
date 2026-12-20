@@ -24,7 +24,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { CORE_AMBIENT_DTS } from "@mike-north/celscript-compiler";
+import { CORE_AMBIENT_DTS } from "@cel-script/compiler";
 import { TEMPLATES } from "./templates";
 import { generateInScopeLib, BUILTINS_LIB } from "./in-scope-lib";
 import { PLAYGROUND_COMPILER_OPTIONS, CORE_DTS_PATH } from "./monaco-compiler-options";

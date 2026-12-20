@@ -1,7 +1,7 @@
 /**
  * Tests for the FormulaBar component.
  *
- * Uses sampleAst (user.role === "admin") from @mike-north/celscript-chip-ast.
+ * Uses sampleAst (user.role === "admin") from @cel-script/chip-ast.
  *
  * Verifies:
  *   - The chip text, when concatenated, approximates the expected expression.
@@ -12,7 +12,7 @@
 
 import { render, fireEvent } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { sampleAst, flattenForRender } from "@mike-north/celscript-chip-ast";
+import { sampleAst, flattenForRender } from "@cel-script/chip-ast";
 import { FormulaBar } from "./formula-bar";
 
 // ---------------------------------------------------------------------------

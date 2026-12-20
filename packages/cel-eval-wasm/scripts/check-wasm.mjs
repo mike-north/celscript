@@ -16,8 +16,8 @@ if (existsSync(wasmPath)) {
 }
 
 console.log(
-  "@mike-north/celscript-cel-eval-wasm: WASM not built. Run " +
-    "'pnpm --filter @mike-north/celscript-cel-eval-wasm build:wasm' if you have Go, " +
+  "@cel-script/cel-eval-wasm: WASM not built. Run " +
+    "'pnpm --filter @cel-script/cel-eval-wasm build:wasm' if you have Go, " +
     "or skip if you don't need eval."
 );
 process.exit(0);

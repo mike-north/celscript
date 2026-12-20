@@ -24,7 +24,7 @@ A celscript snippet is a single TypeScript file with two exports:
 
 ```ts
 // policy.ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = {
   user: { role: string; tags?: string[] };
@@ -37,24 +37,21 @@ export default expr<Context>((ctx) =>
 );
 ```
 
-Install `@mike-north/celscript-core` as a dependency in the snippet project:
+Install `cel-script` as a dependency in the snippet project:
 
 ```bash
-# .npmrc
-@mike-north:registry=https://npm.pkg.github.com
-
-pnpm add @mike-north/celscript-core
+pnpm add cel-script
 ```
 
 ### TypeScript Language Service plugin (in-editor diagnostics)
 
-Add `@mike-north/celscript-ts-plugin` to the snippet project's `tsconfig.json` to get inline `[CEL00X]` diagnostics and compiled-CEL-on-hover in VS Code and other TypeScript-aware editors:
+Add `@cel-script/ts-plugin` to the snippet project's `tsconfig.json` to get inline `[CEL00X]` diagnostics and compiled-CEL-on-hover in VS Code and other TypeScript-aware editors:
 
 ```json
 {
   "compilerOptions": {
     "plugins": [
-      { "name": "@mike-north/celscript-ts-plugin" }
+      { "name": "@cel-script/ts-plugin" }
     ]
   }
 }
@@ -64,11 +61,11 @@ VS Code users: select **TypeScript: Select TypeScript Version → Use Workspace 
 
 ### ESLint plugin (lint-time diagnostics + autofixes)
 
-Add `@mike-north/celscript-eslint-plugin` to the snippet project and use the `recommended` config:
+Add `@cel-script/eslint-plugin` to the snippet project and use the `recommended` config:
 
 ```js
 // eslint.config.mjs
-import celscript from "@mike-north/celscript-eslint-plugin";
+import celscript from "@cel-script/eslint-plugin";
 
 export default [
   celscript.configs.recommended,
@@ -88,13 +85,13 @@ The recommended config enables four rules:
 
 ## 2. Build-time compilation
 
-Use `@mike-north/celscript-compiler`'s `compile()` function in your build step to translate every snippet to a CEL string. The compiler returns a `CompileResult` — stop the build on any error-level diagnostic.
+Use `@cel-script/compiler`'s `compile()` function in your build step to translate every snippet to a CEL string. The compiler returns a `CompileResult` — stop the build on any error-level diagnostic.
 
 ### Basic compile step
 
 ```ts
 import { readFileSync } from "node:fs";
-import { compile, type CompileResult } from "@mike-north/celscript-compiler";
+import { compile, type CompileResult } from "@cel-script/compiler";
 
 function buildSnippet(filePath: string): string {
   const source = readFileSync(filePath, "utf-8");
@@ -278,7 +275,7 @@ Add a test that compiles each snippet and asserts no error diagnostics:
 
 ```ts
 import { readFileSync } from "node:fs";
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 
 it("policy.ts compiles without errors", () => {
   const source = readFileSync("./policy.ts", "utf-8");
@@ -291,11 +288,11 @@ it("policy.ts compiles without errors", () => {
 
 ### Integration: evaluate compiled CEL in your runtime
 
-For complete confidence, evaluate the compiled CEL string in your target runtime with representative inputs. The `@mike-north/celscript-cel-eval-wasm` package provides a Go-compiled WebAssembly evaluator backed by [cel-go](https://github.com/google/cel-go) that can be used as a reference harness in browser and Node.js tests — it enables the same three extension libraries (strings, math, bindings) and serves as a proxy for what your production runtime would do:
+For complete confidence, evaluate the compiled CEL string in your target runtime with representative inputs. The `@cel-script/cel-eval-wasm` package provides a Go-compiled WebAssembly evaluator backed by [cel-go](https://github.com/google/cel-go) that can be used as a reference harness in browser and Node.js tests — it enables the same three extension libraries (strings, math, bindings) and serves as a proxy for what your production runtime would do:
 
 ```ts
-import { evaluate } from "@mike-north/celscript-cel-eval-wasm";
-import { compile } from "@mike-north/celscript-compiler";
+import { evaluate } from "@cel-script/cel-eval-wasm";
+import { compile } from "@cel-script/compiler";
 import { readFileSync } from "node:fs";
 
 it("compiled CEL evaluates correctly", async () => {

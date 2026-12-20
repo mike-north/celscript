@@ -1,5 +1,5 @@
 {
-  "name": "@mike-north/celscript-eslint-plugin",
+  "name": "@cel-script/eslint-plugin",
   "version": "0.1.2",
   "description": "ESLint rules that surface celscript compiler diagnostics inside cel() zones",
   "license": "MIT",
@@ -12,8 +12,7 @@
     "directory": "packages/eslint-plugin"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com",
-    "access": "restricted"
+    "access": "public"
   },
   "type": "module",
   "main": "./dist/index.cjs",
@@ -42,7 +41,7 @@
     "eslint": "^8.57.0 || ^9.0.0"
   },
   "dependencies": {
-    "@mike-north/celscript-compiler": "workspace:*",
+    "@cel-script/compiler": "workspace:*",
     "@typescript-eslint/utils": "^8.18.0"
   },
   "devDependencies": {

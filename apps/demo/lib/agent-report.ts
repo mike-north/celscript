@@ -10,7 +10,7 @@
  * unit-testable in vitest without a browser environment.
  */
 
-import type { Diagnostic } from "@mike-north/celscript-compiler";
+import type { Diagnostic } from "@cel-script/compiler";
 
 /** A Monaco editor marker filtered to owner "typescript". */
 export interface EditorMarker {
@@ -93,7 +93,7 @@ export function buildAgentReport(input: ReportInput): string {
   return [
     "## celscript playground report",
     "",
-    `- compiler: @mike-north/celscript-compiler v${input.compilerVersion}`,
+    `- compiler: @cel-script/compiler v${input.compilerVersion}`,
     "",
     "### Context (TypeScript)",
     "```ts",

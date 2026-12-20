@@ -136,7 +136,7 @@ function flattenOutline(blocks: RenderBlock[]): string[] {
 
 function wrapZone(contextType: string, body: string): string {
   return [
-    `import { expr } from "@mike-north/celscript-core";`,
+    `import { expr } from "cel-script";`,
     `type Context = ${contextType};`,
     `export default expr<Context>((ctx) => ${body});`,
   ].join("\n");

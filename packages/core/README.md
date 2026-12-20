@@ -1,4 +1,4 @@
-# @mike-north/celscript-core
+# cel-script
 
 Runtime entry point and shared types for [celscript](https://github.com/mike-north/celscript) — a restricted TypeScript subset that compiles to [Google CEL](https://github.com/google/cel-spec).
 
@@ -6,15 +6,10 @@ This is the **only package end-users import** in their celscript snippet files. 
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install @mike-north/celscript-core
+npm install cel-script
 # or
-pnpm add @mike-north/celscript-core
+pnpm add cel-script
 ```
 
 ## Usage
@@ -24,7 +19,7 @@ pnpm add @mike-north/celscript-core
 A celscript snippet is a single TypeScript file with two exports: a `Context` type and a default `expr(...)` export.
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = {
   user?: { role?: string };
@@ -53,7 +48,7 @@ policy.cel; // e.g. "user.role == \"admin\" || req.method == \"GET\""
 Mark a pure helper with `celFn(...)` to let the compiler inline it at every call site inside a zone:
 
 ```ts
-import { celFn, expr } from "@mike-north/celscript-core";
+import { celFn, expr } from "cel-script";
 
 // policy-helpers.ts
 export const isPrivileged = celFn(
@@ -75,11 +70,11 @@ Without `celFn`, the compiler rejects cross-module calls with `CEL011 NON_CELFN_
 
 ### Branded CEL types
 
-CEL has first-class `timestamp`, `duration`, and `bytes` values; TypeScript has no direct equivalents. `@mike-north/celscript-core` provides branded string types so the type checker can distinguish them:
+CEL has first-class `timestamp`, `duration`, and `bytes` values; TypeScript has no direct equivalents. `cel-script` provides branded string types so the type checker can distinguish them:
 
 ```ts
-import { expr, timestamp, duration } from "@mike-north/celscript-core";
-import type { Timestamp, Duration } from "@mike-north/celscript-core";
+import { expr, timestamp, duration } from "cel-script";
+import type { Timestamp, Duration } from "cel-script";
 
 export type Context = {
   event: { at: Timestamp };
@@ -103,7 +98,7 @@ For string operations whose behavior depends on Unicode representation (`.length
 - `AsciiString` — guarantees all characters are ASCII (≤ U+007F); additionally enables `.toLowerCase()` / `.toUpperCase()` / `.trim()`.
 
 ```ts
-import type { BmpString } from "@mike-north/celscript-core";
+import type { BmpString } from "cel-script";
 
 export type Context = { name: BmpString };
 // ctx.name.length and ctx.name.substring(0, 3) now compile to CEL

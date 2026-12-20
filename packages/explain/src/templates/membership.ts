@@ -14,7 +14,7 @@ import {
   isAssignableToString,
   typeHasKnownListSemantics,
   typeHasObjectKeysReceiverSemantics,
-} from "@mike-north/celscript-compiler";
+} from "@cel-script/compiler";
 import type { LiteralListPhrase, LiteralPhrase, MembershipClause } from "../types.js";
 import type { WalkContext } from "../walk-context.js";
 import { matchObjectKeysCall, rangeOf } from "./ast-helpers.js";

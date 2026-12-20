@@ -25,7 +25,7 @@ A leading literal-empty-object first argument (`{}`) is dropped — it was there
 
 ```ts
 /*eslint celscript/no-object-assign: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // throwaway target
 export default expr((ctx) => Object.assign({}, ctx.a, ctx.b));
@@ -33,7 +33,7 @@ export default expr((ctx) => Object.assign({}, ctx.a, ctx.b));
 
 ```ts
 /*eslint celscript/no-object-assign: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // mutating form (mutation is rejected in CEL regardless)
 export default expr((ctx) => Object.assign(ctx.target, ctx.src));
@@ -41,7 +41,7 @@ export default expr((ctx) => Object.assign(ctx.target, ctx.src));
 
 ```ts
 /*eslint celscript/no-object-assign: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // single source after throwaway
 export default expr((ctx) => Object.assign({}, ctx.a));
@@ -51,7 +51,7 @@ export default expr((ctx) => Object.assign({}, ctx.a));
 
 ```ts
 /*eslint celscript/no-object-assign: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ({ ...ctx.a, ...ctx.b }));
 ```

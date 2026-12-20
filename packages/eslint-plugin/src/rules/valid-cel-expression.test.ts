@@ -3,7 +3,7 @@ import {
   compile,
   DIAGNOSTIC_CODES,
   DIVERGENCE_DOCS,
-} from "@mike-north/celscript-compiler";
+} from "@cel-script/compiler";
 import { afterAll, describe, it } from "vitest";
 import { validCelExpression } from "./valid-cel-expression.js";
 
@@ -16,7 +16,7 @@ RuleTester.describe = describe;
 // compiler's exact diagnostic message so the RuleTester `data` assertion
 // (which must hydrate every template placeholder) doesn't hand-copy it.
 const LOOSE_EQ_SRC = `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role == "admin");
       `;
 const looseEqMessage =
@@ -30,13 +30,13 @@ tester.run("valid-cel-expression", validCelExpression, {
   valid: [
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.user.role === "admin");
       `,
     },
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.nums.every(n => n > 0));
       `,
     },
@@ -58,7 +58,7 @@ tester.run("valid-cel-expression", validCelExpression, {
     },
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.items.find(x => x > 0));
       `,
       errors: [{ messageId: "compileError" }],

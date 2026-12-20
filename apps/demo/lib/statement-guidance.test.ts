@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 import { synthesizeZone } from "./synthesize";
 import { detectStatementGuidance, wrapInIife } from "./statement-guidance";
 

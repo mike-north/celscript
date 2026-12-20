@@ -10,7 +10,7 @@
     {
       "name": "demo",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@mike-north/celscript-demo", "dev"],
+      "runtimeArgs": ["--filter", "@cel-script/demo", "dev"],
       "autoPort": true
     }
   ]

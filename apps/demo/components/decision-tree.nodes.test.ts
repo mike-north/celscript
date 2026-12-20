@@ -30,7 +30,7 @@
 
 import { describe, expect, it } from "vitest";
 import { walk, type NodeEdgeAccumulator } from "./decision-tree.nodes";
-import type { DecisionNode } from "@mike-north/celscript-analyzer";
+import type { DecisionNode } from "@cel-script/analyzer";
 
 // ---------------------------------------------------------------------------
 // Helpers

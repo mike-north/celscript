@@ -8,14 +8,14 @@ The lowering each accepted form produces is specified separately in [`20-lowerin
 
 Every conforming snippet MUST be a single TypeScript module with:
 
-1. An `import { expr } from "@mike-north/celscript-core";` statement.
+1. An `import { expr } from "cel-script";` statement.
 2. A `Context` type — either an `export type Context = {…}` declaration or an inline parameter type — describing the data the expression evaluates against.
 3. A default export of the form `export default expr<Context>((ctx) => BODY);` (or `expr<Context, Result>(…)`, see [Declared result type](#declared-result-type)) where `BODY` is either a concise-arrow expression or a block-bodied arrow whose shape matches one of the [body shapes](#body-shapes) below.
 
 The default-export shape is the **only** entry point the implementation MUST recognize. A snippet whose default export is not an `expr(...)` call MUST emit `CEL008 INVALID_ZONE_SHAPE`.
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = { user: { role: string } };
 
@@ -113,7 +113,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Property access `obj.field` | Supported | passes through |
 | Element access `obj[i]` | Supported with constraints | passes through for list and map receivers; statically absent or optional tuple slots MUST reject because JavaScript reads `undefined` but CEL list indexing can fail. **Integer-valued literal list index** emits as CEL `int` (int-required slot rule) — `arr[0]` compiles unchanged. **Dynamic list index** (`arr[ctx.n]` where `n` is a `number` / `double`) MUST reject with `CEL001 DISALLOWED_SYNTAX` — CEL `index_list` is `(list, int)` and there is no `(list, double)` overload; use `arr[int(ctx.n)]` (`int()` rounds HALF_UP). `Math.floor(x)` does **not** qualify as a dynamic int index (it returns a CEL `double`). Element access on a statically string-like receiver MUST reject because CEL has no `<string>[<int>]` overload — JavaScript indexes a string by UTF-16 code unit while CEL's `_[_]` operator is defined only for lists and maps; use `.charAt(i)` from the CEL strings extension. Element access on a statically string-key map receiver (e.g. `Record<string, T>` or `{[k: string]: T}`) MUST reject when the index is statically a *known* non-string type (numeric, boolean, etc.); opaque `any` / `unknown` indexes are allowed and keep the untyped lowering. JavaScript coerces property keys through `ToPropertyKey` (`record[0]` looks up `record["0"]`) but CEL `map[int]` against a string-keyed map errors at evaluation time. Use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. |
 | `.length` on array / tuple / list-like values | Supported | rewrites to `size(x)` |
-| `.length` on a statically string-like value with a domain assertion | Supported — `size(<S>)` | the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`), or a plain `string` under `assumeStringDomain: "bmp" \| "ascii"`. Records a `string-domain` precondition. See [§ 10.4](#104-method-calls). Domain assertions take precedence over pack-based lowering. |
+| `.length` on a statically string-like value with a domain assertion | Supported — `size(<S>)` | the operand is statically `BmpString` / `AsciiString` (from `cel-script`), or a plain `string` under `assumeStringDomain: "bmp" \| "ascii"`. Records a `string-domain` precondition. See [§ 10.4](#104-method-calls). Domain assertions take precedence over pack-based lowering. |
 | `.length` on a plain `string` with the `advanced-strings` pack enabled | Supported — `strings16.length(s)` | lowers to the `strings16.length` host function (UTF-16 code-unit count, matching JavaScript) when `compile(src, { packs: ["advanced-strings"] })` is used. No domain assertion required. The compiled zone records `advanced-strings` in `requiredPacks`; the CEL host must register `strings16.length`. Domain assertions take precedence — if both are active, the domain-assertion path fires and lowers to `size()`. This is the first pack requiring host registration; see [§ 10.8](#108-extension-packs). Partially addresses [#89](https://github.com/mike-north/celscript/issues/89). |
 | `.length` on a statically string-like value **without** a domain assertion **and without the `advanced-strings` pack** | **Rejected** — `PACK_REQUIRED` (`CEL023`) | JavaScript counts UTF-16 code units, but CEL `size(string)` counts Unicode code points. Either assert the domain via `BmpString`/`AsciiString` or `assumeStringDomain`, or enable the `advanced-strings` pack. |
 | `Object.keys(m).length` | Supported (P3 pattern lift) | `m` must be statically map/object-shaped or opaque; rewrites to `size(m)` |
@@ -134,7 +134,7 @@ A conforming implementation MUST accept every form in this section. Each row lin
 | Array | `.some`, `.every`, `.filter`, `.map`, `.includes`, `.concat` (with statically classifiable receiver/arguments), `Array.isArray` (namespaced) |
 | `Math.X` namespace | `.min`, `.max`, `.abs`, `.floor`, `.ceil`, `.round`, `.trunc`, `.sign`, `.sqrt` with statically number-typed arguments; `.min`/`.max` require one or more arguments, and the other supported methods require exactly one argument. `Math.abs(-9223372036854775808)` is rejected because CEL `math.abs()` overflows on the signed int64 minimum. `Math.sign(-0)` is rejected because JavaScript preserves negative zero while CEL `math.sign()` does not distinguish zero signs. |
 | Type-cast constructors | `String(x)` for statically string, boolean, or **integer-valued** operands (integer-valued literal or `int()`/`uint()`-wrapped); `Number(x)` for statically number operands, `Boolean(x)` for statically boolean operands. `String(x)` where `x` is a dynamic `number` / `double` (including any plain `number` field or expression that is not statically integer-valued) is REJECTED — JavaScript `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` differ for large/small/scientific/`-0`/`Infinity` values. Wrap in `int(...)` to get the CEL-equivalent decimal integer string. |
-| Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `@mike-north/celscript-core/builtins`) |
+| Explicit CEL casts | `int(x)`, `double(x)`, `uint(x)` (whitelisted from `cel-script/builtins`) |
 
 | Receiver-method combination | Why rejected |
 |---|---|
@@ -316,13 +316,13 @@ Rejected sub-shapes (each emits a targeted diagnostic):
 
 ### celFn helpers
 
-Authors MAY factor sub-expressions out of zones into reusable helpers by wrapping an arrow function with `celFn(...)` from `@mike-north/celscript-core`. The compiler resolves call sites to their helper declarations via the TypeChecker and inlines each helper body at the call site — every call lowers to a `cel.bind` chain that binds the helper's parameters to the call-site arguments.
+Authors MAY factor sub-expressions out of zones into reusable helpers by wrapping an arrow function with `celFn(...)` from `cel-script`. The compiler resolves call sites to their helper declarations via the TypeChecker and inlines each helper body at the call site — every call lowers to a `cel.bind` chain that binds the helper's parameters to the call-site arguments.
 
 A `celFn` helper:
 
 | Constraint | Required |
 |---|---|
-| Marker | Wrapped in `celFn(...)` from `@mike-north/celscript-core`. A locally-named `celFn` is not sufficient — the call must resolve to the `@mike-north/celscript-core` export. |
+| Marker | Wrapped in `celFn(...)` from `cel-script`. A locally-named `celFn` is not sufficient — the call must resolve to the `cel-script` export. |
 | Body | A single arrow expression OR a block matching one of the [body shapes](#body-shapes). The body is compiled as a celscript sub-expression — every restriction that applies to zone bodies applies to helper bodies. |
 | Parameters | Each parameter MUST be a plain identifier. Rest (`...args`), default values (`(x = 0) => …`), destructuring (`({ a }) => …`), and function-typed parameters are all rejected with `HELPER_PARAMETER_INVALID` (`CEL013`). |
 | Recursion | Direct and mutual recursion between helpers are rejected with `HELPER_BODY_INVALID` (`CEL012`), **except** when the body matches the [tail-call recursion fold shape](#tail-call-recursion-fold) — those folds at the call site to a CEL iteration macro and consume the recursion entirely. |
@@ -368,11 +368,11 @@ The full lowering is in [`20-lowering.md § Tail-call recursion fold`](./20-lowe
 
 ### Time and bytes
 
-CEL has three primitive value families with no native TypeScript equivalent: `timestamp`, `duration`, and `bytes`. celscript exposes them as branded types in `@mike-north/celscript-core` — `string`-shaped at the type level, distinguished by a phantom brand symbol, with constructors that lower to the corresponding CEL casts.
+CEL has three primitive value families with no native TypeScript equivalent: `timestamp`, `duration`, and `bytes`. celscript exposes them as branded types in `cel-script` — `string`-shaped at the type level, distinguished by a phantom brand symbol, with constructors that lower to the corresponding CEL casts.
 
 ```ts
-import { expr, timestamp, duration } from "@mike-north/celscript-core";
-import type { Timestamp } from "@mike-north/celscript-core";
+import { expr, timestamp, duration } from "cel-script";
+import type { Timestamp } from "cel-script";
 
 export type Context = { event: { at: Timestamp } };
 
@@ -382,7 +382,7 @@ export default expr<Context>((ctx) =>
 );
 ```
 
-**Constructors.** A conforming implementation MUST recognize calls to `timestamp(...)`, `duration(...)`, and `bytes(...)` whose callee resolves to the `@mike-north/celscript-core` export and lower them to the corresponding CEL cast. Locally-named functions with the same names (shadowing the import) are NOT recognized — they fall through to the standard non-whitelisted-call rejection.
+**Constructors.** A conforming implementation MUST recognize calls to `timestamp(...)`, `duration(...)`, and `bytes(...)` whose callee resolves to the `cel-script` export and lower them to the corresponding CEL cast. Locally-named functions with the same names (shadowing the import) are NOT recognized — they fall through to the standard non-whitelisted-call rejection.
 
 | Constructor | Lowering | Literal validation |
 |---|---|---|

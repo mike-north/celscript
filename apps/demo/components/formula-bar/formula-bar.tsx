@@ -18,7 +18,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { type ChipNode, flattenForRender } from "@mike-north/celscript-chip-ast";
+import { type ChipNode, flattenForRender } from "@cel-script/chip-ast";
 import { Chip } from "./chip";
 import { Tooltip, useTooltip } from "./tooltip";
 import { Inspector } from "./inspector";

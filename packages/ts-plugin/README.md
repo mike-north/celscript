@@ -1,4 +1,4 @@
-# @mike-north/celscript-ts-plugin
+# @cel-script/ts-plugin
 
 TypeScript Language Service plugin for [celscript](https://github.com/mike-north/celscript). Adds two capabilities inside any file that contains an `expr(...)` zone:
 
@@ -7,15 +7,10 @@ TypeScript Language Service plugin for [celscript](https://github.com/mike-north
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install --save-dev @mike-north/celscript-ts-plugin
+npm install --save-dev @cel-script/ts-plugin
 # or
-pnpm add -D @mike-north/celscript-ts-plugin
+pnpm add -D @cel-script/ts-plugin
 ```
 
 Peer dependency: `typescript ^5.0`.
@@ -28,7 +23,7 @@ Add the plugin to your `tsconfig.json`. VS Code and most TypeScript-aware editor
 {
   "compilerOptions": {
     "plugins": [
-      { "name": "@mike-north/celscript-ts-plugin" }
+      { "name": "@cel-script/ts-plugin" }
     ]
   }
 }

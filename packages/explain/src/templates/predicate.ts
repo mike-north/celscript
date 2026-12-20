@@ -9,7 +9,7 @@
  * @see spec/20-lowering.md § 20.4 string methods
  */
 import ts from "typescript";
-import { typeAllowsBooleanCondition } from "@mike-north/celscript-compiler";
+import { typeAllowsBooleanCondition } from "@cel-script/compiler";
 import type { BooleanFieldClause, ClauseNode, PredicateClause } from "../types.js";
 import type { WalkContext } from "../walk-context.js";
 

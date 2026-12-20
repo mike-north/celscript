@@ -14,7 +14,7 @@ The rule fires **only inside `expr(...)` zones**. `==` / `!=` outside a zone is 
 
 ```ts
 /*eslint celscript/no-loose-equality: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // CEL002: == must be ===
 export default expr((ctx) => ctx.role == "admin");
@@ -22,7 +22,7 @@ export default expr((ctx) => ctx.role == "admin");
 
 ```ts
 /*eslint celscript/no-loose-equality: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // CEL002: != must be !==
 export default expr((ctx) => ctx.role != "guest");
@@ -32,14 +32,14 @@ export default expr((ctx) => ctx.role != "guest");
 
 ```ts
 /*eslint celscript/no-loose-equality: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ctx.role === "admin");
 ```
 
 ```ts
 /*eslint celscript/no-loose-equality: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ctx.role !== "guest");
 ```

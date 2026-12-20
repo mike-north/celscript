@@ -9,10 +9,10 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { compile, COMPILER_VERSION, type Diagnostic } from "@mike-north/celscript-compiler";
-import { analyze, type DecisionNode } from "@mike-north/celscript-analyzer";
-import { tsToChipAst, type ChipNode } from "@mike-north/celscript-chip-ast";
-import { explainSource, type ExplanationResult } from "@mike-north/celscript-explain";
+import { compile, COMPILER_VERSION, type Diagnostic } from "@cel-script/compiler";
+import { analyze, type DecisionNode } from "@cel-script/analyzer";
+import { tsToChipAst, type ChipNode } from "@cel-script/chip-ast";
+import { explainSource, type ExplanationResult } from "@cel-script/explain";
 import { useMonaco } from "@monaco-editor/react";
 import { Editor } from "./editor";
 import { CelOutput } from "./cel-output";
@@ -194,7 +194,7 @@ export function Playground({ initialContext, initialBody }: PlaygroundProps) {
       // because the user can't directly fix it.
       const bodyDiags: Diagnostic[] = [];
       const ctxDiags: Diagnostic[] = [];
-      const contextStart = `import { expr } from "@mike-north/celscript-core";\n\n`.length;
+      const contextStart = `import { expr } from "cel-script";\n\n`.length;
       const contextEnd = contextStart + debouncedContext.trim().length;
 
       for (const d of c.diagnostics) {

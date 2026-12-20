@@ -13,7 +13,7 @@ import {
   isBrandedType,
   typeHasKnownListSemantics,
   typeHasStringLengthSemantics,
-} from "@mike-north/celscript-compiler";
+} from "@cel-script/compiler";
 import type {
   ClauseNode,
   ComparisonClause,

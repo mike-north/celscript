@@ -21,7 +21,7 @@ import { explainSource, renderSentence } from "../index.js";
  */
 function rootOf(contextType: string, body: string) {
   const src = [
-    `import { expr } from "@mike-north/celscript-core";`,
+    `import { expr } from "cel-script";`,
     `type Context = ${contextType};`,
     `export default expr<Context>((ctx) => ${body});`,
   ].join("\n");

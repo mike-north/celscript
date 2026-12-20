@@ -180,7 +180,7 @@ Picking option 1 for statically number operands. Numeric strings and other coerc
 
 **Sub-decision: expose `int(x)` and `double(x)` as TS-callable functions?**
 
-Yes — extend [`@mike-north/celscript-core/builtins`](../packages/core/src/builtins.ts) with `int()`, `double()`, `uint()`, `bytes()` so users can write the explicit CEL cast from TS. The compiler whitelists them; they're TS-typed appropriately.
+Yes — extend [`cel-script/builtins`](../packages/core/src/builtins.ts) with `int()`, `double()`, `uint()`, `bytes()` so users can write the explicit CEL cast from TS. The compiler whitelists them; they're TS-typed appropriately.
 
 ### Tests
 
@@ -284,7 +284,7 @@ Recommend **support it** — the lowering is principled (P1: same semantic), wel
 After each batch:
 
 ```bash
-pnpm --filter @mike-north/celscript-compiler test    # local quick check
+pnpm --filter @cel-script/compiler test    # local quick check
 pnpm test                                  # full sweep
 ```
 

@@ -1,7 +1,7 @@
 "use client";
 
-import type { ExplanationResult, InlineRun, RenderBlock } from "@mike-north/celscript-explain";
-import { renderOutline, renderSentence } from "@mike-north/celscript-explain";
+import type { ExplanationResult, InlineRun, RenderBlock } from "@cel-script/explain";
+import { renderOutline, renderSentence } from "@cel-script/explain";
 import { BlockedBanner } from "./cel-output";
 import "./explanation.css";
 

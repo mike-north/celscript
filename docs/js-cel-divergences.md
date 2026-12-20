@@ -15,7 +15,7 @@ This page documents the divergences that are **inherent** — they are *permanen
 You don't have to memorize this page. Every divergence below is caught for you:
 
 - **In your editor (TypeScript):** the [celscript TS server plugin](../packages/ts-plugin) surfaces each as a red squiggle (`[CEL0xx] …`), with a `See <url>` link back to the relevant section here.
-- **In lint/CI:** the [`@mike-north/celscript-eslint-plugin`](../packages/eslint-plugin) `valid-cel-expression` rule reports the same diagnostic, also with the doc link.
+- **In lint/CI:** the [`@cel-script/eslint-plugin`](../packages/eslint-plugin) `valid-cel-expression` rule reports the same diagnostic, also with the doc link.
 - **At compile time:** `compile(...)` returns the diagnostic in its `diagnostics` array (with a `helpUri` pointing here).
 
 The diagnostics for the forms below all carry that `helpUri`, so the squiggle links straight to the matching heading.

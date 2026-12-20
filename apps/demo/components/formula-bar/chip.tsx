@@ -13,7 +13,7 @@
  * editing ships in PR 8.
  */
 
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 
 // ---------------------------------------------------------------------------
 // Props

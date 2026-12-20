@@ -1,4 +1,4 @@
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = {
   user: { role: string };

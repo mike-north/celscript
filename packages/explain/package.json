@@ -1,5 +1,5 @@
 {
-  "name": "@mike-north/celscript-explain",
+  "name": "@cel-script/explain",
   "version": "0.2.1",
   "description": "Deterministic, template-based human-readable explanations of celscript zones",
   "license": "MIT",
@@ -12,8 +12,7 @@
     "directory": "packages/explain"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com",
-    "access": "restricted"
+    "access": "public"
   },
   "type": "module",
   "main": "./dist/index.cjs",
@@ -42,7 +41,7 @@
     "directory": "test-d"
   },
   "dependencies": {
-    "@mike-north/celscript-compiler": "workspace:*",
+    "@cel-script/compiler": "workspace:*",
     "typescript": "^5.7.2"
   }
 }

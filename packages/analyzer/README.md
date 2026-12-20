@@ -1,4 +1,4 @@
-# @mike-north/celscript-analyzer
+# @cel-script/analyzer
 
 Extracts the outer-branching decision tree from a [celscript](https://github.com/mike-north/celscript) zone for visualization. Used by the live demo to build a [React Flow](https://reactflow.dev/) graph of how an expression evaluates.
 
@@ -6,24 +6,19 @@ The analyzer is **a visualization aid, not a compiler**. It does not emit CEL. I
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install @mike-north/celscript-analyzer
+npm install @cel-script/analyzer
 # or
-pnpm add @mike-north/celscript-analyzer
+pnpm add @cel-script/analyzer
 ```
 
 ## Usage
 
 ```ts
-import { analyze } from "@mike-north/celscript-analyzer";
+import { analyze } from "@cel-script/analyzer";
 
 const source = `
-  import { expr } from "@mike-north/celscript-core";
+  import { expr } from "cel-script";
 
   export type Context = { user: { role: string }; req: { method: string } };
 

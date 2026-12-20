@@ -3,7 +3,7 @@
  *
  * These are the recognizer functions the emitter uses to classify receivers
  * and determine which CEL lowering applies. Extracted here so tooling (e.g.
- * `@mike-north/celscript-explain`) can classify receivers identically to the
+ * `@cel-script/explain`) can classify receivers identically to the
  * emitter without duplicating the logic.
  *
  * Every function is a pure predicate over `ts.Type` or `ts.Expression` — they
@@ -139,7 +139,7 @@ export function isArrayLikeReceiverType(
 
 /**
  * True iff every branch of `t` is the named branded type from
- * `@mike-north/celscript-core` (issue #6).
+ * `cel-script` (issue #6).
  *
  * Walks both alias resolution (the user wrote `Timestamp` directly) and
  * the structural form (the intersection `string & { __celTimestampBrand
@@ -176,7 +176,7 @@ export function declarationsAreFromCelscriptCore(
     const fileName = decl.getSourceFile().fileName;
     if (
       fileName.includes("__celscript_ambient__") ||
-      fileName.includes("@mike-north/celscript-core") ||
+      fileName.includes("cel-script") ||
       fileName.includes("celscript/core")
     ) {
       return true;
