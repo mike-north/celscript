@@ -1,5 +1,16 @@
 # @cel-script/ts-plugin
 
+## 0.1.0
+
+### Minor Changes
+
+- 5bfc86a: Rename packages and move publishing from GitHub Packages to npmjs.com. `@mike-north/celscript-core` is now `cel-script`, and every other `@mike-north/celscript-<name>` package is now `@cel-script/<name>`. Update imports (`import { expr } from "cel-script"`), dependencies, and the `@cel-script/ts-plugin` entry in `tsconfig.json`, and drop the `@mike-north:registry=https://npm.pkg.github.com` line from `.npmrc`. The compiler now recognizes `cel-script` as the marker module. Releases are published with npm trusted publishing and carry provenance attestations.
+
+### Patch Changes
+
+- Updated dependencies [5bfc86a]
+  - @cel-script/compiler@0.5.0
+
 ## 0.0.4
 
 ### Patch Changes

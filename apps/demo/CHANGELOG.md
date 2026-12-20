@@ -1,5 +1,16 @@
 # @cel-script/demo
 
+## 0.0.5
+
+### Patch Changes
+
+- Updated dependencies [5bfc86a]
+  - cel-script@0.3.0
+  - @cel-script/compiler@0.5.0
+  - @cel-script/analyzer@0.3.0
+  - @cel-script/explain@0.3.0
+  - @cel-script/chip-ast@0.1.0
+
 ## 0.0.4
 
 ### Patch Changes

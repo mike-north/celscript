@@ -1,6 +1,6 @@
 {
   "name": "@cel-script/chip-ast",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Chip-based AST for the celscript Formula Editor — pure types, render flattener, and CEL-preview lowerer. No React, no compiler dependency.",
   "license": "MIT",
   "repository": {

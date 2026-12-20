@@ -1,6 +1,6 @@
 {
   "name": "@cel-script/explain",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Deterministic, template-based human-readable explanations of celscript zones",
   "license": "MIT",
   "author": "Mike North <michael.l.north@gmail.com>",
