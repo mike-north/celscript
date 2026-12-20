@@ -1,11 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  transpilePackages: [
-    "cel-script",
-    "@cel-script/compiler",
-    "@cel-script/analyzer",
-  ],
+  transpilePackages: ["cel-script", "@cel-script/compiler", "@cel-script/analyzer"],
   webpack: (config) => {
     config.resolve = config.resolve ?? {};
     config.resolve.fallback = {

@@ -231,9 +231,7 @@ describe("metadata", () => {
 
 describe("empty source / no zones", () => {
   it("returns [] when the source has no export-default zone", () => {
-    const results = explainSource(
-      `import { expr } from "cel-script";\nconst x = 1;`
-    );
+    const results = explainSource(`import { expr } from "cel-script";\nconst x = 1;`);
     expect(results).toHaveLength(0);
   });
 });
