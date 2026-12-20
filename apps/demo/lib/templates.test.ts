@@ -16,7 +16,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 import { synthesizeZone } from "./synthesize";
 import { TEMPLATES } from "./templates";
 
@@ -263,7 +263,7 @@ describe("browser host matches the Node host for typed string-method dispatch", 
   // make the browser MORE permissive than Node.
   function bothHosts(body: string) {
     const source =
-      `import { expr } from "@mike-north/celscript-core";\n` +
+      `import { expr } from "cel-script";\n` +
       `type Ctx = { s: string; items: string[] };\n` +
       `export default expr<Ctx>((ctx) => ${body});`;
     return {

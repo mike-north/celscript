@@ -3,7 +3,7 @@ import { analyze, type DecisionNode } from "./index.js";
 
 function tree(source: string): DecisionNode {
   const result = analyze(
-    `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => ${source});`
+    `import { expr } from "cel-script";\nexport default expr((ctx) => ${source});`
   );
   if (!result.tree) throw new Error("no zone found");
   return result.tree;
@@ -111,7 +111,7 @@ describe("analyze — macro callbacks expand into quantifier nodes", () => {
 
 function treeFromBlock(body: string): DecisionNode {
   const result = analyze(
-    `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${body}\n});`
+    `import { expr } from "cel-script";\nexport default expr((ctx) => {\n${body}\n});`
   );
   if (!result.tree) throw new Error("no zone found");
   return result.tree;
@@ -258,7 +258,7 @@ describe("analyze — destructuring const declarations (demo synthesized-zone sh
 
   function analyzeBlock(block: string): ReturnType<typeof analyze> {
     return analyze(
-      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n${block}\n});`,
+      `import { expr } from "cel-script";\nexport default expr((ctx) => {\n${block}\n});`,
     );
   }
 
@@ -322,7 +322,7 @@ describe("analyze — non-identifier destructure keys render with bracket access
   // and key handling.
   it("renders string-literal keys that are not identifiers as obj[\"key\"]", () => {
     const r = analyze(
-      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { "weird-key": v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+      `import { expr } from "cel-script";\nexport default expr((ctx) => {\n  const { "weird-key": v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
     );
     expect(r.tree?.kind).toBe("binding");
     if (r.tree?.kind !== "binding") return;
@@ -332,7 +332,7 @@ describe("analyze — non-identifier destructure keys render with bracket access
 
   it("renders identifier keys with dot access (unchanged)", () => {
     const r = analyze(
-      `import { expr } from "@mike-north/celscript-core";\nexport default expr((ctx) => {\n  const { role: v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
+      `import { expr } from "cel-script";\nexport default expr((ctx) => {\n  const { role: v } = ctx.obj;\n  return v === "a" ? 1 : 2;\n});`,
     );
     expect(r.tree?.kind).toBe("binding");
     if (r.tree?.kind !== "binding") return;

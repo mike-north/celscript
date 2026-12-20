@@ -5,7 +5,7 @@ A restricted subset of TypeScript that compiles to [Google CEL](https://github.c
 Write policies, predicates, and side-effect-free expressions as **typed TypeScript** — get real IDE support, structural refactoring, and `tsc` checking — then compile down to CEL for use in a CEL runtime.
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = {
   user: { role?: string; tags?: string[] } | null;
@@ -31,14 +31,14 @@ compiles to
 
 | Package                                                | Purpose                                                                                                                                        |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@mike-north/celscript-core`](./packages/core)                   | Runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import.                                                  |
-| [`@mike-north/celscript-compiler`](./packages/compiler)           | Walks a typed TS AST and emits CEL. Pure API with no writes; Node host mode builds a real `ts.Program` so the emitter can use the TypeChecker. |
-| [`@mike-north/celscript-analyzer`](./packages/analyzer)           | Extracts the outer-branching decision tree of a zone for visualization.                                                                        |
-| [`@mike-north/celscript-eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread.                         |
-| [`@mike-north/celscript-ts-plugin`](./packages/ts-plugin)         | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover.                                                                    |
-| [`@mike-north/celscript-chip-ast`](./packages/chip-ast)           | Simplified "chip" AST for rendering zone expressions as structured UI blocks (used by the demo's visual editor).                               |
-| [`@mike-north/celscript-cel-eval-wasm`](./packages/cel-eval-wasm) | cel-go compiled to WASM — the reference CEL evaluator used by the conformance suites and the demo.                                             |
-| [`@mike-north/celscript-demo`](./apps/demo)                       | Live Next.js demo (Monaco editor + React Flow tree).                                                                                           |
+| [`cel-script`](./packages/core)                   | Runtime entry-point marker (`expr(...)`) and shared types. The only package end-users import.                                                  |
+| [`@cel-script/compiler`](./packages/compiler)           | Walks a typed TS AST and emits CEL. Pure API with no writes; Node host mode builds a real `ts.Program` so the emitter can use the TypeChecker. |
+| [`@cel-script/analyzer`](./packages/analyzer)           | Extracts the outer-branching decision tree of a zone for visualization.                                                                        |
+| [`@cel-script/eslint-plugin`](./packages/eslint-plugin) | Surfaces compiler diagnostics as ESLint findings; ships `celscript/no-object-assign` with an autofix to object spread.                         |
+| [`@cel-script/ts-plugin`](./packages/ts-plugin)         | TypeScript Language Service plugin: in-editor diagnostics and CEL-on-hover.                                                                    |
+| [`@cel-script/chip-ast`](./packages/chip-ast)           | Simplified "chip" AST for rendering zone expressions as structured UI blocks (used by the demo's visual editor).                               |
+| [`@cel-script/cel-eval-wasm`](./packages/cel-eval-wasm) | cel-go compiled to WASM — the reference CEL evaluator used by the conformance suites and the demo.                                             |
+| [`@cel-script/demo`](./apps/demo)                       | Live Next.js demo (Monaco editor + React Flow tree).                                                                                           |
 
 ## Snippet format
 
@@ -48,7 +48,7 @@ A celscript snippet is a single TypeScript file with two exports:
 2. **Default export** — the entry point. Wrap an arrow function in the `expr(...)` marker and `export default` it. The compiler walks to the default export, finds the `expr(...)` call, and compiles the arrow body.
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = { foo: string };
 
@@ -67,7 +67,7 @@ policy.cel; // compiled CEL string (populated at build time)
 To declare the type of the value a snippet returns, pass it as a second type argument. The compiler checks every returned value against it (`CEL025`), and `.eval()` returns that type instead of `unknown`. The declared type changes nothing in the CEL output.
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = { foo: string };
 
@@ -101,7 +101,7 @@ Pass straight through with at most a renamed call site or a normalized literal.
 | String methods           | `.trim`, `.split`, `.replace`, `.startsWith`, `.endsWith`, `.contains`, `.matches`, `.substring`, `.charAt`, `.indexOf`, `.lastIndexOf`, `.slice` → `.substring`; Unicode case conversion (`.toLowerCase` / `.toUpperCase`) is rejected because CEL only exposes ASCII case helpers                                                                                                                                                                                                     |
 | `Math` namespace         | arity- and type-constrained `Math.min/max/abs/floor/ceil/round/trunc/sign/sqrt` → `math.…` (math extension)                                                                                                                                                                                                                                                                                                                                                                            |
 | Type casts               | type-constrained `String(x)` → `string(x)`, `Number(x)` → `double(x)`, `Boolean(x)` → `bool(x)`; explicit `int(x)`, `double(x)`, `uint(x)`                                                                                                                                                                                                                                                                                                                                              |
-| Branded value types      | `timestamp(iso)` / `duration(d)` / `bytes(b)` from `@mike-north/celscript-core` lower to the CEL casts of the same name. Comparison, arithmetic, and accessor methods (`.getFullYear()`, `.getHours()`, etc.) on `Timestamp` / `Duration` pass through to the corresponding CEL method form. Cross-brand `===` (e.g. `Timestamp === string`) rejects with `CEL010 STATIC_TYPE_MISMATCH`.                                                                                                          |
+| Branded value types      | `timestamp(iso)` / `duration(d)` / `bytes(b)` from `cel-script` lower to the CEL casts of the same name. Comparison, arithmetic, and accessor methods (`.getFullYear()`, `.getHours()`, etc.) on `Timestamp` / `Duration` pass through to the corresponding CEL method form. Cross-brand `===` (e.g. `Timestamp === string`) rejects with `CEL010 STATIC_TYPE_MISMATCH`.                                                                                                          |
 | Bindings                 | `const NAME = …;` lowers to `cel.bind`; chains and use inside macro callbacks                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Destructuring            | `const { a, b } = obj;`, `const [a, b] = arr;`, IIFE param patterns — expanded into per-field `cel.bind` steps with renames + defaults                                                                                                                                                                                                                                                                                                                                                 |
 | User-defined helpers     | `celFn((p) => …)` declarations inline at every call site as `cel.bind(p, <arg>, <body>)`. Supports multi-parameter helpers, transitive calls, and the tail-call recursion fold (below); rejects non-tail recursion and non-`celFn` external calls                                                                                                                                                                                                                                      |

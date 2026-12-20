@@ -11,7 +11,7 @@ import ts from "typescript";
 import {
   typeHasKnownListSemantics,
   typeHasObjectKeysReceiverSemantics,
-} from "@mike-north/celscript-compiler";
+} from "@cel-script/compiler";
 import type { ClauseNode, QuantifierClause, SimplificationMarker } from "../types.js";
 import { deriveContext, type WalkContext } from "../walk-context.js";
 import { matchObjectKeysCall, rangeOf, unwrapParens } from "./ast-helpers.js";

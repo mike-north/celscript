@@ -14,7 +14,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     // Small in-range literal inside a zone — no error
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(5));
       `,
     },
@@ -25,14 +25,14 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     // uint with a small value inside a zone — valid
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => uint(42));
       `,
     },
     // Boundary: Number.MAX_SAFE_INTEGER (2^53 - 1) — well within int64 range
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(9007199254740991));
       `,
     },
@@ -41,14 +41,14 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     // bounds to uint(), flagging a perfectly valid unsigned value.
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => uint(9223372036854775808));
       `,
     },
     // Non-integer literal inside a zone — rule skips via Number.isInteger guard
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(3.14));
       `,
     },
@@ -62,7 +62,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     {
       name: "int() at INT64_MAX literal (rounds up to 2^63 in float64 → overflow)",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(9223372036854775807));
       `,
       errors: [{ messageId: "intOverflow" }],
@@ -71,7 +71,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     {
       name: "int() at 2^63 (one past INT64_MAX)",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(9223372036854775808));
       `,
       errors: [{ messageId: "intOverflow" }],
@@ -80,7 +80,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     {
       name: "int() with large negative literal (UnaryExpression path)",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => int(-99999999999999999999));
       `,
       errors: [{ messageId: "intOverflow" }],
@@ -89,7 +89,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     {
       name: "uint() with negative literal → uintOverflow",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => uint(-1));
       `,
       errors: [{ messageId: "uintOverflow" }],
@@ -98,7 +98,7 @@ tester.run("no-unsafe-int-coercion", noUnsafeIntCoercion, {
     {
       name: "uint() at 2^64 (one past UINT64_MAX)",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => uint(18446744073709551616));
       `,
       errors: [{ messageId: "uintOverflow" }],

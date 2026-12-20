@@ -1,4 +1,4 @@
-# @mike-north/celscript-demo
+# @cel-script/demo
 
 ## 0.0.4
 

@@ -1,4 +1,4 @@
-# @mike-north/celscript-chip-ast
+# @cel-script/chip-ast
 
 Chip-based AST for the celscript Formula Editor. Provides the node taxonomy, a render-token flattener, a display-only CEL preview lowerer, and a TypeScript-to-chip-AST parser. No React, no compiler dependency.
 
@@ -6,15 +6,10 @@ A "chip" is one meaningful authoring unit in the Formula Editor — a literal, a
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install @mike-north/celscript-chip-ast
+npm install @cel-script/chip-ast
 # or
-pnpm add @mike-north/celscript-chip-ast
+pnpm add @cel-script/chip-ast
 ```
 
 ## Usage
@@ -22,10 +17,10 @@ pnpm add @mike-north/celscript-chip-ast
 ### Parse a TypeScript expression body to a chip AST
 
 ```ts
-import { tsToChipAst } from "@mike-north/celscript-chip-ast";
+import { tsToChipAst } from "@cel-script/chip-ast";
 
 const source = `
-  import { expr } from "@mike-north/celscript-core";
+  import { expr } from "cel-script";
   export default expr((ctx) => ctx.user.role === "admin");
 `;
 
@@ -36,7 +31,7 @@ const ast = tsToChipAst(source);
 ### Flatten to a render-token stream
 
 ```ts
-import { tsToChipAst, flattenForRender, computeIds } from "@mike-north/celscript-chip-ast";
+import { tsToChipAst, flattenForRender, computeIds } from "@cel-script/chip-ast";
 
 const ast = tsToChipAst(source);
 const withIds = computeIds(ast);        // assigns stable path-derived ids
@@ -47,14 +42,14 @@ const tokens = flattenForRender(withIds); // linear array of RenderToken
 ### Generate a display-only CEL preview
 
 ```ts
-import { tsToChipAst, lowerToCelPreview } from "@mike-north/celscript-chip-ast";
+import { tsToChipAst, lowerToCelPreview } from "@cel-script/chip-ast";
 
 const ast = tsToChipAst(source);
 const preview = lowerToCelPreview(ast);
 // "user.role == \"admin\""
 ```
 
-`lowerToCelPreview` is a display aid for tooltips and hover cards — it is **not** the authoritative CEL output. The `@mike-north/celscript-compiler` package owns the real lowering and source map.
+`lowerToCelPreview` is a display aid for tooltips and hover cards — it is **not** the authoritative CEL output. The `@cel-script/compiler` package owns the real lowering and source map.
 
 ## Node taxonomy
 

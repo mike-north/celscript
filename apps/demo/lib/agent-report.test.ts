@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile, COMPILER_VERSION } from "@mike-north/celscript-compiler";
+import { compile, COMPILER_VERSION } from "@cel-script/compiler";
 import { synthesizeZone } from "./synthesize";
 import { TEMPLATES } from "./templates";
 import {
@@ -48,7 +48,7 @@ describe("buildAgentReport — happy path", () => {
   it("includes the compiler version line", () => {
     const report = buildAgentReport(BASE_INPUT);
     expect(report).toContain(
-      `- compiler: @mike-north/celscript-compiler v${TEST_VERSION}`,
+      `- compiler: @cel-script/compiler v${TEST_VERSION}`,
     );
   });
 

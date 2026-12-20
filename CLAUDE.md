@@ -12,8 +12,8 @@ pnpm build                 # turbo, all packages
 pnpm test                  # vitest, all packages
 pnpm lint                  # eslint, all packages
 pnpm typecheck             # REQUIRED separately — vitest's esbuild transform does NOT typecheck
-pnpm --filter @mike-north/celscript-compiler test            # one package
-pnpm --filter @mike-north/celscript-compiler exec vitest run compile.test.ts -t "name substring"   # one test
+pnpm --filter @cel-script/compiler test            # one package
+pnpm --filter @cel-script/compiler exec vitest run compile.test.ts -t "name substring"   # one test
 pnpm --filter demo dev     # Next.js playground on :3000
 pnpm changeset status --since origin/main   # changeset check for a PR branch
 ```
@@ -22,7 +22,7 @@ WASM evaluator (needed to un-skip the conformance/fuzz suites; requires Go 1.24+
 
 ```bash
 cd tools/cel-eval-go && make wasm    # builds packages/cel-eval-wasm/dist/cel-eval.wasm
-pnpm --filter @mike-north/celscript-cel-eval-wasm test
+pnpm --filter @cel-script/cel-eval-wasm test
 ```
 
 Without the `.wasm` artifact those suites skip silently and report green — do not mistake that for coverage. CI runs them via the `conformance` job in `.github/workflows/build-cel-wasm.yml`.
@@ -63,7 +63,7 @@ Behavior changes must update the spec in the same PR (with rationale). Implement
 
 ## Workflow
 
-- Add a changeset for any consumer-visible package change (`.changeset/*.md`; publishes to GitHub Packages under `@mike-north`).
+- Add a changeset for any consumer-visible package change (`.changeset/*.md`; publishes to npmjs.com as `cel-script` and `@cel-script/*` via trusted publishing).
 - Keep changes small; avoid formatting churn in `visit.ts` and `compile.test.ts` (large files with Prettier drift).
 - Comment only semantic boundaries, spec rationale, or non-obvious TS↔CEL equivalences.
 - Stacked PR branches base on their parent, not `main`; verify PR health with `gh pr view <n> --json mergeStateStatus,mergeable,statusCheckRollup,reviewDecision`.

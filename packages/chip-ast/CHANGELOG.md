@@ -1,4 +1,4 @@
-# @mike-north/celscript-chip-ast
+# @cel-script/chip-ast
 
 ## 0.0.1
 

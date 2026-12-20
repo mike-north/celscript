@@ -39,7 +39,7 @@ import { tryFoldTailRecursion } from "./tail-recursion.js";
  *  - The symbol's declaration isn't a `VariableDeclaration` whose initializer
  *    is `celFn(...)`
  *  - The `celFn` identifier in the initializer cannot be confirmed to be
- *    the `@mike-north/celscript-core` export (defensive — locally-named `celFn` or
+ *    the `cel-script` export (defensive — locally-named `celFn` or
  *    unresolved symbols both fail this check)
  */
 export function findCelFnHelper(
@@ -58,7 +58,7 @@ export function findCelFnHelper(
     const init = decl.initializer;
     if (!ts.isCallExpression(init)) continue;
     if (!ts.isIdentifier(init.expression) || init.expression.text !== "celFn") continue;
-    // The `celFn` identifier MUST resolve to the @mike-north/celscript-core export.
+    // The `celFn` identifier MUST resolve to the cel-script export.
     // We reject when the symbol is unresolved OR resolves to anything
     // else — without this, an unresolved `celFn` (e.g. a typo'd import
     // that the checker couldn't bind) would silently slip through.
@@ -81,7 +81,7 @@ export function findCelFnHelper(
 }
 
 /**
- * True iff the symbol's declarations originate from the `@mike-north/celscript-core`
+ * True iff the symbol's declarations originate from the `cel-script`
  * ambient module declaration. Used to confirm that the `celFn` identifier
  * a helper module imports is genuinely the marker function from core,
  * not a shadowing local definition.
@@ -95,14 +95,14 @@ export function isFromCelscriptCore(symbol: ts.Symbol, checker: ts.TypeChecker):
   for (const decl of decls) {
     const source = decl.getSourceFile();
     // The ambient `.d.ts` we splice via compile.ts has the path
-    // `/__celscript_ambient__.d.ts`. Real-world `@mike-north/celscript-core` imports
+    // `/__celscript_ambient__.d.ts`. Real-world `cel-script` imports
     // resolve to the package's actual files; both should match by
     // containing `celscript/core` in the path. The first form is the one
     // the compiler synthesizes for tests; the second is for real installs.
     const fileName = source.fileName;
     if (
       fileName.includes("__celscript_ambient__") ||
-      fileName.includes("@mike-north/celscript-core") ||
+      fileName.includes("cel-script") ||
       fileName.includes("celscript/core")
     ) {
       return true;

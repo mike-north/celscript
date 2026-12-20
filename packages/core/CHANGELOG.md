@@ -1,4 +1,4 @@
-# @mike-north/celscript-core
+# cel-script
 
 ## 0.2.0
 

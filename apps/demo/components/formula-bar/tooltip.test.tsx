@@ -12,7 +12,7 @@
 import { render, fireEvent, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState, type ReactNode } from "react";
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 import { Tooltip, useTooltip } from "./tooltip";
 
 // ---------------------------------------------------------------------------

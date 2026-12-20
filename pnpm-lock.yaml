@@ -53,19 +53,16 @@ importers:
 
   apps/demo:
     dependencies:
-      '@mike-north/celscript-analyzer':
+      '@cel-script/analyzer':
         specifier: workspace:*
         version: link:../../packages/analyzer
-      '@mike-north/celscript-chip-ast':
+      '@cel-script/chip-ast':
         specifier: workspace:*
         version: link:../../packages/chip-ast
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@mike-north/celscript-core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@mike-north/celscript-explain':
+      '@cel-script/explain':
         specifier: workspace:*
         version: link:../../packages/explain
       '@monaco-editor/react':
@@ -74,6 +71,9 @@ importers:
       '@xyflow/react':
         specifier: ^12.3.5
         version: 12.10.2(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      cel-script:
+        specifier: workspace:*
+        version: link:../../packages/core
       dagre:
         specifier: ^0.8.5
         version: 0.8.5
@@ -126,13 +126,13 @@ importers:
 
   examples/policies:
     dependencies:
-      '@mike-north/celscript-core':
+      cel-script:
         specifier: workspace:*
         version: link:../../packages/core
 
   packages/analyzer:
     dependencies:
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../compiler
       typescript:
@@ -141,7 +141,7 @@ importers:
 
   packages/cel-eval-wasm:
     devDependencies:
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../compiler
       fast-check:
@@ -159,7 +159,7 @@ importers:
       '@jridgewell/sourcemap-codec':
         specifier: ^1.5.0
         version: 1.5.5
-      '@mike-north/celscript-core':
+      cel-script:
         specifier: workspace:*
         version: link:../core
       typescript:
@@ -170,7 +170,7 @@ importers:
 
   packages/eslint-plugin:
     dependencies:
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../compiler
       '@typescript-eslint/utils':
@@ -186,7 +186,7 @@ importers:
 
   packages/explain:
     dependencies:
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../compiler
       typescript:
@@ -195,7 +195,7 @@ importers:
 
   packages/ts-plugin:
     dependencies:
-      '@mike-north/celscript-compiler':
+      '@cel-script/compiler':
         specifier: workspace:*
         version: link:../compiler
       typescript:

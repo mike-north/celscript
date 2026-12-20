@@ -18,7 +18,7 @@
  */
 
 import { type ReactNode, useCallback, useState } from "react";
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 import { describeToken, type DescribeOptions, type Explanation } from "./explain";
 
 // ---------------------------------------------------------------------------

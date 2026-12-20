@@ -1056,9 +1056,9 @@ export function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       return wrap(compose(`${celCast}(`, emit(arg, ctx), ")"), locOf(node));
     }
 
-    // Branded-type constructors from @mike-north/celscript-core: `timestamp(iso)` /
+    // Branded-type constructors from cel-script: `timestamp(iso)` /
     // `duration(d)` / `bytes(b)` → CEL `timestamp("...")` / `duration("...")`
-    // / `bytes(b"...")`. The callee MUST resolve to the @mike-north/celscript-core
+    // / `bytes(b"...")`. The callee MUST resolve to the cel-script
     // export — a locally-named `timestamp` function falls through.
     if (isBrandedConstructorName(calleeText)) {
       const symbol = ctx.checker.getSymbolAtLocation(node.expression);
@@ -1140,7 +1140,7 @@ export function emitCall(node: ts.CallExpression, ctx: EmitContext): Fragment {
       ctx.diagnostics.push(
         diag(
           DIAGNOSTIC_CODES.NON_CELFN_HELPER,
-          `\`${node.expression.text}()\` isn't a celscript helper. To call it from a zone, wrap its definition in \`celFn(...)\` from \`@mike-north/celscript-core\` so the compiler can inline it.`,
+          `\`${node.expression.text}()\` isn't a celscript helper. To call it from a zone, wrap its definition in \`celFn(...)\` from \`cel-script\` so the compiler can inline it.`,
           node,
         ),
       );

@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compile, DIAGNOSTIC_CODES } from "@mike-north/celscript-compiler";
+import { compile, DIAGNOSTIC_CODES } from "@cel-script/compiler";
 import { mapRangeToBody, synthesizeZone } from "./synthesize";
 
 describe("synthesizeZone", () => {
@@ -26,7 +26,7 @@ describe("synthesizeZone", () => {
 
     expect(result.destructuredKeys).toEqual(["user", "req"]);
     expect(result.source).toBe(
-      `import { expr } from "@mike-north/celscript-core";\n\n` +
+      `import { expr } from "cel-script";\n\n` +
         `export type Context = { user: { role: string }; req: { method: string } };\n\n` +
         `export default expr<Context>((ctx) => {\n` +
         `  const { user, req } = ctx;\n` +
@@ -92,7 +92,7 @@ describe("synthesizeZone", () => {
       body: `(() => {\n  switch (role) {\n    case "admin":\n      return true;\n    default:\n      return false;\n  }\n})()`,
     });
     expect(result.source).toBe(
-      `import { expr } from "@mike-north/celscript-core";\n\n` +
+      `import { expr } from "cel-script";\n\n` +
         `type Context = { role: "admin" | "guest" };\n\n` +
         `export default expr<Context>((ctx) => {\n` +
         `  const { role } = ctx;\n` +

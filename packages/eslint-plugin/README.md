@@ -1,18 +1,13 @@
-# @mike-north/celscript-eslint-plugin
+# @cel-script/eslint-plugin
 
 ESLint plugin for [celscript](https://github.com/mike-north/celscript) — surfaces compiler diagnostics as ESLint findings inside `expr()` zones, and ships autofixes for forms with faithful replacements.
 
 ## Install
 
-Packages are published to GitHub Packages under the `@mike-north` scope.
-
 ```bash
-# .npmrc (add to your project)
-@mike-north:registry=https://npm.pkg.github.com
-
-npm install --save-dev @mike-north/celscript-eslint-plugin
+npm install --save-dev @cel-script/eslint-plugin
 # or
-pnpm add -D @mike-north/celscript-eslint-plugin
+pnpm add -D @cel-script/eslint-plugin
 ```
 
 Peer dependency: `eslint ^8.57 || ^9`.
@@ -23,7 +18,7 @@ Peer dependency: `eslint ^8.57 || ^9`.
 
 ```js
 // eslint.config.mjs
-import celscript from "@mike-north/celscript-eslint-plugin";
+import celscript from "@cel-script/eslint-plugin";
 
 export default [
   celscript.configs.recommended,
@@ -71,7 +66,7 @@ The `recommended` config enables all four rules at `"error"` level.
 ## Example
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = { role: string; config: Record<string, string> };
 

@@ -29,7 +29,7 @@ export type {
   WhereBindingClause,
 } from "./types.js";
 
-export type { CelZone } from "@mike-north/celscript-compiler";
+export type { CelZone } from "@cel-script/compiler";
 
 export { explainZone } from "./walker.js";
 export { explainSource } from "./source.js";

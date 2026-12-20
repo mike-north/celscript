@@ -1,5 +1,5 @@
 import type * as ts from "typescript/lib/tsserverlibrary";
-import { compile, type Diagnostic as CelDiagnostic } from "@mike-north/celscript-compiler";
+import { compile, type Diagnostic as CelDiagnostic } from "@cel-script/compiler";
 
 interface PluginInit {
   readonly typescript: typeof ts;

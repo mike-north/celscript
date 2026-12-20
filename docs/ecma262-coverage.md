@@ -101,7 +101,7 @@ When a feature ships, the "Batch" column points at the implementing batch in the
 | Bound context parameter | ✅ | name stripped from member chains |
 | Macro-bound variable (inside `.some/.every/…`, IIFE, for-of lift) | ✅ | scoped via `boundIdentifiers` set |
 | `const`-declared name | ✅ | scoped via `cel.bind` |
-| Whitelisted builtin (`size`, `matches`, `int`, `double`, `uint`, `startsWith`, `endsWith`, `contains`) | ✅ | from `@mike-north/celscript-core/builtins` |
+| Whitelisted builtin (`size`, `matches`, `int`, `double`, `uint`, `startsWith`, `endsWith`, `contains`) | ✅ | from `cel-script/builtins` |
 | `this` | ❌ | no `this` in CEL — refactor to context access |
 | `arguments` | ❌ | not supported in arrow functions anyway |
 | `super` | ❌ | no inheritance in CEL |
@@ -403,7 +403,7 @@ celscript bodies are *expression-shaped*. Most statements only appear in a block
 
 | Form | celscript | Notes |
 |---|---|---|
-| `import { … } from "…"` | n/a | only `import { expr } from "@mike-north/celscript-core";` is recognised at zone discovery time; type-only imports are stripped |
+| `import { … } from "…"` | n/a | only `import { expr } from "cel-script";` is recognised at zone discovery time; type-only imports are stripped |
 | `import * as ns from "…"` | n/a | not used by zone discovery |
 | `import "…"` (side-effect) | n/a | celscript snippets don't run side effects at compile time |
 | `import.meta` | ❌ | reflective |
@@ -502,8 +502,8 @@ ECMA-262 sections 19–28 define the global library. celscript whitelists only t
 
 | TS | celscript | Notes |
 |---|---|---|
-| `new Date(…)`, `Date.now`, `Date.parse` | ❌ | JavaScript `Date` objects and host-clock reads remain out of scope; construct CEL time values with the branded `Timestamp` / `Duration` / `Bytes` surface from `@mike-north/celscript-core` instead |
-| `timestamp(...)`, `duration(...)`, and `bytes(...)` | ✅ | Recognized constructors lower to CEL `timestamp(...)`, `duration(...)`, and `bytes(b"...")` for string-literal byte payloads when imported from `@mike-north/celscript-core`; local functions with the same names are not treated as constructors |
+| `new Date(…)`, `Date.now`, `Date.parse` | ❌ | JavaScript `Date` objects and host-clock reads remain out of scope; construct CEL time values with the branded `Timestamp` / `Duration` / `Bytes` surface from `cel-script` instead |
+| `timestamp(...)`, `duration(...)`, and `bytes(...)` | ✅ | Recognized constructors lower to CEL `timestamp(...)`, `duration(...)`, and `bytes(b"...")` for string-literal byte payloads when imported from `cel-script`; local functions with the same names are not treated as constructors |
 | Branded timestamp/duration accessors | ✅ | `Timestamp` supports CEL accessors such as `.getFullYear()` / `.getMonth()` / `.getDayOfYear()`; `Duration` supports `.getHours()` / `.getMinutes()` / `.getSeconds()` / `.getMilliseconds()` |
 | `Date.prototype` methods such as `.toISOString()` | ❌ | JavaScript object methods and locale/host formatting are not part of CEL's timestamp family |
 

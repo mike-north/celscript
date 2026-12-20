@@ -1,8 +1,13 @@
 {
-  "name": "@mike-north/celscript-cel-eval-wasm",
+  "name": "@cel-script/cel-eval-wasm",
   "version": "0.1.0",
   "description": "cel-go evaluator wrapped in a Web Worker for use in browsers — companion to celscript",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/celscript.git",
+    "directory": "packages/cel-eval-wasm"
+  },
   "author": "Mike North <michael.l.north@gmail.com>",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -10,8 +15,7 @@
   "types": "./dist/index.d.ts",
   "sideEffects": false,
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com",
-    "access": "restricted"
+    "access": "public"
   },
   "exports": {
     ".": {
@@ -30,7 +34,7 @@
     "dist"
   ],
   "devDependencies": {
-    "@mike-north/celscript-compiler": "workspace:*",
+    "@cel-script/compiler": "workspace:*",
     "fast-check": "^4.8.0"
   },
   "scripts": {

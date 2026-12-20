@@ -16,8 +16,8 @@
 
 import { render, fireEvent, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { sampleAst, flattenForRender } from "@mike-north/celscript-chip-ast";
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import { sampleAst, flattenForRender } from "@cel-script/chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 import { Inspector } from "./inspector";
 
 // ---------------------------------------------------------------------------

@@ -36,7 +36,7 @@ import { dirname, join } from "node:path";
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
-import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
+import { compile as celscriptCompile } from "@cel-script/compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -421,7 +421,7 @@ function buildSource(
   const searchLiteral = JSON.stringify(search);
   const fromArg = from !== undefined ? `, ${String(from)}` : "";
   return (
-    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import { expr } from "cel-script";\n` +
     `export default expr<{ s: string }>((ctx) => ctx.s.${method}(${searchLiteral}${fromArg}));`
   );
 }

@@ -3,7 +3,7 @@ import {
   compile,
   DIAGNOSTIC_CODES,
   DIVERGENCE_DOCS,
-} from "@mike-north/celscript-compiler";
+} from "@cel-script/compiler";
 
 /**
  * Until a full ts.LanguageService fixture harness is wired up, this smoke
@@ -14,7 +14,7 @@ import {
 describe("ts-plugin data flow", () => {
   it("compiler emits a ranged diagnostic that can be translated to ts shape", () => {
     const src = `
-      import { expr } from "@mike-north/celscript-core";
+      import { expr } from "cel-script";
       export default expr((ctx) => ctx.role == "admin");
     `;
     const result = compile(src);
@@ -28,7 +28,7 @@ describe("ts-plugin data flow", () => {
 
   it("inherent-divergence diagnostics carry a helpUri the plugin appends to messageText", () => {
     const src = `
-      import { expr } from "@mike-north/celscript-core";
+      import { expr } from "cel-script";
       export default expr((ctx) => ctx.role == "admin");
     `;
     const looseEq = compile(src).diagnostics.find(

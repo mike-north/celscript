@@ -1084,7 +1084,7 @@ export function hasStaticField(
 
 /**
  * True iff one operand is a branded value type (`Timestamp` / `Duration`
- * / `Bytes` from `@mike-north/celscript-core`) and the other side isn't the same
+ * / `Bytes` from `cel-script`) and the other side isn't the same
  * brand (issue #6).
  *
  * The brand types are intersections (`string & { … brand … }`) — so

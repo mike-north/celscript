@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
-import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
+import { compile as celscriptCompile } from "@cel-script/compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -121,7 +121,7 @@ const cases: EquivCase[] = [
 
 function compileToCel(body: string): string {
   const source =
-    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import { expr } from "cel-script";\n` +
     `type Ctx = ${CTX_TYPE};\n` +
     `export default expr<Ctx>((ctx) => {\n${body}\n});`;
   const result = celscriptCompile(source);

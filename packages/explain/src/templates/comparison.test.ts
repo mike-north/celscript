@@ -15,7 +15,7 @@ import { explainSource } from "../index.js";
  * the root ClauseNode from the single ExplanationResult.
  */
 function rootOf(contextType: string, body: string) {
-  const src = `import { expr, type Timestamp } from "@mike-north/celscript-core";\ntype Context = ${contextType};\nexport default expr<Context>((ctx) => ${body});`;
+  const src = `import { expr, type Timestamp } from "cel-script";\ntype Context = ${contextType};\nexport default expr<Context>((ctx) => ${body});`;
   const [r] = explainSource(src);
   if (!r) throw new Error("no zone");
   return r.root;
@@ -372,7 +372,7 @@ describe("tsRange", () => {
 
 describe("coverage", () => {
   it("a simple comparison contributes 1 clause node, 0 opaque, 0 code phrases", () => {
-    const src = `import { expr, type Timestamp } from "@mike-north/celscript-core";\ntype Context = { n: number };\nexport default expr<Context>((ctx) => ctx.n > 0);`;
+    const src = `import { expr, type Timestamp } from "cel-script";\ntype Context = { n: number };\nexport default expr<Context>((ctx) => ctx.n > 0);`;
     const [r] = explainSource(src);
     if (!r) throw new Error("no zone");
     expect(r.coverage.clauses).toBe(1);
@@ -381,7 +381,7 @@ describe("coverage", () => {
   });
 
   it("comparison with code-phrase operand contributes 1 clause, 0 opaque, 1 code phrase", () => {
-    const src = `import { expr, type Timestamp } from "@mike-north/celscript-core";\ntype Context = { price: number; qty: number };\nexport default expr<Context>((ctx) => ctx.price * ctx.qty > 100);`;
+    const src = `import { expr, type Timestamp } from "cel-script";\ntype Context = { price: number; qty: number };\nexport default expr<Context>((ctx) => ctx.price * ctx.qty > 100);`;
     const [r] = explainSource(src);
     if (!r) throw new Error("no zone");
     expect(r.coverage.clauses).toBe(1);

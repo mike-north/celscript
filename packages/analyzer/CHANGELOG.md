@@ -1,4 +1,4 @@
-# @mike-north/celscript-analyzer
+# @cel-script/analyzer
 
 ## 0.2.1
 

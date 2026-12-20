@@ -130,7 +130,7 @@ export { LIB_PATH };
 //
 // Declares the celscript bare builtins as global functions and the branded
 // types as global type aliases in the Body editor's TS environment. The
-// branded type aliases are imported from `@mike-north/celscript-core` (which the
+// branded type aliases are imported from `cel-script` (which the
 // editor registers via CORE_AMBIENT_DTS) rather than re-declared, so both
 // the module-qualified types (e.g. `ctx.at: Timestamp` imported by the
 // context pane) and the bare names (`Timestamp` used in the body pane) refer
@@ -143,26 +143,26 @@ export { LIB_PATH };
 // ---------------------------------------------------------------------------
 const BUILTINS_LIB_TEXT = `
 // celscript bare builtins — declared as globals in the Body editor.
-// Branded types use import() type queries against @mike-north/celscript-core so they
+// Branded types use import() type queries against cel-script so they
 // share the same unique-symbol brands as module-qualified forms used in the
 // context pane. This makes e.g. ctx.at: Timestamp assignable to the bare
 // Timestamp type without a type assertion.
 export {};
 
 declare global {
-  // Branded type aliases — imported from @mike-north/celscript-core so they share
+  // Branded type aliases — imported from cel-script so they share
   // the same unique-symbol brands as module-qualified uses in the context pane.
-  type Timestamp = import("@mike-north/celscript-core").Timestamp;
-  type Duration = import("@mike-north/celscript-core").Duration;
-  type Bytes = import("@mike-north/celscript-core").Bytes;
-  type BmpString = import("@mike-north/celscript-core").BmpString;
-  type AsciiString = import("@mike-north/celscript-core").AsciiString;
+  type Timestamp = import("cel-script").Timestamp;
+  type Duration = import("cel-script").Duration;
+  type Bytes = import("cel-script").Bytes;
+  type BmpString = import("cel-script").BmpString;
+  type AsciiString = import("cel-script").AsciiString;
 
   // Constructor functions whitelisted by the compiler for bare calls.
   // Return types match CORE_AMBIENT_DTS exactly.
-  function timestamp(iso: string): import("@mike-north/celscript-core").Timestamp;
-  function duration(d: string): import("@mike-north/celscript-core").Duration;
-  function bytes(b: string): import("@mike-north/celscript-core").Bytes;
+  function timestamp(iso: string): import("cel-script").Timestamp;
+  function duration(d: string): import("cel-script").Duration;
+  function bytes(b: string): import("cel-script").Bytes;
 
   // CEL numeric cast functions (lower to int(), uint(), double()).
   function int(value: unknown): number;

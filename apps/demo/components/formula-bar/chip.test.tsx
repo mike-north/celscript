@@ -13,7 +13,7 @@
 import { render, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Chip } from "./chip";
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 
 // ---------------------------------------------------------------------------
 // Test helpers

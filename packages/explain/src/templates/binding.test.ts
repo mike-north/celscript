@@ -26,7 +26,7 @@ import { explainSource, type ExplanationResult } from "../index.js";
  */
 function zoneOf(contextType: string, body: string): ExplanationResult {
   const src = [
-    `import { expr } from "@mike-north/celscript-core";`,
+    `import { expr } from "cel-script";`,
     `type Context = ${contextType};`,
     `export default expr<Context>((ctx) => ${body});`,
   ].join("\n");

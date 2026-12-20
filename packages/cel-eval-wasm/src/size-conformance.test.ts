@@ -3,7 +3,7 @@
  *
  * This pins the P1 boundary that differs from JavaScript `.length`: CEL
  * `size(string)` counts Unicode code points, while JS `.length` counts UTF-16
- * code units. The JS reference helper in `@mike-north/celscript-core/builtins`
+ * code units. The JS reference helper in `cel-script/builtins`
  * must match CEL here so `expr.eval(ctx)` and deployed CEL stay equivalent.
  */
 
@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
-import { compile as celscriptCompile } from "@mike-north/celscript-compiler";
+import { compile as celscriptCompile } from "@cel-script/compiler";
 import { CelEvaluator, type WorkerLike } from "./index.js";
 import type { ProgramId } from "./types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -30,7 +30,7 @@ const maybeDescribe = wasmAvailable
 
 function compileToCel(): string {
   const source =
-    `import { expr } from "@mike-north/celscript-core";\n` +
+    `import { expr } from "cel-script";\n` +
     `export default expr<{ name: string }>((ctx) => size(ctx.name));`;
   const result = celscriptCompile(source);
   const errors = result.diagnostics.filter((d) => d.severity === "error");

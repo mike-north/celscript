@@ -25,8 +25,8 @@
 
 import type { ReactNode } from "react";
 import { useMemo } from "react";
-import { type ChipNode, lowerToCelPreview } from "@mike-north/celscript-chip-ast";
-import type { RenderToken } from "@mike-north/celscript-chip-ast";
+import { type ChipNode, lowerToCelPreview } from "@cel-script/chip-ast";
+import type { RenderToken } from "@cel-script/chip-ast";
 import { describeToken } from "./explain";
 import { highlightCel } from "./cel-highlight";
 import { TreeRow } from "./tree-row";

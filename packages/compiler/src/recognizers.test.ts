@@ -20,7 +20,7 @@ import {
 } from "./index.js";
 
 function zoneWith(contextType: string, body: string) {
-  const src = `import { expr, type Timestamp } from "@mike-north/celscript-core";\ntype Context = ${contextType};\nexport default expr<Context>((ctx) => ${body});`;
+  const src = `import { expr, type Timestamp } from "cel-script";\ntype Context = ${contextType};\nexport default expr<Context>((ctx) => ${body});`;
   const zp = createZoneProgram(src);
   if (zp.zones.length !== 1) throw new Error("expected one zone");
   return zp;
@@ -154,7 +154,7 @@ describe("recognizers", () => {
     it("Timestamp | string union: isBrandedType('Timestamp') is false", () => {
       // Use a helper type alias in the source to form the union.
       const src = [
-        `import { expr, type Timestamp } from "@mike-north/celscript-core";`,
+        `import { expr, type Timestamp } from "cel-script";`,
         `type Mixed = Timestamp | string;`,
         `type Context = { when: Mixed };`,
         `export default expr<Context>((ctx) => ctx.when === ctx.when);`,

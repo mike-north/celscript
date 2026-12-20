@@ -35,14 +35,14 @@ export type CelFn<Args extends readonly unknown[], R> =
  * @example
  * ```ts
  * // policy-helpers.ts
- * import { celFn } from "@mike-north/celscript-core";
+ * import { celFn } from "cel-script";
  *
  * export const isAdminOrEditor = celFn(
  *   (user: { role: string }) => user.role === "admin" || user.role === "editor",
  * );
  *
  * // policy.ts
- * import { expr } from "@mike-north/celscript-core";
+ * import { expr } from "cel-script";
  * import { isAdminOrEditor } from "./policy-helpers";
  *
  * export default expr<Context>((ctx) =>

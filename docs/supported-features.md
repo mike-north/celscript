@@ -57,7 +57,7 @@ Symbols:
 | `obj["field"]`, `arr[0]` | `obj["field"]`, `arr[0]` | bracket access on list and map receivers. **Integer-valued literal list index** emits as CEL `int` (int-required slot) — `arr[0]` compiles unchanged. **Dynamic list index** (`arr[ctx.n]` where `n` is a `number`) is rejected — CEL `index_list` takes `(list, int)`, not `(list, double)`. Use `arr[int(ctx.n)]`; `Math.floor(x)` does not qualify (it returns `double`). Statically absent or optional tuple slots are rejected because JS would read `undefined` while CEL list indexing can fail. 🆕 element access on a statically string-like receiver (`s[i]`) is rejected because CEL has no `<string>[<int>]` overload — JS indexes by UTF-16 code unit while CEL's `_[_]` operator is defined only for lists and maps; use `.charAt(i)` (CEL strings extension) instead. 🆕 a statically *known* non-string index (numeric, boolean, etc.) on a string-key map receiver — `Record<string, T>` or `{[k: string]: T}` — is also rejected because JS coerces property keys (`record[0]` → `record["0"]`) while CEL `map[int]` against a string-keyed map errors at evaluation time; use a statically string-typed key (`record["0"]`, or `record[String(i)]` when `i` is statically string/number/boolean) instead. Opaque (`any` / `unknown`) keys are allowed and keep the untyped lowering, so `record[anyKey]` is not rejected. |
 | `ctx.field`, `ctx["field"]` | `field` | root context field access strips `ctx`; dynamic root access like `ctx[ctx.key]` and root optional access like `ctx?.field` are rejected. 🆕 A context field named with a CEL reserved word rejects with `RESERVED_CEL_IDENTIFIER` (`CEL024`) — top-level CEL variables have no index-access spelling, so the field is unreferenceable; rename it in the Context type. |
 | `arr.length`, `tuple.length`, `list.length` | `size(arr)` | array/tuple/list-like receivers only. `.length` on a statically **string-like** receiver requires a domain assertion (see below). |
-| 🆕 `(ctx.name as BmpString).length`, `.length` on a `BmpString`/`AsciiString` field | `size(name)` | lowers to `size()` when the operand is statically `BmpString` / `AsciiString` (from `@mike-north/celscript-core`) or a plain `string` under the `assumeStringDomain: "bmp" \| "ascii"` compile option. The compiled zone records a `string-domain` entry in `assumedPreconditions`. Without a domain assertion and without the `advanced-strings` pack, `.length` on a plain `string` receiver rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points; they agree only when all code points are ≤ U+FFFF (BMP). |
+| 🆕 `(ctx.name as BmpString).length`, `.length` on a `BmpString`/`AsciiString` field | `size(name)` | lowers to `size()` when the operand is statically `BmpString` / `AsciiString` (from `cel-script`) or a plain `string` under the `assumeStringDomain: "bmp" \| "ascii"` compile option. The compiled zone records a `string-domain` entry in `assumedPreconditions`. Without a domain assertion and without the `advanced-strings` pack, `.length` on a plain `string` receiver rejects with `PACK_REQUIRED` (`CEL023`) — JavaScript counts UTF-16 code units while CEL `size(string)` counts Unicode code points; they agree only when all code points are ≤ U+FFFF (BMP). |
 | 🆕 `.length` on a plain `string` with `advanced-strings` pack enabled | `strings16.length(s)` | lowers to the `strings16.length` host function (UTF-16 code-unit count, matching JavaScript) when `compile(src, { packs: ["advanced-strings"] })` is used. No domain assertion required — value-equivalent to JS `.length` for all text including astral / supplementary-plane characters (e.g. `"a👋b".length === 4`). The compiled zone records `requiredPacks: [{ name: "advanced-strings" }]`; the CEL host must register `strings16.length`. Domain assertions take precedence: if both a domain assertion and `advanced-strings` are active, `.length` still lowers to `size()` (the cheaper base form). See [Extension packs](#extension-packs). |
 
 ## Array methods (macros)
@@ -91,7 +91,7 @@ Non-computed `__proto__` keys are rejected because JavaScript gives them special
 
 `Object.assign()` is **rejected** wholesale — its defining property is mutation of the first argument, which has no CEL analogue. See the "Won't support" table.
 
-🆕 `@mike-north/celscript-eslint-plugin/recommended` ships an autofix: `celscript/no-object-assign` rewrites any `Object.assign(...)` call inside an `expr()` zone to the equivalent object spread. The fix is always safe inside a zone because the original code was about to be rejected by the compiler anyway:
+🆕 `@cel-script/eslint-plugin/recommended` ships an autofix: `celscript/no-object-assign` rewrites any `Object.assign(...)` call inside an `expr()` zone to the equivalent object spread. The fix is always safe inside a zone because the original code was about to be rejected by the compiler anyway:
 
 ```ts
 // before
@@ -143,7 +143,7 @@ Math calls that rely on JavaScript defaults, ignored extra arguments, or non-num
 
 | TS | CEL output | Notes |
 |---|---|---|
-| `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `@mike-north/celscript-core/builtins` |
+| `size(x)`, `matches(s, p)` | identical | whitelisted builtins from `cel-script/builtins` |
 | `startsWith(s, p)`, `endsWith(s, p)`, `contains(s, sub)` | identical | exactly two string arguments; function-form builtins (method forms also accepted) |
 | 🆕 `int(x)`, `uint(x)` | `int(math.round(x))`, `uint(math.round(x))` | coerce `double` → `int64`/`uint64` rounding **HALF_UP** (nearest, ties away from zero). Exceptions: integer-valued literal args (`int(5)` → `5`), string-parse args (`int("42")`), and integer-producing args (`int(Math.floor(x))` → no extra `math.round`) pass through without a wrapper. `uint` additionally rejects statically negative operands. Overflow (`\|x\| ≥ 2^63`) throws at CEL runtime — see ESLint rule `no-unsafe-int-coercion`. Configurable rounding modes tracked in [#106](https://github.com/mike-north/celscript/issues/106). |
 | 🆕 `double(x)` | identical | explicit CEL `double` cast |
@@ -384,11 +384,11 @@ When destructuring directly from the bound context parameter, only identifier-sa
 
 ## User-defined helpers (`celFn`)
 
-Wrap a reusable arrow function in `celFn(...)` from `@mike-north/celscript-core` to let it be called from a zone. Every call site is inlined at compile time as a `cel.bind` chain — there's no runtime function call in the compiled CEL.
+Wrap a reusable arrow function in `celFn(...)` from `cel-script` to let it be called from a zone. Every call site is inlined at compile time as a `cel.bind` chain — there's no runtime function call in the compiled CEL.
 
 ```ts
 // policy-helpers.ts
-import { celFn } from "@mike-north/celscript-core";
+import { celFn } from "cel-script";
 
 export const isAdminOrEditor = celFn(
   (user: { role: string }) =>
@@ -398,7 +398,7 @@ export const isAdminOrEditor = celFn(
 
 ```ts
 // policy.ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 import { isAdminOrEditor } from "./policy-helpers";
 
 export type Context = {
@@ -421,7 +421,7 @@ export default expr<Context>((ctx) =>
 
 **Rules:**
 
-- The helper must be wrapped in `celFn(...)` from `@mike-north/celscript-core`. A locally-named `celFn` is not sufficient — the marker resolves through TypeScript's symbol resolution.
+- The helper must be wrapped in `celFn(...)` from `cel-script`. A locally-named `celFn` is not sufficient — the marker resolves through TypeScript's symbol resolution.
 - Each parameter must be a plain identifier. Rest, default, destructured, and function-typed parameters all emit `CEL013 HELPER_PARAMETER_INVALID`.
 - The helper body must satisfy the celscript subset — same restrictions as a zone body. Violations emit `CEL012 HELPER_BODY_INVALID` *at the call site*, prefixed with the helper's name.
 - Direct and mutual recursion between helpers are rejected with `CEL012`. CEL has no recursion. (The tail-call recursion fold in [`spec/90-future-work.md § 90.3`](../spec/90-future-work.md#903-tail-call-recursion--iteration-fold) will be the successor path for tail-recursive shapes.)
@@ -435,7 +435,7 @@ A `celFn` helper that recurses on a shrinking list folds at every call site to a
 
 ```ts
 // policy-helpers.ts
-import { celFn } from "@mike-north/celscript-core";
+import { celFn } from "cel-script";
 
 export const anyAdminInChain = celFn((roles: string[]): boolean => {
   if (roles.length === 0) return false;
@@ -447,7 +447,7 @@ export const anyAdminInChain = celFn((roles: string[]): boolean => {
 
 ```ts
 // policy.ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 import { anyAdminInChain } from "./policy-helpers";
 
 export type Context = { roles: string[] };
@@ -521,10 +521,10 @@ JavaScript indexes strings by **UTF-16 code unit**; CEL indexes by **Unicode cod
 
 celscript makes this guarantee explicit through two mechanisms:
 
-**Per-field branded types** (from `@mike-north/celscript-core`):
+**Per-field branded types** (from `cel-script`):
 
 ```ts
-import type { BmpString, AsciiString } from "@mike-north/celscript-core";
+import type { BmpString, AsciiString } from "cel-script";
 
 export type Context = {
   name: BmpString;   // caller promises: only code points ≤ U+FFFF
@@ -552,11 +552,11 @@ See [`spec/10-subset.md`](../spec/10-subset.md) for the normative rules and [`do
 
 ## Time and bytes (branded value types)
 
-CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `@mike-north/celscript-core` — `string`-shaped at the type level, distinguished by phantom brand symbols.
+CEL's `timestamp`, `duration`, and `bytes` primitives have no native TypeScript equivalent. celscript bridges them with three branded types in `cel-script` — `string`-shaped at the type level, distinguished by phantom brand symbols.
 
 ```ts
-import { expr, timestamp, duration } from "@mike-north/celscript-core";
-import type { Timestamp, Duration } from "@mike-north/celscript-core";
+import { expr, timestamp, duration } from "cel-script";
+import type { Timestamp, Duration } from "cel-script";
 
 export type Context = {
   event: { at: Timestamp };
@@ -616,7 +616,7 @@ Treat local eval as a tool for testing the zone's logical structure (which branc
 ## Entry-point shape
 
 ```ts
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export type Context = { /* … */ };   // recommended but optional
 export default expr<Context>((ctx) => /* expression */);
@@ -648,7 +648,7 @@ See the "Won't support" table in [language-roadmap.md](./language-roadmap.md#won
 Extension packs unlock string operations on arbitrary text (including astral / supplementary-plane characters) that cannot lower to base CEL without host cooperation. Enable a pack by passing its name to the `packs` compile option:
 
 ```ts
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 
 const result = compile(src, { packs: ["advanced-strings"] });
 ```
@@ -739,7 +739,7 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-06-04 | `advanced-strings` pack — `strings16.indexOf` / `strings16.lastIndexOf` ([#89](https://github.com/mike-north/celscript/issues/89)) | The `advanced-strings` pack now enables JS-compatible UTF-16 `indexOf`/`lastIndexOf` on arbitrary text. Enabling `compile(src, { packs: ["advanced-strings"] })` lowers `s.indexOf(sub[, from])` and `s.lastIndexOf(sub[, from])` on any plain `string` to `strings16.indexOf(s, sub[, from])` / `strings16.lastIndexOf(s, sub[, from])` — UTF-16 code-unit indices, value-equivalent to JavaScript for all text including astral / supplementary-plane characters (e.g. `"a👋b".indexOf("b") === 3`; base-CEL code-point indexing would give `2`). The pack also accepts `s.indexOf("", from)` / `s.lastIndexOf("", from)` (the G6 clamping divergence does not apply because strings16.* clamp offset to string length, matching JS). `.substring`, `.slice`, and `.charAt` are **not** pack-enabled due to the lone-surrogate representability wall (see the Extension packs section). A conforming CEL host must register `strings16.indexOf` (2-arg + 3-arg overloads) and `strings16.lastIndexOf` (2-arg + 3-arg overloads); the celscript Go/wasm evaluator does this automatically. Fully addresses [#89](https://github.com/mike-north/celscript/issues/89) for index-query operations. |
 | 2026-06-03 | `advanced-strings` pack — `strings16.length` ([#89](https://github.com/mike-north/celscript/issues/89) partial) | First extension pack with host functions. Enabling `compile(src, { packs: ["advanced-strings"] })` lowers `s.length` on a plain `string` to `strings16.length(s)` — UTF-16 code-unit count, value-equivalent to JavaScript `.length` for all text including astral / supplementary-plane characters (emoji, etc.). No BMP/ASCII domain assertion required. The compiled zone declares `advanced-strings` in `requiredPacks`; a conforming CEL host must register `strings16.length`. Without the pack (and without a domain assertion), `s.length` continues to reject with `PACK_REQUIRED` (`CEL023`). This is the first pack whose output requires host registration (P2 restatement from the extension-packs design is now active for zones that opt in). Partially addresses [#89](https://github.com/mike-north/celscript/issues/89) — `strings16.indexOf`/`strings16.lastIndexOf` follow in a subsequent change. |
 | 2026-06-03 | String base tier follow-up (Phase 2b) | **String relational ordering** (`<`/`<=`/`>`/`>=`): now lowers to CEL when both operands are statically BMP or ASCII (a `BmpString`/`AsciiString` field or `assumeStringDomain`). For BMP, UTF-16 code-unit order equals Unicode code-point order. Without both operands meeting the assertion, rejects with `PACK_REQUIRED` (`CEL023`). The zone records a `string-domain` precondition (deduped per domain value). **`toLowerCase`/`toUpperCase`/`trim`**: now lower to `lowerAscii()`/`upperAscii()`/`trim()` under a **stricter ASCII assertion** (`AsciiString` field or `assumeStringDomain: "ascii"`) — BMP is insufficient because JS does full-Unicode case mapping and whitespace trimming. Without an ASCII assertion, rejects with `PACK_REQUIRED` (`CEL023`). Extra arguments to these methods always reject with `DISALLOWED_SYNTAX`. Closes the ASCII portion of [#98](https://github.com/mike-north/celscript/issues/98). Both additions are purely additive unlocks of previously-rejected forms. |
-| 2026-06-01 | String base tier (Phase 2) | New `BmpString` / `AsciiString` refinement types (exported from `@mike-north/celscript-core`) and the `assumeStringDomain: "ascii" \| "bmp"` compile option let UTF-16-indexed string APIs lower to base CEL when the operand is statically guaranteed BMP/ASCII (where UTF-16 code units equal Unicode code points). **`.length`** lowers to `size()` under a domain assertion; without one it rejects with `PACK_REQUIRED` (`CEL023`). **Tightening (P1 correctness):** `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` previously lowered on a plain `string` but are UTF-16-vs-code-point divergent for astral text. They now **require** a domain assertion and reject without one (`CEL023`). Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. When a domain-asserted string op fires, the zone records a `string-domain` entry in `assumedPreconditions`. Structural rejections (reversed `substring` bounds, negative `slice` indices, etc.) are unchanged. String relational ordering (`<`/`>`) and ASCII `toLowerCase`/`toUpperCase`/`trim` remain deferred. |
+| 2026-06-01 | String base tier (Phase 2) | New `BmpString` / `AsciiString` refinement types (exported from `cel-script`) and the `assumeStringDomain: "ascii" \| "bmp"` compile option let UTF-16-indexed string APIs lower to base CEL when the operand is statically guaranteed BMP/ASCII (where UTF-16 code units equal Unicode code points). **`.length`** lowers to `size()` under a domain assertion; without one it rejects with `PACK_REQUIRED` (`CEL023`). **Tightening (P1 correctness):** `substring`, `slice`, `charAt`, `indexOf`, and `lastIndexOf` previously lowered on a plain `string` but are UTF-16-vs-code-point divergent for astral text. They now **require** a domain assertion and reject without one (`CEL023`). Boolean methods (`startsWith`, `endsWith`, `contains`, `matches`) and `split` are unaffected. When a domain-asserted string op fires, the zone records a `string-domain` entry in `assumedPreconditions`. Structural rejections (reversed `substring` bounds, negative `slice` indices, etc.) are unchanged. String relational ordering (`<`/`>`) and ASCII `toLowerCase`/`toUpperCase`/`trim` remain deferred. |
 | 2026-05-31 | Value-equivalence gap sweep (G0–G6) | **G0** — `int()`/`uint()` JS reference now rounds half-away-from-zero (matching compiled `int(math.round(x))`); the spec already stated HALF_UP and the core reference implementation is now consistent. **G1** — `for-in` over a union-with-array-branch receiver rejected (JS yields index strings, CEL iterates values); `for-in` over a nullable/undefinable receiver rejected (JS no-op vs CEL runtime error); `in` over a union-with-array-branch receiver rejected (`CEL009`). **G2** — dynamic `number` arguments to `.charAt`, `.indexOf`/`.lastIndexOf` offset, `.substring`/`.slice` bounds now require `int(...)` wrapping (`uint(...)` is not accepted in string positions — CEL string functions have int-only overloads). **G3** — int-domain operands in `+`/`-`/`*`: an integer-literal sibling emits as CEL `int` (not `double`) so overloads match; mixing an int-domain operand with a non-integer-valued `double` is rejected; `/` always coerces int-domain operands via `double(...)`. **G4** — template `${null}` and `String(null)` emit `"null"` rather than calling CEL `string(null)` (which has no overload); `T\|null` slots emit `(v == null ? "null" : string(v))`. **G5** — `String(x)` and template `${x}` where `x` is a dynamic `number`/`double` are rejected (JS `Number::toString` and CEL `string(double)` / Go `strconv.FormatFloat` diverge; use `String(int(x))` for integer-decimal formatting). **G6** — `s.indexOf("", offset)` / `s.lastIndexOf("", offset)` with a static empty-search string and an explicit offset are rejected (JS clamps to length; CEL does not). See [`docs/js-cel-divergences.md`](./js-cel-divergences.md) for the residual `Array.includes(NaN)` and runtime `-0` cases (documented, not rejected). |
 | 2026-05-29 | Numeric int/double discipline (#7) | Every TS `number` is a CEL `double`. Arithmetic is double-domain (bit-identical to JS); `/` is real division (`1 / 2` → `0.5`). Integer literals emit as `double` everywhere except int-required slots (comparison/equality operands, list index, bitwise operands, `%` operands, `int()`/`uint()` args, string-method int args). `%` on plain `number` operands now rejects (`CEL001`) — CEL has no `double` modulo; both operands must be statically integer-valued. Dynamic list index (`arr[ctx.n]`) now rejects — use `arr[int(ctx.n)]`. `int(x)` / `uint(x)` round `HALF_UP` (`int(math.round(x))`), except integer-valued literal args, string-parse args, and integer-producing args pass through without a wrapper. New ESLint rule `no-unsafe-int-coercion` flags out-of-range literals passed to `int(...)` (`≥ 2^63` or `< -2^63`) or `uint(...)` (negative or `≥ 2^64`). |
 | 2026-05-28 | Math round tie-mode lowering | `Math.round(x)` now lowers through `cel.bind`, `double`, and `math.floor` instead of CEL `math.round(x)`, preserving JavaScript negative-half ties and signed zero. |
@@ -751,14 +751,14 @@ When a new batch lands, append an entry here so the diff between releases is vis
 | 2026-05-28 | Tuple absent-slot rejection | Element access and non-defaulted array destructuring now reject statically absent or optional tuple slots. JavaScript would produce `undefined`; CEL has no `undefined`, and direct list indexing can fail before producing a value. Defaulted array destructuring remains supported because it guards the slot with `size()`. |
 | 2026-05-28 | Object `in` key validation | Object/map `in` expressions now reject statically non-string keys instead of relying on JavaScript property-key coercion that CEL map membership does not perform. |
 | 2026-05-28 | Object.keys receiver validation | `Object.keys(m).{length,some,every,includes}` now requires `m` to be statically map/object-shaped or opaque. Typed array/tuple/string receivers reject because JavaScript enumerates string property names, while the CEL lifts operate on list values, string contents, or map keys directly. |
-| 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `@mike-north/celscript-core` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
+| 2026-05-20 | Branded value types (#6) | `Timestamp` / `Duration` / `Bytes` from `cel-script` lower to CEL casts of the same name via the constructors `timestamp(iso)` / `duration(d)` / `bytes(b)`. Literal arguments are validated at compile time (RFC 3339 for timestamps, CEL duration grammar for durations); non-literals pass through to runtime parsing. Accessor methods on `Timestamp` (`.getFullYear()`, `.getMonth()`, `.getDate()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`, `.getDayOfWeek()`, `.getDayOfYear()`) and `Duration` (`.getHours()`, `.getMinutes()`, `.getSeconds()`, `.getMilliseconds()`) pass through as CEL method calls. The new `hasBrandedTypeDisagreement` check rejects cross-brand `===` (e.g. `Timestamp === string`) with `CEL010 STATIC_TYPE_MISMATCH` even though the brand is structurally a string. |
 | 2026-05-28 | Nullable destructuring defaults | Defaulted object and array destructuring now rejects nullable source properties/elements. JavaScript defaults fire only for `undefined`, but the portable CEL guard uses `null` for missing values and would otherwise replace explicit `null` with the default. |
 | 2026-05-28 | Ordered `Object.keys` outputs | `Object.keys(m).filter(...)` and `.map(...)` now reject because they produce ordered JavaScript arrays, while CEL map-key iteration order is not stable. Order-insensitive idioms remain supported: `.length`, `.some(...)`, `.every(...)`, and `.includes(...)`. |
 | 2026-05-27 | Math call constraints | Supported `Math.*` calls now reject unsupported arities and non-number operands instead of relying on JavaScript defaults, ignored arguments, or `ToNumber` coercion that CEL math functions cannot preserve. |
 | 2026-05-27 | Object literal `__proto__` guard | Non-computed `__proto__` object-literal keys are rejected so JavaScript's special object-literal semantics are not lowered as a normal CEL map entry. |
 | 2026-05-20 | Tail-call recursion fold — Phase 2 (#3) | Multi-parameter recursive `celFn` helpers now fold. Extra parameters beyond the iterable are classified by syntactic use in the predicate: **value-typed** params are bound via `cel.bind` around the macro; **function-typed** params (used as `CallExpression` callees) inline the call-site arrow's body inside the predicate. The call-site argument for a function-typed param must be an inline arrow or an identifier resolving to a `celFn` helper. Passing a non-inlineable value emits `CEL013`. The recursive call's extras must pass through unchanged — mutating one (`SELF(tail, threshold + 1)`) emits `CEL021`. |
 | 2026-05-20 | Tail-call recursion fold (#3) | Phase 1: single-parameter (iterable-only) `celFn` helpers whose body matches the shrinking-list shape (`if (xs.length === 0) return BASE; const [h, ...t] = xs; if (P) return EARLY; return SELF(t);`) fold at every call site to `xs.exists(h, P)` or `xs.all(h, …)`. The array-rest destructure is uniquely accepted inside this shape (the recognizer consumes it). Recursion in non-tail position emits `CEL020 RECURSION_NOT_TAIL_CALL`; recursion in tail position but outside the recognized shape emits `CEL021 RECURSION_SHAPE_UNSUPPORTED`. |
-| 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `@mike-north/celscript-core`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
+| 2026-05-19 | celFn helpers (#4) | Cross-module user-defined helpers via `celFn((...) => …)` from `cel-script`. Every call site inlines as `cel.bind(p, <arg>, <body>)`; transitive helper calls compose. Helper-body diagnostics are rewritten to point at the call site and prefixed with the helper name. New diagnostics `CEL011 NON_CELFN_HELPER`, `CEL012 HELPER_BODY_INVALID`, `CEL013 HELPER_PARAMETER_INVALID`. Compile API extended with `additionalFiles` for in-memory cross-module imports. |
 | 2026-05-28 | Optional-chain null comparisons | Direct `=== null` / `!== null` comparisons on optional-chain results are rejected because JavaScript observes `undefined` for a nullish receiver while the portable CEL lowering uses `null` as its sentinel. |
 | 2026-05-28 | Boolean-only logical and ternary slots | `&&`, `\|\|`, `!`, and ternary conditions reject non-boolean, `any`, or `unknown` operands before lowering because CEL boolean operators and ternaries do not perform JavaScript truthiness coercion or operand-returning `&&` / `\|\|` semantics. |
 | 2026-05-18 | Switch fallthrough (#2) | Pure fallthrough case clauses lift to OR'd label tests: `case L1: case L2: return E;` → `(DISCR == L1 \|\| DISCR == L2) ? E : …` for the literal-discriminator form, or `(C1 \|\| C2) ? E : …` for `switch(true)`. Single-label arms keep the unwrapped form. Fallthrough into `default` is rejected with the new `CEL015 UNREACHABLE_CASE_FALLTHROUGH`. |

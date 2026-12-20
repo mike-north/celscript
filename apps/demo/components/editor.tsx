@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import type { Diagnostic } from "@mike-north/celscript-compiler";
-import { CORE_AMBIENT_DTS } from "@mike-north/celscript-compiler";
+import type { Diagnostic } from "@cel-script/compiler";
+import { CORE_AMBIENT_DTS } from "@cel-script/compiler";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import { CORE_DTS_PATH, monacoCompilerOptions } from "../lib/monaco-compiler-options";
 import { SHARED_GUTTER_OPTIONS, registerAllThemes } from "./monaco-shared";
@@ -33,7 +33,7 @@ interface EditorProps {
   /** Optional extra `.d.ts` libs registered on Monaco's TS defaults. Each
    *  lib is added at its declared path; mutations come through as path-
    *  scoped replacements (Monaco's addExtraLib is idempotent on path).
-   *  The shared @mike-north/celscript-core typings are always registered separately. */
+   *  The shared cel-script typings are always registered separately. */
   extraLibs?: readonly MonacoExtraLib[];
   /** Optional lower bound on rendered height. Default 160px. */
   minHeight?: number;

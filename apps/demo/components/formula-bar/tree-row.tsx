@@ -5,7 +5,7 @@
  *
  * Ported from `~/Downloads/Formula editor/editor.jsx` (lines ~188–262,
  * the `TreeRow` component), updated for the full typed `ChipNode` taxonomy
- * from `@mike-north/celscript-chip-ast`.
+ * from `@cel-script/chip-ast`.
  *
  * Every `ChipNode` kind from the discriminated union is handled. Tier 3
  * nodes (`switch`, `forOf`, `forIn`, `iife`, `typeofNarrow`) render as
@@ -17,7 +17,7 @@
  */
 
 import type { ReactNode } from "react";
-import type { ChipNode } from "@mike-north/celscript-chip-ast";
+import type { ChipNode } from "@cel-script/chip-ast";
 
 // ---------------------------------------------------------------------------
 // Props

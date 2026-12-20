@@ -8,7 +8,7 @@
  */
 
 import type { Edge, Node } from "@xyflow/react";
-import type { DecisionNode } from "@mike-north/celscript-analyzer";
+import type { DecisionNode } from "@cel-script/analyzer";
 
 // ---------------------------------------------------------------------------
 // Layout constants — decision-tree.tsx imports these (single definition)

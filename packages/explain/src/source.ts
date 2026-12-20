@@ -8,7 +8,7 @@
  * Design: docs/superpowers/specs/2026-06-12-expression-explanations-design.md
  * § Public API
  */
-import { createZoneProgram } from "@mike-north/celscript-compiler";
+import { createZoneProgram } from "@cel-script/compiler";
 import type { ExplainOptions, ExplanationResult } from "./types.js";
 import { explainZone } from "./walker.js";
 

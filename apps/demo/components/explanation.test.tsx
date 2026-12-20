@@ -12,7 +12,7 @@
 
 import { render } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { explainSource } from "@mike-north/celscript-explain";
+import { explainSource } from "@cel-script/explain";
 import { Explanation } from "./explanation";
 
 // ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ import { Explanation } from "./explanation";
  *   coverage: { clauses:1, opaqueClauses:0, codePhrases:0 } → NO coverage note
  */
 const CANONICAL_SRC = [
-  `import { expr } from "@mike-north/celscript-core";`,
+  `import { expr } from "cel-script";`,
   `type Context = { user: { role: string } };`,
   `export default expr<Context>((ctx) => ["admin", "super-admin"].includes(ctx.user.role));`,
 ].join("\n");
@@ -41,7 +41,7 @@ const CANONICAL_SRC = [
  *   coverage.codePhrases: 1 → coverage note MUST render
  */
 const BITWISE_SRC = [
-  `import { expr } from "@mike-north/celscript-core";`,
+  `import { expr } from "cel-script";`,
   `type Context = { n: number };`,
   `export default expr<Context>((ctx) => (ctx.n & 3) === 1);`,
 ].join("\n");

@@ -1,4 +1,4 @@
-# @mike-north/celscript-eslint-plugin
+# @cel-script/eslint-plugin
 
 ## 0.1.2
 

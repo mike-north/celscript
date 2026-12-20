@@ -10,7 +10,8 @@ const packagesRoot = join(repoRoot, "packages");
 interface PackageJson {
   name?: string;
   private?: boolean;
-  publishConfig?: { registry?: string; access?: string };
+  publishConfig?: Record<string, unknown>;
+  repository?: { type?: string; url?: string; directory?: string };
 }
 
 function readPackageJson(packageDir: string): PackageJson {
@@ -18,18 +19,21 @@ function readPackageJson(packageDir: string): PackageJson {
 }
 
 describe("package metadata", () => {
-  it("publishes all public packages to GitHub Packages under the repository owner scope", () => {
-    // Release CI configures npm.pkg.github.com for the @mike-north scope.
-    // Public package names and publishConfig must match that registry boundary
-    // or Changesets can fall back to npmjs.org and fail with ENEEDAUTH.
+  it("publishes all public packages to npmjs.com as cel-script or @cel-script/*", () => {
+    // Release CI publishes to npmjs.com with trusted publishing (OIDC). npm
+    // rejects an OIDC publish (as a misleading E404) unless repository.url
+    // matches this GitHub repository exactly, and a scoped package needs
+    // access "public" or its first publish defaults to restricted.
     for (const packageDirName of readdirSync(packagesRoot)) {
       const packageJson = readPackageJson(join(packagesRoot, packageDirName));
       if (packageJson.private) continue;
 
-      expect(packageJson.name, packageDirName).toMatch(/^@mike-north\/celscript-/);
-      expect(packageJson.publishConfig, packageDirName).toEqual({
-        registry: "https://npm.pkg.github.com",
-        access: "restricted",
+      expect(packageJson.name, packageDirName).toMatch(/^(cel-script|@cel-script\/[a-z0-9-]+)$/);
+      expect(packageJson.publishConfig, packageDirName).toEqual({ access: "public" });
+      expect(packageJson.repository, packageDirName).toEqual({
+        type: "git",
+        url: "git+https://github.com/mike-north/celscript.git",
+        directory: `packages/${packageDirName}`,
       });
     }
   });

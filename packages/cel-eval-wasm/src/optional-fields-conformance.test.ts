@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it, beforeAll } from "vitest";
-import { compile } from "@mike-north/celscript-compiler";
+import { compile } from "@cel-script/compiler";
 import { loadRuntimeFromDisk } from "./test-helpers.js";
 import type { CelRuntime } from "./runtime.js";
 
@@ -47,7 +47,7 @@ const edgeRules = [
   beforeAll(async () => { runtime = await loadRuntimeFromDisk(); });
   for (const [rule, expected] of rules) {
     it(rule, () => {
-      const source = `import { expr } from "@mike-north/celscript-core"; type Ctx = ${contextType}; export default expr<Ctx>((ctx) => ${rule});`;
+      const source = `import { expr } from "cel-script"; type Ctx = ${contextType}; export default expr<Ctx>((ctx) => ${rule});`;
       const result = compile(source);
       expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
       const cel = result.zones[0]?.cel;
@@ -66,7 +66,7 @@ const edgeRules = [
   }
   for (const { type, rule, records: inputs, expected } of edgeRules) {
     it(rule, () => {
-      const source = `import { expr } from "@mike-north/celscript-core"; type Ctx = ${type}; export default expr<Ctx>((ctx) => ${rule});`;
+      const source = `import { expr } from "cel-script"; type Ctx = ${type}; export default expr<Ctx>((ctx) => ${rule});`;
       const result = compile(source);
       expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
       const cel = result.zones[0]?.cel;
@@ -84,7 +84,7 @@ const edgeRules = [
   }
   it("rejects every nested optional destructuring form before CEL evaluation", () => {
     for (const body of ['{ const { f } = ctx.a; return f ?? "d"; }', '{ const { f } = ctx.a; return f === null; }', '{ const { f = "d" } = ctx.a; return f; }']) {
-      const source = `import { expr } from "@mike-north/celscript-core"; type Ctx = { a: { f?: string | null } }; export default expr<Ctx>((ctx) => ${body});`;
+      const source = `import { expr } from "cel-script"; type Ctx = { a: { f?: string | null } }; export default expr<Ctx>((ctx) => ${body});`;
       const result = compile(source);
       expect(result.diagnostics.some((d) => d.code === 'CEL001' && d.message.includes('ctx.a.f ?? fallback'))).toBe(true);
       expect(result.zones[0]?.cel).toBeNull();

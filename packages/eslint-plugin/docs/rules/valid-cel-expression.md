@@ -17,7 +17,7 @@ This rule has **no autofix**. For common patterns that have faithful replacement
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // CEL002 LOOSE_EQUALITY: == is rejected; use ===
 export default expr((ctx) => ctx.role == "admin");
@@ -25,7 +25,7 @@ export default expr((ctx) => ctx.role == "admin");
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // CEL004 UNSUPPORTED_ARRAY_METHOD: .find() has no CEL equivalent
 export default expr((ctx) => ctx.items.find(x => x > 0));
@@ -33,7 +33,7 @@ export default expr((ctx) => ctx.items.find(x => x > 0));
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 // CEL006 REGEX_LITERAL: use matches(s, "pattern") instead
 export default expr((ctx) => /admin/.test(ctx.role));
@@ -43,21 +43,21 @@ export default expr((ctx) => /admin/.test(ctx.role));
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ctx.user.role === "admin");
 ```
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ctx.nums.every(n => n > 0));
 ```
 
 ```ts
 /*eslint celscript/valid-cel-expression: "error"*/
-import { expr } from "@mike-north/celscript-core";
+import { expr } from "cel-script";
 
 export default expr((ctx) => ctx.role.matches("adm.*"));
 ```
@@ -68,7 +68,7 @@ Diagnostics for inherent JavaScript↔CEL divergences include a `helpUri` in the
 
 ## When not to use this rule
 
-Disable this rule only if you are running the celscript compiler separately in CI and don't need editor-integrated feedback. If you disable it, add `@mike-north/celscript-compiler` to your build script to maintain the safety guarantee.
+Disable this rule only if you are running the celscript compiler separately in CI and don't need editor-integrated feedback. If you disable it, add `@cel-script/compiler` to your build script to maintain the safety guarantee.
 
 ## Related rules
 

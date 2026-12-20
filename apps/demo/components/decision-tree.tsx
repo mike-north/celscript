@@ -15,7 +15,7 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import dagre from "dagre";
-import type { DecisionNode } from "@mike-north/celscript-analyzer";
+import type { DecisionNode } from "@cel-script/analyzer";
 import { BlockedBanner } from "./cel-output";
 import {
   walk,

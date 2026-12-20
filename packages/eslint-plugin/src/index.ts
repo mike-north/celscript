@@ -5,7 +5,7 @@ import { noUnsafeIntCoercion } from "./rules/no-unsafe-int-coercion.js";
 
 const plugin = {
   meta: {
-    name: "@mike-north/celscript-eslint-plugin",
+    name: "@cel-script/eslint-plugin",
     version: "0.0.0",
   },
   rules: {

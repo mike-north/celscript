@@ -1,11 +1,11 @@
 {
-  "name": "@mike-north/celscript-example-policies",
+  "name": "@cel-script/example-policies",
   "version": "0.0.3",
   "private": true,
   "description": "Sample celscript policies used as fixtures and demo content",
   "type": "module",
   "dependencies": {
-    "@mike-north/celscript-core": "workspace:*"
+    "cel-script": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

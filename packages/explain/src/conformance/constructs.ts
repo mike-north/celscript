@@ -69,7 +69,7 @@ export const FIXTURES: readonly ConformanceFixture[] = [
     id: "comparison/time",
     specSection: "### Time and bytes",
     contextType:
-      "{ when: import('@mike-north/celscript-core').Timestamp; deadline: import('@mike-north/celscript-core').Timestamp }",
+      "{ when: import('cel-script').Timestamp; deadline: import('cel-script').Timestamp }",
     body: "ctx.when < ctx.deadline",
     // comparison.time.lt positive: ⟨L⟩ is before ⟨R⟩
     expectedOutline: ["`when` is before `deadline`"],

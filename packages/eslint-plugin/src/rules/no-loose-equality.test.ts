@@ -19,13 +19,13 @@ tester.run("no-loose-equality", noLooseEquality, {
     // Inside the zone but already strict — fine.
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role === "admin");
       `,
     },
     {
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role !== "admin");
       `,
     },
@@ -34,7 +34,7 @@ tester.run("no-loose-equality", noLooseEquality, {
     {
       name: "`==` → `===`",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role == "admin");
       `,
       errors: [
@@ -44,14 +44,14 @@ tester.run("no-loose-equality", noLooseEquality, {
         },
       ],
       output: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role === "admin");
       `,
     },
     {
       name: "`!=` → `!==`",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role != "admin");
       `,
       errors: [
@@ -61,31 +61,31 @@ tester.run("no-loose-equality", noLooseEquality, {
         },
       ],
       output: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.role !== "admin");
       `,
     },
     {
       name: "only the operator token is rewritten — operands untouched",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.a.b == ctx.c.d);
       `,
       errors: [{ messageId: "useStrictEquality" }],
       output: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.a.b === ctx.c.d);
       `,
     },
     {
       name: "fires on each loose operator and leaves nested strict ones alone",
       code: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.a == ctx.b && ctx.c === ctx.d);
       `,
       errors: [{ messageId: "useStrictEquality" }],
       output: `
-        import { expr } from "@mike-north/celscript-core";
+        import { expr } from "cel-script";
         export default expr((ctx) => ctx.a === ctx.b && ctx.c === ctx.d);
       `,
     },

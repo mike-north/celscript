@@ -6,7 +6,7 @@
 - Treat `spec/` as normative. Start with `spec/README.md`, then use `spec/10-subset.md` and `spec/20-lowering.md` for accept/reject/lowering behavior.
 - The main compiler implementation and conformance tests live in `packages/compiler/src/visit.ts` and `packages/compiler/src/compile.test.ts`.
 - User-facing docs in `docs/` should agree with the normative spec, but when they conflict, the spec wins.
-- Go (1.24+) is required only when building `@mike-north/celscript-cel-eval-wasm` — the cel-go → WASM evaluator under `tools/cel-eval-go/` and `packages/cel-eval-wasm/`. Other packages need only Node + pnpm; `pnpm install` does not fail when Go is missing.
+- Go (1.24+) is required only when building `@cel-script/cel-eval-wasm` — the cel-go → WASM evaluator under `tools/cel-eval-go/` and `packages/cel-eval-wasm/`. Other packages need only Node + pnpm; `pnpm install` does not fail when Go is missing.
 
 ## Development rules
 
@@ -23,9 +23,9 @@
 - Full test: `pnpm test`
 - Full lint: `pnpm lint`
 - Typecheck: `pnpm typecheck`
-- Compiler tests: `pnpm --filter @mike-north/celscript-compiler test`
-- Compiler lint: `pnpm --filter @mike-north/celscript-compiler lint`
-- Compiler build: `pnpm --filter @mike-north/celscript-compiler build`
+- Compiler tests: `pnpm --filter @cel-script/compiler test`
+- Compiler lint: `pnpm --filter @cel-script/compiler lint`
+- Compiler build: `pnpm --filter @cel-script/compiler build`
 - Changeset check for a PR branch: `pnpm changeset status --since <base-ref>`
 - Whitespace check: `git diff --check`
 

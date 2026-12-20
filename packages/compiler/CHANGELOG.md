@@ -1,4 +1,4 @@
-# @mike-north/celscript-compiler
+# @cel-script/compiler
 
 ## 0.4.0
 
